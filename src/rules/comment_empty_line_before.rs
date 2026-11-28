@@ -1,3 +1,16 @@
+//! Require or disallow an empty line before comments (`comment-empty-line-before`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Standalone block comments**: Checks `/* ... */` block comments that
+//!    appear as statement-level siblings inside a stylesheet or block container.
+//! 2. **Ignored comments**:
+//!    - The very first node of the root stylesheet (`isFirstNodeOfRoot`).
+//!    - Comments sharing a line with preceding or following code tokens
+//!      (`isSharedLineComment`) or comments inside selector/value lists.
+//!    - Non-standard single-line comments (`// ...`) in SCSS and Less
+//!      (`isStandardSyntaxComment`).
+
 use oxc_css_parser::{
     Span,
     ast::{SimpleBlock, Statement, Stylesheet},
@@ -18,33 +31,32 @@ use crate::{
 const NAME: &str = CommentEmptyLineBefore::NAME;
 
 crate::define_stx_lint! {
-    /// Require or forbid a blank line before standalone block comments.
+    /// Require or disallow an empty line before comments.
     ///
-    /// Use `"always"` to require a blank line or `"never"` to forbid one.
-    /// With `"always"`, `except: ["first-nested"]` forbids a blank line before
-    /// the first nested comment. `ignore` accepts `after-comment` and `stylelint-commands`
-    /// (for linter configuration comments). `ignoreComments` matches trimmed
-    /// comment text against strings or slash-delimited regexes.
-    /// Line comments and block comments that share a line are skipped.
-    ///
-    /// With `"always"`, keep the blank line before the comment:
-    /// ```css
-    /// a { color: red; }
-    ///
-    /// /* Print styles */
-    /// @media print { a { color: black; } }
-    /// ```
-    "comment-empty-line-before", style, fix = fix;
+    /// Enforces whether standalone block comments (`/* ... */`) must be
+    /// preceded by an empty line (`"always"`) or must not be preceded by an
+    /// empty line (`"never"`), with optional `except`, `ignore`, and
+    /// `ignoreComments` filters.
+    "comment-empty-line-before", style, fix = fix,
+    short_description = "Require or disallow an empty line before comments.";
+
     pub struct CommentEmptyLineBefore {
+        /// Primary mode (`"always"` or `"never"`).
         mode: EmptyLineMode,
+        /// Whether `except: ["first-nested"]` is active.
         except_first_nested: bool,
+        /// Whether `ignore: ["stylelint-commands"]` is active.
         ignore_commands: bool,
+        /// Whether `ignore: ["after-comment"]` is active.
         ignore_after_comment: bool,
+        /// Matchers configured via `ignoreComments`.
         ignore_comments: Vec<OptionMatcher>,
     }
 }
 
 impl CommentEmptyLineBefore {
+    /// Constructs the rule from a [`RuleSetting`].
+    #[must_use]
     pub fn from_setting(setting: &RuleSetting) -> Self {
         let secondary = setting.secondary.as_ref();
         Self {
@@ -87,17 +99,26 @@ impl Rule for CommentEmptyLineBefore {
     }
 }
 
+/// Kind of statement-level child inside a container.
 #[derive(Clone, Copy)]
 pub(super) enum ChildKind<'a> {
+    /// An AST statement node.
     Statement(&'a Statement<'a>),
+    /// A comment token between statements.
     Comment(&'a Comment<'a>),
 }
 
 impl ChildKind<'_> {
+    /// Returns `true` if this child is a comment.
+    #[inline]
+    #[must_use]
     pub(super) fn is_comment(self) -> bool {
         matches!(self, Self::Comment(_))
     }
 
+    /// Returns `true` if this child is a rule statement.
+    #[inline]
+    #[must_use]
     pub(super) fn is_rule(self) -> bool {
         matches!(
             self,
@@ -112,12 +133,14 @@ impl ChildKind<'_> {
     }
 }
 
+/// A statement or comment child paired with its effective span (including trailing `;`).
 #[derive(Clone, Copy)]
 pub(super) struct Child<'a> {
     pub kind: ChildKind<'a>,
     pub span: Span,
 }
 
+/// Cursor over sibling children in a stylesheet or block container.
 #[derive(Clone, Copy)]
 pub(super) struct Siblings<'a, 's> {
     children: &'s [Child<'a>],
@@ -128,14 +151,22 @@ pub(super) struct Siblings<'a, 's> {
 }
 
 impl<'a> Siblings<'a, '_> {
+    /// Returns the current child at `self.index`.
+    #[inline]
+    #[must_use]
     pub(super) fn current(self) -> Child<'a> {
         self.children[self.index]
     }
 
+    /// Returns the immediately preceding sibling child, if any.
+    #[inline]
+    #[must_use]
     pub(super) fn previous(self) -> Option<Child<'a>> {
         self.index.checked_sub(1).map(|i| self.children[i])
     }
 
+    /// Returns the nearest preceding sibling that is not a comment sharing a neighbor's line.
+    #[must_use]
     pub(super) fn previous_non_shared(self, ctx: &LintContext<'_>) -> Option<Child<'a>> {
         (0..self.index).rev().find_map(|i| {
             let candidate = self.children[i];
@@ -144,6 +175,8 @@ impl<'a> Siblings<'a, '_> {
         })
     }
 
+    /// Mirrors Stylelint's `isFirstNested(node)`.
+    #[must_use]
     pub(super) fn first_nested(self, ctx: &LintContext<'_>) -> bool {
         self.parent.is_some()
             && self.previous().is_none_or(|prev| {
@@ -155,6 +188,8 @@ impl<'a> Siblings<'a, '_> {
             })
     }
 
+    /// Mirrors Stylelint's `isAfterComment(node)` and `isAfterSingleLineComment(node)`.
+    #[must_use]
     pub(super) fn after_comment(self, ctx: &LintContext<'_>, single_line_only: bool) -> bool {
         self.index.checked_sub(1).is_some_and(|index| {
             let prev = Self { index, ..self };
@@ -165,6 +200,8 @@ impl<'a> Siblings<'a, '_> {
         })
     }
 
+    /// Returns `true` if the comment at `index` starts on the same line as an adjacent sibling.
+    #[must_use]
     fn comment_starts_on_neighbor_line(self, ctx: &LintContext<'_>, index: usize) -> bool {
         let start = self.children[index].span.start;
         (index > 0 && same_line(ctx, self.children[index - 1].span.start, start))
@@ -174,6 +211,8 @@ impl<'a> Siblings<'a, '_> {
                 .is_some_and(|next| same_line(ctx, start, next.span.start))
     }
 
+    /// Mirrors Stylelint's `isSharedLineComment(comment)`.
+    #[must_use]
     fn comment_shares_line(self, ctx: &LintContext<'_>, ignored_next: Option<usize>) -> bool {
         let span = self.current().span;
         if self
@@ -195,6 +234,7 @@ impl<'a> Siblings<'a, '_> {
             })
     }
 
+    /// Checks whether the whitespace gap before `span` matches `expect_empty` and reports with autofix.
     pub(super) fn check_gap(
         self,
         ctx: &mut LintContext<'_>,
@@ -216,7 +256,6 @@ impl<'a> Siblings<'a, '_> {
         if expect_empty == has_empty {
             return;
         }
-
         let start = span.start as usize - before.len();
         let first_lf = before.find('\n');
         let first_break = first_lf.map(|lf| lf - usize::from(before[..lf].ends_with('\r')));
@@ -245,6 +284,9 @@ impl<'a> Siblings<'a, '_> {
     }
 }
 
+/// Converts `usize` byte offsets into a [`Span`].
+#[inline]
+#[must_use]
 fn byte_span(start: usize, end: usize) -> Span {
     Span {
         start: start as u32,
@@ -252,10 +294,14 @@ fn byte_span(start: usize, end: usize) -> Span {
     }
 }
 
+/// Returns `true` if there is no `\n` between `start` and `end`.
+#[inline]
+#[must_use]
 fn same_line(ctx: &LintContext<'_>, start: u32, end: u32) -> bool {
     !ctx.slice_range(start, end).contains('\n')
 }
 
+/// Walks all statement and comment siblings across the stylesheet and nested blocks.
 pub(super) fn walk_siblings<'a>(
     ast: &'a Stylesheet<'a>,
     ctx: &mut LintContext<'a>,
@@ -268,6 +314,7 @@ pub(super) fn walk_siblings<'a>(
     walk_container(&ast.statements, ast.span, None, ctx, newline, &mut visit);
 }
 
+/// Recursively walks a statement container and its interleaved comments.
 fn walk_container<'a>(
     statements: &'a [Statement<'a>],
     span: Span,
@@ -305,7 +352,6 @@ fn walk_container<'a>(
         end = span.end;
     }
     push_comments(end, body_end, &mut children);
-
     for (index, child) in children.iter().enumerate() {
         if index > 0 || parent.is_some() {
             visit(
@@ -351,6 +397,9 @@ fn walk_container<'a>(
     }
 }
 
+/// Computes the end byte offset of `statement`, including its trailing `;` and any inline block
+/// comments before `;`.
+#[must_use]
 fn statement_end(ctx: &LintContext<'_>, statement: &Statement<'_>, end: u32, limit: u32) -> u32 {
     let mut cursor = end;
     let accepts_comments_before_semicolon = matches!(
@@ -383,174 +432,314 @@ fn statement_end(ctx: &LintContext<'_>, statement: &Statement<'_>, end: u32, lim
 
 #[cfg(test)]
 mod tests {
+    use super::NAME;
+    use crate::tester::{FailCase, Tester, reject, reject_start};
     use serde_json::json;
 
-    use super::NAME;
-    use crate::tester::{Tester, reject, reject_start};
+    const EXPECTED: &str = "Expected empty line before comment";
+    const REJECTED: &str = "Expected no empty line before comment";
 
-    const ADD: &str = "Expected empty line before comment";
-    const REMOVE: &str = "Expected no empty line before comment";
+    fn always_accept_base() -> Vec<&'static str> {
+        vec![
+            "/** comment */",
+            "a { color: pink; /** comment */\ntop: 0; }",
+            "a { /** shared-line comment */\n color: pink; }",
+            "a,\n b { /** shared-line comment */\n color: pink; }",
+            "a {} /** comment */",
+            "a {}\n\n/** comment */",
+            "a {}\r\n\r\n/** comment */",
+            "a {}\n\r\n/** comment */",
+            "a { color: pink;\n\n/** comment */\ntop: 0; }",
+        ]
+    }
 
-    #[test]
-    fn spacing_always() {
-        Tester::new(
-            NAME,
-            json!("always"),
-            [
-                "/** comment */",
-                "a {} /** comment */",
-                "a { color: pink; /** comment */\ntop: 0; }",
-                "a,\n b { /** shared-line comment */\n color: pink; }",
-                "a {}\n\r\n/** comment */",
-                "a {\n\n  /* comment */\n  color: pink;\n}",
-                "a,\n/* selector */\nb { color:\n/* value */\n pink; }",
-            ],
-            [
-                reject(
-                    "a {\n  /* comment */\n  color: pink;\n}",
-                    "a {\n\n  /* comment */\n  color: pink;\n}",
-                    ADD,
-                    (2, 3, 2, 16),
-                ),
-                reject_start(
-                    "/** comment */\r\n/** comment */",
-                    "/** comment */\r\n\r\n/** comment */",
-                    ADD,
-                    (2, 1),
-                ),
-                reject_start(
-                    "a { color: pink;\n/** comment */\ntop: 0; }",
-                    "a { color: pink;\n\n/** comment */\ntop: 0; }",
-                    ADD,
-                    (2, 1),
-                ),
-            ],
-        )
-        .with_fix(true)
-        .test();
+    fn always_reject_base() -> Vec<FailCase<'static>> {
+        vec![
+            reject(
+                "/** comment */\n/** comment */",
+                "/** comment */\n\n/** comment */",
+                EXPECTED,
+                (2, 1, 2, 15),
+            )
+            .with_edit_info(0, (14, 15, "\n\n")),
+            reject(
+                "/** comment */\r\n/** comment */",
+                "/** comment */\r\n\r\n/** comment */",
+                EXPECTED,
+                (2, 1, 2, 15),
+            )
+            .with_edit_info(0, (15, 16, "\n\r\n")),
+            reject(
+                "a { color: pink;\n/** comment */\ntop: 0; }",
+                "a { color: pink;\n\n/** comment */\ntop: 0; }",
+                EXPECTED,
+                (2, 1, 2, 15),
+            )
+            .with_edit_info(0, (16, 17, "\n\n")),
+            reject(
+                "a { color: pink;\r\n/** comment */\r\ntop: 0; }",
+                "a { color: pink;\r\n\r\n/** comment */\r\ntop: 0; }",
+                EXPECTED,
+                (2, 1, 2, 15),
+            )
+            .with_edit_info(0, (17, 18, "\n\r\n")),
+        ]
     }
 
     #[test]
-    fn spacing_never() {
-        Tester::new(
-            NAME,
-            json!("never"),
-            [
-                "\r\n\r\n/** comment */",
-                "a {} /** comment */",
-                "a { color: pink;\n/** comment */\n\ntop: 0; }",
-            ],
-            [
-                reject(
-                    "/** comment */\n\n/** comment */",
-                    "/** comment */\n/** comment */",
-                    REMOVE,
-                    (3, 1, 3, 15),
-                ),
-                reject_start(
-                    "a {} \r\n\t\r\n\r\n  /** comment */",
-                    "a {} \r\n  /** comment */",
-                    REMOVE,
-                    (4, 3),
-                ),
-            ],
-        )
-        .with_fix(true)
-        .test();
-    }
-
-    #[test]
-    fn spacing_except_first_nested() {
-        Tester::new(
-            NAME,
-            json!(["always", {"except": ["first-nested"]}]),
-            [
+    fn always() {
+        let mut pass = always_accept_base();
+        pass.push("a {\n\n  /* comment */\n  color: pink;\n}");
+        let mut fail = always_reject_base();
+        fail.push(
+            reject(
                 "a {\n  /* comment */\n  color: pink;\n}",
+                "a {\n\n  /* comment */\n  color: pink;\n}",
+                EXPECTED,
+                (2, 3, 2, 16),
+            )
+            .with_edit_info(0, (3, 4, "\n\n")),
+        );
+        Tester::new(NAME, json!(["always"]), pass, fail)
+            .with_fix(true)
+            .with_compute_edit_info(true)
+            .test();
+    }
+
+    #[test]
+    fn always_except_first_nested() {
+        let mut pass = always_accept_base();
+        pass.extend([
+            "a {\n  /* comment */\n  color: pink;\n}",
+            "a { /* shared-line comment */\n  /* comment */\n  color: pink;\n}",
+        ]);
+        let mut fail = always_reject_base();
+        fail.extend([
+            reject_start(
+                "a {\n\n  /* comment */\n  color: pink;\n}",
+                "a {\n  /* comment */\n  color: pink;\n}",
+                REJECTED,
+                (3, 3),
+            )
+            .with_edit_info(0, (4, 5, "")),
+            reject_start(
+                "a { /* shared-line comment */\n\n  /* comment */\n  color: pink;\n}",
                 "a { /* shared-line comment */\n  /* comment */\n  color: pink;\n}",
-            ],
-            [
-                reject_start(
-                    "a {\n\n  /* comment */\n  color: pink;\n}",
-                    "a {\n  /* comment */\n  color: pink;\n}",
-                    REMOVE,
-                    (3, 3),
-                ),
-                reject_start(
-                    "a { /* shared-line comment */\n\n  /* comment */\n  color: pink;\n}",
-                    "a { /* shared-line comment */\n  /* comment */\n  color: pink;\n}",
-                    REMOVE,
-                    (3, 3),
-                ),
-            ],
+                REJECTED,
+                (3, 3),
+            )
+            .with_edit_info(0, (30, 31, "")),
+        ]);
+        Tester::new(
+            NAME,
+            json!(["always", { "except": ["first-nested"] }]),
+            pass,
+            fail,
         )
+        .with_fix(true)
+        .with_compute_edit_info(true)
+        .test();
+    }
+
+    #[test]
+    fn always_ignore_stylelint_commands() {
+        let mut pass = always_accept_base();
+        pass.push("a {\ncolor: pink;\n/* stylelint-disable something */\ntop: 0;\n}");
+        let fail = always_reject_base();
+        Tester::new(
+            NAME,
+            json!(["always", { "ignore": ["stylelint-commands"] }]),
+            pass,
+            fail,
+        )
+        .with_fix(true)
+        .with_compute_edit_info(true)
+        .test();
+    }
+
+    #[test]
+    fn always_ignore_comments() {
+        let mut pass = always_accept_base();
+        pass.extend([
+            "a {\ncolor: pink;\n/*ignore-at-start*/\ntop: 0;\n}",
+            "a {\ncolor: pink;\n/*at-end-ignore*/\ntop: 0;\n}",
+            "a {\ncolor: pink;\n/*string-ignored-comment*/\ntop: 0;\n}",
+            "a {\ncolor: pink;\n/* ignore-at-start */\ntop: 0;\n}",
+            "a {\ncolor: pink;\n/* at-end-ignore */\ntop: 0;\n}",
+            "a {\ncolor: pink;\n/* string-ignored-comment */\ntop: 0;\n}",
+        ]);
+        let fail = always_reject_base();
+        Tester::new(
+            NAME,
+            json!(["always", { "ignoreComments": ["/^ignore/", "/ignore$/", "string-ignored-comment"] }]),
+            pass,
+            fail,
+        )
+        .with_fix(true)
+        .with_compute_edit_info(true)
+        .test();
+    }
+
+    #[test]
+    fn always_ignore_after_comment() {
+        let pass = &[
+            "/* a */\n/* b */\n/* c */\nbody {\n}",
+            "a { color: pink;\n\n/** comment */\n/** comment */\ntop: 0; }",
+        ];
+        let fail = [reject(
+            "a { color: pink;\n/** comment */\n/** comment */\ntop: 0; }",
+            "a { color: pink;\n\n/** comment */\n/** comment */\ntop: 0; }",
+            EXPECTED,
+            (2, 1, 2, 15),
+        )
+        .with_edit_info(0, (16, 17, "\n\n"))];
+        Tester::new(
+            NAME,
+            json!(["always", { "ignore": ["after-comment"] }]),
+            pass,
+            fail,
+        )
+        .with_fix(true)
+        .with_compute_edit_info(true)
+        .test();
+    }
+
+    #[test]
+    fn never() {
+        let pass = &[
+            "\n\n/** comment */",
+            "\r\n\r\n/** comment */",
+            "a { color: pink; /** comment */\ntop: 0; }",
+            "a {} /** comment */",
+            "a { color: pink;\n/** comment */\n\ntop: 0; }",
+            "a { color: pink;\r\n/** comment */\r\n\r\ntop: 0; }",
+        ];
+        let fail = [
+            reject(
+                "/** comment */\n\n/** comment */",
+                "/** comment */\n/** comment */",
+                REJECTED,
+                (3, 1, 3, 15),
+            )
+            .with_edit_info(0, (15, 16, "")),
+            reject(
+                "a {}\n\n\n/** comment */",
+                "a {}\n/** comment */",
+                REJECTED,
+                (4, 1, 4, 15),
+            )
+            .with_edit_info(0, (5, 7, "")),
+            reject(
+                "a {}\r\n\r\n\r\n/** comment */",
+                "a {}\r\n/** comment */",
+                REJECTED,
+                (4, 1, 4, 15),
+            )
+            .with_edit_info(0, (6, 10, "")),
+            reject(
+                "a { color: pink;\n\n/** comment */\ntop: 0; }",
+                "a { color: pink;\n/** comment */\ntop: 0; }",
+                REJECTED,
+                (3, 1, 3, 15),
+            )
+            .with_edit_info(0, (17, 18, "")),
+        ];
+        Tester::new(NAME, json!(["never"]), pass, fail)
+            .with_fix(true)
+            .with_compute_edit_info(true)
+            .test();
+    }
+
+    #[test]
+    fn scss_always() {
+        let pass = &[
+            "a { color: pink;\n// comment\ntop: 0; }",
+            "// first line\n// second line\na { color: pink; }",
+        ];
+        Tester::new(NAME, json!(["always"]), pass, [])
+            .with_custom_syntax("postcss-scss")
+            .with_fix(true)
+            .test();
+    }
+
+    #[test]
+    #[ignore = "sugarss is not supported"]
+    fn sugarss_never() {
+        let pass = &["a\n  color: pink\n\n  // single-line comment\n  top: 0"];
+        Tester::new(NAME, json!(["never"]), pass, [])
+            .with_custom_syntax("sugarss")
+            .with_fix(true)
+            .test();
+    }
+
+    #[test]
+    fn less_always_and_never() {
+        Tester::new(
+            NAME,
+            json!(["always"]),
+            [
+                "a { color: pink;\n// comment\ntop: 0; }",
+                "// first line\n// second line\na { color: pink; }",
+            ],
+            [],
+        )
+        .with_custom_syntax("postcss-less")
+        .with_fix(true)
+        .test();
+
+        Tester::new(
+            NAME,
+            json!(["never"]),
+            ["a { color: pink;\n\n// comment\ntop: 0; }"],
+            [],
+        )
+        .with_custom_syntax("postcss-less")
         .with_fix(true)
         .test();
     }
 
     #[test]
-    fn spacing_ignore_after_comment() {
+    fn shared_line_and_whitespace_edge_cases() {
         Tester::new(
             NAME,
-            json!(["always", {"ignore": ["after-comment"]}]),
-            ["/* a */\n/* b */\n/* c */\nbody {}"],
-            [
-                reject_start(
-                    "a { color: pink;\n/** comment */\n/** comment */\ntop: 0; }",
-                    "a { color: pink;\n\n/** comment */\n/** comment */\ntop: 0; }",
-                    ADD,
-                    (2, 1),
-                ),
-                reject_start(
-                    "a {} /* trailing */\n/* comment */\nb {}",
-                    "a {} /* trailing */\n\n/* comment */\nb {}",
-                    ADD,
-                    (2, 1),
-                ),
-            ],
-        )
-        .with_fix(true)
-        .test();
-    }
-
-    #[test]
-    fn spacing_ignore_commands_and_comments() {
-        Tester::new(
-            NAME,
-            json!(["always", {
-                "ignore": ["stylelint-commands"],
-                "ignoreComments": ["/^ignore/", "/ignore$/", "string-ignore"]
-            }]),
-            [
-                "a {\ncolor: pink;\n/* stylelint-disable color-no-hex */\ntop: 0;\n}",
-                "a {\ncolor: pink;\n/* ignore-at-start */\ntop: 0;\n}",
-                "a {\ncolor: pink;\n/* at-end-ignore */\ntop: 0;\n}",
-                "a {\ncolor: pink;\n/* string-ignore */\ntop: 0;\n}",
-            ],
-            [reject_start(
+            json!(["always"]),
+            ["a,\n/* selector */\nb { color:\n/* value */\n pink; }"],
+            [reject(
                 "a {}\n/* not a configuration comment */",
                 "a {}\n\n/* not a configuration comment */",
-                ADD,
+                EXPECTED,
+                (2, 1, 2, 34),
+            )],
+        )
+        .with_fix(true)
+        .test();
+
+        Tester::new(
+            NAME,
+            json!(["always", { "ignore": ["after-comment"] }]),
+            [],
+            [reject_start(
+                "a {} /* trailing */\n/* comment */\nb {}",
+                "a {} /* trailing */\n\n/* comment */\nb {}",
+                EXPECTED,
                 (2, 1),
             )],
         )
         .with_fix(true)
         .test();
-    }
 
-    #[test]
-    fn spacing_ignore_line_comments() {
-        for syntax in ["postcss-scss", "postcss-less"] {
-            Tester::new(
-                NAME,
-                json!("always"),
-                [
-                    "a { color: pink;\n// comment\ntop: 0; }",
-                    "// first line\n// second line\na { color: pink; }",
-                ],
-                [],
-            )
-            .with_custom_syntax(syntax)
-            .test();
-        }
+        Tester::new(
+            NAME,
+            json!(["never"]),
+            [],
+            [reject_start(
+                "a {} \r\n\t\r\n\r\n  /** comment */",
+                "a {} \r\n  /** comment */",
+                REJECTED,
+                (4, 3),
+            )],
+        )
+        .with_fix(true)
+        .test();
     }
 }

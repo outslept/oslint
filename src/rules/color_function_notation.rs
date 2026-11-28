@@ -1,61 +1,74 @@
-//! Rule `color-function-notation`: specify modern or legacy notation for
-//! applicable color-functions.
+//! Specifies modern or legacy notation for applicable color-functions (`color-function-notation`).
 //!
-//! Reference: <https://stylelint.io/user-guide/rules/color-function-notation>
 
-use crate::context::LintContext;
-use crate::fix::Fix;
+//!
+//! # Checked Constructs
+//!
+//! 1. **Legacy-capable color functions (`rgb`, `rgba`, `hsl`, `hsla`)**: Checks
+//!    calls with at least 5 `postcss-value-parser` child nodes (three channel
+//!    arguments and their separators) and enforces either space-separated modern
+//!    syntax (`rgb(0 0 0 / 0.5)`) or comma-separated legacy syntax
+//!    (`rgba(0, 0, 0, 0.5)`).When autofixing to `"modern"`, comma separators
+//!    are converted to spaces (or `/` before the fourth argument) and any
+//!    trailing `a` suffix on `rgba` / `hsla` is removed.
+//! 2. **Ignored constructs**:
+//!    - Non-standard preprocessor calls whose top-level arguments start with `#`
+//!      (hex color or SCSS interpolation), start with `$` (Sass variable), or
+//!      contain `.$` (SCSS module-namespaced variable), per Stylelint's
+//!      `isStandardSyntaxColorFunction`.
+//!    - Module-namespaced calls such as `color.rgb(...)`.
+//!    - Calls with fewer than 5 child nodes (e.g. `rgb(white, 0.5)`).
+//!    - Calls containing a direct `var()` argument when
+//!      `ignore: ["with-var-inside"]` is configured.
+
 use oxc_css_parser::{Span, ast::Stylesheet};
 use serde_json::{Map, Value};
 
-use crate::rules::Rule;
-use crate::utils::options::secondary_has_flag;
-use crate::utils::reference::{
-    LEGACY_NOTATION_COLOR_FUNCTIONS, WITH_ALPHA_ALIAS_COLOR_FUNCTIONS, in_set_ignore_case,
+use crate::{
+    context::LintContext,
+    fix::Fix,
+    rules::Rule,
+    utils::{
+        options::secondary_has_flag,
+        reference::{
+            LEGACY_NOTATION_COLOR_FUNCTIONS, WITH_ALPHA_ALIAS_COLOR_FUNCTIONS, in_set_ignore_case,
+        },
+    },
 };
 
 /// Primary option mode for [`ColorFunctionNotation`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     /// Space-separated channels with optional `/ <alpha>` and canonical `rgb`/`hsl` names.
+    #[default]
     Modern,
     /// Comma-separated arguments (`rgb(r, g, b)` / `rgba(r, g, b, a)`).
     Legacy,
 }
 
 crate::define_stx_lint! {
-    /// Require modern or legacy argument separators in `rgb()` and `hsl()` and their aliases.
+    /// Specify modern or legacy notation for applicable color-functions.
     ///
-    /// Set the primary option to `"modern"` for spaces between channels and `/`
-    /// before alpha, or `"legacy"` for commas. The secondary option
-    /// `ignore: ["with-var-inside"]` skips a call with a direct `var()` argument.
-    /// Namespaced Sass calls and calls with top-level hex or Sass variable
-    /// arguments are skipped. The rule checks notation, not argument validity.
-    /// Only `"modern"` autofixes; it also removes the `a` suffix when fixing a call.
-    ///
-    /// With `"modern"`:
-    /// ```css
-    /// a { color: rgba(0, 0, 0, 0.5); } /* reported */
-    /// a { color: rgb(0 0 0 / 0.5); }   /* accepted */
-    /// ```
-    "color-function-notation", style, fix = conditional;
+    /// Enforces either `"modern"` (space-separated channels with optional `/ <alpha>`) or
+    /// `"legacy"` (comma-separated channels) notation for `rgb()`, `rgba()`, `hsl()`, and `hsla()`,
+    /// with optional `ignore: ["with-var-inside"]` support and autofix for `"modern"`.
+    "color-function-notation", style, fix = conditional,
+    short_description = "Specify modern or legacy notation for applicable color-functions.";
+
+    #[derive(Debug, Default, Clone)]
     pub struct ColorFunctionNotation {
+        /// Configured notation mode (`"modern"` or `"legacy"`).
         mode: Mode,
+        /// Whether to ignore color functions containing a direct `var()` argument.
         ignore_with_var_inside: bool,
     }
 }
 
-impl Default for ColorFunctionNotation {
-    fn default() -> Self {
-        Self {
-            mode: Mode::Modern,
-            ignore_with_var_inside: false,
-        }
-    }
-}
-
 impl ColorFunctionNotation {
-    /// Creates a new `color-function-notation` rule instance from configuration options.
+    /// Constructs [`ColorFunctionNotation`] from the rule's primary and secondary options.
+    ///
+    /// Returns `None` if the primary option is neither `"modern"` nor `"legacy"`.
+    #[must_use]
     pub fn from_config(primary: &Value, secondary: Option<&Map<String, Value>>) -> Option<Self> {
         let mode = match primary.as_str()? {
             "modern" => Mode::Modern,
@@ -69,8 +82,9 @@ impl ColorFunctionNotation {
         })
     }
 
-    /// Formats the diagnostic message for a color function using the wrong notation.
+    /// Formats the diagnostic message matching Stylelint's `messages.expected`.
     #[inline]
+    #[must_use]
     fn expected_message(&self) -> String {
         let mode_str = match self.mode {
             Mode::Modern => "modern",
@@ -86,50 +100,54 @@ impl Rule for ColorFunctionNotation {
     }
 
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        let len = u32::try_from(ctx.source.len()).unwrap_or(u32::MAX);
-        let mut i: u32 = 0;
+        if self.mode == Mode::Modern && !ctx.source.contains(',') {
+            return;
+        }
+
+        let bytes = ctx.source.as_bytes();
+        let len = bytes.len();
+        let mut i = 0usize;
 
         while i < len {
-            let b = byte_at(ctx, i);
+            let b = bytes[i];
+
+            // Skip escape sequences.
+            if b == b'\\' {
+                i = (i + 2).min(len);
+                continue;
+            }
 
             // Skip block comments `/* ... */`.
-            if b == b'/' && i + 1 < len && byte_at(ctx, i + 1) == b'*' {
-                i = skip_block_comment(ctx, i, len);
+            if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+                i = skip_block_comment(bytes, i, len);
                 continue;
             }
 
             // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
-            if b == b'/'
-                && i + 1 < len
-                && byte_at(ctx, i + 1) == b'/'
-                && (i == 0 || byte_at(ctx, i - 1) != b':')
+            if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' && (i == 0 || bytes[i - 1] != b':')
             {
-                i = skip_line_comment(ctx, i, len);
+                i = skip_line_comment(bytes, i, len);
                 continue;
             }
 
             // Skip quoted string literals.
             if b == b'"' || b == b'\'' {
-                i = skip_string(ctx, i, len);
+                i = skip_string(bytes, i, len);
                 continue;
             }
 
-            // Look for function calls `<ident>(`.
-            if is_ident_start(b) {
+            // Look for function calls `<ident>(` starting on a clean word boundary.
+            if is_ident_start(b) && (i == 0 || !is_word_prefix_char(bytes[i - 1])) {
                 let fn_start = i;
                 let mut fn_end = i + 1;
-                while fn_end < len && is_ident_char(byte_at(ctx, fn_end)) {
+                while fn_end < len && is_ident_char(bytes[fn_end]) {
                     fn_end += 1;
                 }
 
-                // Ignore namespaced Sass calls such as `color.rgb(...)`.
-                let is_namespaced = fn_start > 0 && byte_at(ctx, fn_start - 1) == b'.';
-
-                if !is_namespaced && fn_end < len && byte_at(ctx, fn_end) == b'(' {
-                    let fn_name = ctx.slice_range(fn_start, fn_end);
-
+                if fn_end < len && bytes[fn_end] == b'(' {
+                    let fn_name = &ctx.source[fn_start..fn_end];
                     if in_set_ignore_case(LEGACY_NOTATION_COLOR_FUNCTIONS, fn_name)
-                        && let Some(close_paren) = find_matching_paren(ctx, fn_end, len)
+                        && let Some(close_paren) = find_matching_paren(bytes, fn_end, len)
                     {
                         self.check_color_function(ctx, fn_start, fn_end, close_paren);
                     }
@@ -151,15 +169,17 @@ enum ArgNode {
     /// A comma `,` divider along with the whitespace immediately before and after it.
     Comma {
         /// Start byte of the `before` whitespace.
-        full_start: u32,
+        full_start: usize,
         /// End byte of the `after` whitespace.
-        full_end: u32,
-        /// Slice of whitespace before `,`.
-        before_start: u32,
-        before_end: u32,
-        /// Slice of whitespace after `,`.
-        after_start: u32,
-        after_end: u32,
+        full_end: usize,
+        /// Start byte of whitespace before `,`.
+        before_start: usize,
+        /// End byte of whitespace before `,`.
+        before_end: usize,
+        /// Start byte of whitespace after `,`.
+        after_start: usize,
+        /// End byte of whitespace after `,`.
+        after_end: usize,
     },
     /// A slash `/` divider.
     Slash,
@@ -168,7 +188,7 @@ enum ArgNode {
     /// A word token that disqualifies the function as a standard CSS color function
     /// (starts with `#`, starts with `$`, or contains `.$`).
     NonStandardWord,
-    /// Any other value node (`word`, `function`, `string`, `comment`, `space`).
+    /// Any other value node (`word`, `function`, `string`, `comment`, `space`, `div`).
     Other,
 }
 
@@ -177,11 +197,11 @@ impl ColorFunctionNotation {
     fn check_color_function<'a>(
         &self,
         ctx: &mut LintContext<'a>,
-        fn_start: u32,
-        fn_end: u32,
-        close_paren: u32,
+        fn_start: usize,
+        fn_end: usize,
+        close_paren: usize,
     ) {
-        let nodes = parse_arg_nodes(ctx, fn_end + 1, close_paren);
+        let nodes = parse_arg_nodes(ctx.source, fn_end + 1, close_paren);
 
         // `isStandardSyntaxColorFunction(node)`
         if nodes.iter().any(|n| matches!(n, ArgNode::NonStandardWord)) {
@@ -206,13 +226,14 @@ impl ColorFunctionNotation {
         }
 
         let full_span = Span {
-            start: fn_start,
-            end: close_paren + 1,
+            start: fn_start as u32,
+            end: (close_paren + 1) as u32,
         };
 
         let fix = if self.mode == Mode::Modern {
-            let orig_call = ctx.slice(full_span);
-            let fixed_call = build_modern_fixed_call(ctx, fn_start, fn_end, close_paren, &nodes);
+            let orig_call = &ctx.source[fn_start..=close_paren];
+            let fixed_call =
+                build_modern_fixed_call(ctx.source, fn_start, fn_end, close_paren, &nodes);
             Some(minimal_edit_fix(full_span, orig_call, &fixed_call))
         } else {
             None
@@ -224,6 +245,7 @@ impl ColorFunctionNotation {
 
 /// Checks `isLikelyLegacy(nodes)` from Stylelint:
 /// returns `false` if any slash `/` is present, otherwise `true` if there are 2 or 3 commas.
+#[must_use]
 fn is_likely_legacy(nodes: &[ArgNode]) -> bool {
     let mut commas: u32 = 0;
     for node in nodes {
@@ -237,21 +259,22 @@ fn is_likely_legacy(nodes: &[ArgNode]) -> bool {
 }
 
 /// Constructs the autofixed modern color function call string, matching Stylelint's `modernFixer`.
+#[must_use]
 fn build_modern_fixed_call(
-    ctx: &LintContext<'_>,
-    fn_start: u32,
-    fn_end: u32,
-    close_paren: u32,
+    source: &str,
+    fn_start: usize,
+    fn_end: usize,
+    close_paren: usize,
     nodes: &[ArgNode],
 ) -> String {
-    let fn_name = ctx.slice_range(fn_start, fn_end);
+    let fn_name = &source[fn_start..fn_end];
     let fixed_fn_name = if in_set_ignore_case(WITH_ALPHA_ALIAS_COLOR_FUNCTIONS, fn_name) {
-        ctx.slice_range(fn_start, fn_end - 1)
+        &source[fn_start..fn_end - 1]
     } else {
         fn_name
     };
 
-    let mut out = String::new();
+    let mut out = String::with_capacity(close_paren - fn_start + 4);
     out.push_str(fixed_fn_name);
     out.push('(');
 
@@ -269,10 +292,11 @@ fn build_modern_fixed_call(
         } = *node
         {
             if full_start > cursor {
-                out.push_str(ctx.slice_range(cursor, full_start));
+                out.push_str(&source[cursor..full_start]);
             }
-            let before = ctx.slice_range(before_start, before_end);
-            let after = ctx.slice_range(after_start, after_end);
+
+            let before = &source[before_start..before_end];
+            let after = &source[after_start..after_end];
 
             if comma_count < 2 {
                 out.push_str(at_least_one_space(after));
@@ -282,12 +306,13 @@ fn build_modern_fixed_call(
                 out.push('/');
                 out.push_str(at_least_one_space(after));
             }
+
             cursor = full_end;
         }
     }
 
     if close_paren > cursor {
-        out.push_str(ctx.slice_range(cursor, close_paren));
+        out.push_str(&source[cursor..close_paren]);
     }
     out.push(')');
     out
@@ -295,12 +320,15 @@ fn build_modern_fixed_call(
 
 /// Returns `ws` if non-empty, or `" "` if empty (matching Stylelint's `atLeastOneSpace`).
 #[inline]
+#[must_use]
 fn at_least_one_space(ws: &str) -> &str {
     if ws.is_empty() { " " } else { ws }
 }
 
 /// Computes the minimal edit [`Fix`] between `orig` (at `orig_span`) and `fixed`
-/// by trimming their longest common prefix and longest common suffix.
+/// by trimming their longest common prefix and longest common suffix on valid UTF-8
+/// character boundaries.
+#[must_use]
 fn minimal_edit_fix(orig_span: Span, orig: &str, fixed: &str) -> Fix {
     let ob = orig.as_bytes();
     let fb = fixed.as_bytes();
@@ -309,6 +337,11 @@ fn minimal_edit_fix(orig_span: Span, orig: &str, fixed: &str) -> Fix {
     while prefix_len < ob.len() && prefix_len < fb.len() && ob[prefix_len] == fb[prefix_len] {
         prefix_len += 1;
     }
+    while prefix_len > 0
+        && (!orig.is_char_boundary(prefix_len) || !fixed.is_char_boundary(prefix_len))
+    {
+        prefix_len -= 1;
+    }
 
     let mut suffix_len = 0;
     while suffix_len < (ob.len() - prefix_len)
@@ -316,6 +349,12 @@ fn minimal_edit_fix(orig_span: Span, orig: &str, fixed: &str) -> Fix {
         && ob[ob.len() - 1 - suffix_len] == fb[fb.len() - 1 - suffix_len]
     {
         suffix_len += 1;
+    }
+    while suffix_len > 0
+        && (!orig.is_char_boundary(ob.len() - suffix_len)
+            || !fixed.is_char_boundary(fb.len() - suffix_len))
+    {
+        suffix_len -= 1;
     }
 
     let prefix_u32 = u32::try_from(prefix_len).unwrap_or(0);
@@ -332,27 +371,29 @@ fn minimal_edit_fix(orig_span: Span, orig: &str, fixed: &str) -> Fix {
 
 /// Parses direct child nodes of a function call in `args_start..args_end`
 /// following `postcss-value-parser` tokenization rules.
-fn parse_arg_nodes(ctx: &LintContext<'_>, args_start: u32, args_end: u32) -> Vec<ArgNode> {
+#[must_use]
+fn parse_arg_nodes(source: &str, args_start: usize, args_end: usize) -> Vec<ArgNode> {
+    let bytes = source.as_bytes();
     let mut nodes = Vec::new();
     let mut pos = args_start;
 
     while pos < args_end {
         // Check for whitespace and see if it precedes a `,` or `/` divider.
         let ws_start = pos;
-        while pos < args_end && byte_at(ctx, pos).is_ascii_whitespace() {
+        while pos < args_end && bytes[pos].is_ascii_whitespace() {
             pos += 1;
         }
         let ws_end = pos;
 
         if pos < args_end {
-            let b = byte_at(ctx, pos);
+            let b = bytes[pos];
 
             // Comma divider `,` absorbs preceding and following whitespace.
             if b == b',' {
                 let comma_pos = pos;
                 pos += 1;
                 let after_start = pos;
-                while pos < args_end && byte_at(ctx, pos).is_ascii_whitespace() {
+                while pos < args_end && bytes[pos].is_ascii_whitespace() {
                     pos += 1;
                 }
                 let after_end = pos;
@@ -368,9 +409,9 @@ fn parse_arg_nodes(ctx: &LintContext<'_>, args_start: u32, args_end: u32) -> Vec
             }
 
             // Slash divider `/` (when not the start of a comment `/*` or `//`).
-            if b == b'/' && !(pos + 1 < args_end && matches!(byte_at(ctx, pos + 1), b'*' | b'/')) {
+            if b == b'/' && !(pos + 1 < args_end && matches!(bytes[pos + 1], b'*' | b'/')) {
                 pos += 1;
-                while pos < args_end && byte_at(ctx, pos).is_ascii_whitespace() {
+                while pos < args_end && bytes[pos].is_ascii_whitespace() {
                     pos += 1;
                 }
                 nodes.push(ArgNode::Slash);
@@ -388,25 +429,32 @@ fn parse_arg_nodes(ctx: &LintContext<'_>, args_start: u32, args_end: u32) -> Vec
             break;
         }
 
-        let b = byte_at(ctx, pos);
+        let b = bytes[pos];
 
         // Block comment `/* ... */`.
-        if b == b'/' && pos + 1 < args_end && byte_at(ctx, pos + 1) == b'*' {
-            pos = skip_block_comment(ctx, pos, args_end);
+        if b == b'/' && pos + 1 < args_end && bytes[pos + 1] == b'*' {
+            pos = skip_block_comment(bytes, pos, args_end);
+            nodes.push(ArgNode::Other);
+            continue;
+        }
+
+        // Single-line comment `// ...`.
+        if b == b'/' && pos + 1 < args_end && bytes[pos + 1] == b'/' {
+            pos = skip_line_comment(bytes, pos, args_end);
             nodes.push(ArgNode::Other);
             continue;
         }
 
         // Quoted string literal.
         if b == b'"' || b == b'\'' {
-            pos = skip_string(ctx, pos, args_end);
+            pos = skip_string(bytes, pos, args_end);
             nodes.push(ArgNode::Other);
             continue;
         }
 
         // Parenthesized group `( ... )`.
         if b == b'(' {
-            if let Some(close) = find_matching_paren(ctx, pos, args_end) {
+            if let Some(close) = find_matching_paren(bytes, pos, args_end) {
                 pos = close + 1;
             } else {
                 pos = args_end;
@@ -418,20 +466,22 @@ fn parse_arg_nodes(ctx: &LintContext<'_>, args_start: u32, args_end: u32) -> Vec
         // Word or function token.
         let word_start = pos;
         while pos < args_end {
-            let cur = byte_at(ctx, pos);
-            if cur.is_ascii_whitespace() || matches!(cur, b',' | b'(' | b')' | b'"' | b'\'') {
-                break;
+            let cur = bytes[pos];
+            if cur == b'\\' {
+                pos = (pos + 2).min(args_end);
+                continue;
             }
-            if cur == b'/' {
+            if cur.is_ascii_whitespace() || matches!(cur, b',' | b'/' | b'(' | b')' | b'"' | b'\'')
+            {
                 break;
             }
             pos += 1;
         }
         let word_end = pos;
 
-        if word_end < args_end && byte_at(ctx, word_end) == b'(' {
-            let fn_name = ctx.slice_range(word_start, word_end);
-            if let Some(close) = find_matching_paren(ctx, word_end, args_end) {
+        if word_end < args_end && bytes[word_end] == b'(' {
+            let fn_name = &source[word_start..word_end];
+            if let Some(close) = find_matching_paren(bytes, word_end, args_end) {
                 pos = close + 1;
             } else {
                 pos = args_end;
@@ -444,7 +494,7 @@ fn parse_arg_nodes(ctx: &LintContext<'_>, args_start: u32, args_end: u32) -> Vec
             continue;
         }
 
-        let word = ctx.slice_range(word_start, word_end);
+        let word = &source[word_start..word_end];
         if word.starts_with('#') || word.starts_with('$') || word.contains(".$") {
             nodes.push(ArgNode::NonStandardWord);
         } else {
@@ -456,21 +506,38 @@ fn parse_arg_nodes(ctx: &LintContext<'_>, args_start: u32, args_end: u32) -> Vec
 }
 
 /// Finds the matching `)` for an opening `(` at `open_paren_pos`.
-fn find_matching_paren(ctx: &LintContext<'_>, open_paren_pos: u32, len: u32) -> Option<u32> {
-    let mut depth: u32 = 0;
+#[must_use]
+fn find_matching_paren(bytes: &[u8], open_paren_pos: usize, len: usize) -> Option<usize> {
+    let mut depth: usize = 0;
     let mut pos = open_paren_pos;
 
     while pos < len {
-        let b = byte_at(ctx, pos);
+        let b = bytes[pos];
 
-        if b == b'/' && pos + 1 < len && byte_at(ctx, pos + 1) == b'*' {
-            pos = skip_block_comment(ctx, pos, len);
+        if b == b'\\' {
+            pos = (pos + 2).min(len);
             continue;
         }
+
+        if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+            pos = skip_block_comment(bytes, pos, len);
+            continue;
+        }
+
+        if b == b'/'
+            && pos + 1 < len
+            && bytes[pos + 1] == b'/'
+            && (pos == open_paren_pos || bytes[pos - 1] != b':')
+        {
+            pos = skip_line_comment(bytes, pos, len);
+            continue;
+        }
+
         if b == b'"' || b == b'\'' {
-            pos = skip_string(ctx, pos, len);
+            pos = skip_string(bytes, pos, len);
             continue;
         }
+
         if b == b'(' {
             depth += 1;
         } else if b == b')' {
@@ -479,7 +546,6 @@ fn find_matching_paren(ctx: &LintContext<'_>, open_paren_pos: u32, len: u32) -> 
                 return Some(pos);
             }
         }
-
         pos += 1;
     }
 
@@ -487,29 +553,35 @@ fn find_matching_paren(ctx: &LintContext<'_>, open_paren_pos: u32, len: u32) -> 
 }
 
 /// Skips a `/* ... */` block comment starting at `pos`.
-fn skip_block_comment(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
+#[inline]
+#[must_use]
+fn skip_block_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
     pos += 2;
-    while pos + 1 < len && !(byte_at(ctx, pos) == b'*' && byte_at(ctx, pos + 1) == b'/') {
+    while pos + 1 < len && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
         pos += 1;
     }
-    if pos + 1 < len { pos + 2 } else { len }
+    (pos + 2).min(len)
 }
 
 /// Skips a `// ...` line comment starting at `pos`.
-fn skip_line_comment(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
+#[inline]
+#[must_use]
+fn skip_line_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
     pos += 2;
-    while pos < len && byte_at(ctx, pos) != b'\n' {
+    while pos < len && bytes[pos] != b'\n' {
         pos += 1;
     }
     pos
 }
 
 /// Skips a quoted string literal starting at `pos`.
-fn skip_string(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
-    let quote = byte_at(ctx, pos);
+#[inline]
+#[must_use]
+fn skip_string(bytes: &[u8], mut pos: usize, len: usize) -> usize {
+    let quote = bytes[pos];
     pos += 1;
     while pos < len {
-        let cur = byte_at(ctx, pos);
+        let cur = bytes[pos];
         if cur == b'\\' {
             pos = (pos + 2).min(len);
             continue;
@@ -522,31 +594,37 @@ fn skip_string(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
     len
 }
 
-/// Returns the byte at `pos` in the source string.
-#[inline]
-fn byte_at(ctx: &LintContext<'_>, pos: u32) -> u8 {
-    ctx.slice_range(pos, pos + 1).as_bytes()[0]
-}
-
 /// Returns `true` if `b` can start a CSS identifier.
 #[inline]
+#[must_use]
 fn is_ident_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
 }
 
 /// Returns `true` if `b` can continue a CSS identifier.
 #[inline]
+#[must_use]
 fn is_ident_char(b: u8) -> bool {
     is_ident_start(b) || b.is_ascii_digit()
+}
+
+/// Returns `true` if `b` immediately before an identifier means the identifier is
+/// part of a larger `postcss-value-parser` word (such as `color.rgb(...)`,
+/// `$rgb(...)`, `#rgb(...)`, or `10rgb(...)`).
+#[inline]
+#[must_use]
+fn is_word_prefix_char(b: u8) -> bool {
+    is_ident_char(b) || matches!(b, b'.' | b'#' | b'$' | b'@' | b'\\')
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
+    use super::ColorFunctionNotation;
     use crate::tester::{Tester, reject, reject_warnings};
 
-    const NAME: &str = "color-function-notation";
+    const NAME: &str = ColorFunctionNotation::NAME;
     const MODERN_MESSAGE: &str = "Expected modern color-function notation";
     const LEGACY_MESSAGE: &str = "Expected legacy color-function notation";
 
@@ -640,7 +718,11 @@ mod tests {
             )
             .with_edit_info(
                 0,
-                (15, 82, "(\n\t\tcalc(var(--hue) + 30) /* comment */\n\t\t28% 50% /* comment */ /"),
+                (
+                    15,
+                    82,
+                    "(\n\t\tcalc(var(--hue) + 30) /* comment */\n\t\t28% 50% /* comment */ /",
+                ),
             ),
             reject(
                 "a {\n\tcolor: HSLA(\n\t\tcalc(var(--hue) + 30) /* comment */,\n\t\t28%, 50% /* comment */\n\t\t, 0.2\n\t);\n}",
@@ -650,7 +732,11 @@ mod tests {
             )
             .with_edit_info(
                 0,
-                (15, 85, "(\n\t\tcalc(var(--hue) + 30) /* comment */\n\t\t28% 50% /* comment */\n\t\t/"),
+                (
+                    15,
+                    85,
+                    "(\n\t\tcalc(var(--hue) + 30) /* comment */\n\t\t28% 50% /* comment */\n\t\t/",
+                ),
             ),
             reject_warnings(
                 "a {\n\tbackground-image: linear-gradient(\n\t\tto right,\n\t\trgba(30, 75, 115, 1),\n\t\thsl(255, 255, 255)\n\t);\n}",
@@ -820,6 +906,44 @@ mod tests {
 
         Tester::new(NAME, json!(["legacy"]), pass, fail)
             .with_custom_syntax("postcss-scss")
+            .test();
+    }
+
+    #[test]
+    fn edge_cases_utf8_and_line_comments() {
+        // Multi-byte UTF-8 characters in comments, strings, and custom properties.
+        let pass = &[
+            "/* 日本語 rgba(0, 0, 0, 0.5) */ a { color: rgb(0 0 0); }",
+            "a { content: \"rgba(0, 0, 0, 0.5)\"; }",
+            "a { color: custom-rgba(0, 0, 0, 0.5); }",
+        ];
+
+        let fail = &[reject(
+            "/* Кириллица */ a { color: rgba(var(--цвет-r), var(--цвет-g), var(--цвет-b), 0.5); }",
+            "/* Кириллица */ a { color: rgb(var(--цвет-r) var(--цвет-g) var(--цвет-b) / 0.5); }",
+            MODERN_MESSAGE,
+            (1, 28, 1, 82),
+        )];
+
+        Tester::new(NAME, json!(["modern"]), pass, fail)
+            .with_fix(true)
+            .test();
+
+        let scss_pass = &[
+            "a {\n  color: rgb(\n    0 // red\n    0 // green\n    0 // blue\n  );\n}",
+            "a { color: rgba(#{$r}, #{$g}, #{$b}, 0.5); }",
+        ];
+
+        let scss_fail = &[reject(
+            "a {\n  color: rgba(\n    0, // red\n    0, // green\n    0, // blue\n    0.5\n  );\n}",
+            "a {\n  color: rgb(\n    0 // red\n    0 // green\n    0 // blue\n    / 0.5\n  );\n}",
+            MODERN_MESSAGE,
+            (2, 10, 7, 3),
+        )];
+
+        Tester::new(NAME, json!(["modern"]), scss_pass, scss_fail)
+            .with_custom_syntax("postcss-scss")
+            .with_fix(true)
             .test();
     }
 }

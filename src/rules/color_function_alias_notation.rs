@@ -1,60 +1,65 @@
-//! Rule `color-function-alias-notation`: specify alias notation for color-functions
-//! with an identical syntax.
+//! Specifies alias notation for color-functions with an identical syntax (`color-function-alias-notation`).
 //!
-//! Reference: <https://stylelint.io/user-guide/rules/color-function-alias-notation>
+//! # Checked Constructs
+//!
+//! 1. **Legacy alias color functions (`rgb` / `rgba`, `hsl` / `hsla`)**: Inspects
+//!    every standard color function call inside declaration values (matched
+//!    case-insensitively) and enforces either the `a`-suffixed alias (`rgba()`,
+//!    `hsla()`) or the non-alias form (`rgb()`, `hsl()`), regardless of whether
+//!    an alpha channel argument is present.
+//! 2. **Ignored non-standard preprocessor calls**: In accordance with Stylelint's
+//!    `isStandardSyntaxColorFunction`, calls whose top-level arguments contain a
+//!    hex color (`rgba(#fff, 0.5)`), a Sass variable (`rgba($color, 0.5)` or
+//!    `rgba(module.$color, 0.5)`), or SCSS interpolation (`rgba(#{$color}, 0.5)`)
+//!    are ignored.
 
-use crate::context::LintContext;
-use crate::fix::Fix;
 use oxc_css_parser::{Span, ast::Declaration};
 use serde_json::Value;
 
-use crate::rules::Rule;
-use crate::utils::ast::decl_value_span;
-use crate::utils::reference::{
-    WITH_ALPHA_ALIAS_COLOR_FUNCTIONS, WITHOUT_ALPHA_ALIAS_COLOR_FUNCTIONS, in_set_ignore_case,
+use crate::{
+    context::LintContext,
+    fix::Fix,
+    rules::Rule,
+    utils::{
+        ast::decl_value_span,
+        reference::{
+            WITH_ALPHA_ALIAS_COLOR_FUNCTIONS, WITHOUT_ALPHA_ALIAS_COLOR_FUNCTIONS,
+            in_set_ignore_case,
+        },
+    },
 };
 
 /// Primary option mode for [`ColorFunctionAliasNotation`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     /// Require the `a`-suffixed alias (`rgba()`, `hsla()`).
     WithAlpha,
     /// Require the non-alias form without trailing `a` (`rgb()`, `hsl()`).
+    #[default]
     WithoutAlpha,
 }
 
 crate::define_stx_lint! {
-    /// Require consistent names for the `rgb()` and `hsl()` color function aliases.
+    /// Specify alias notation for color-functions with an identical syntax.
     ///
-    /// Set the primary option to `"with-alpha"` for `rgba()` and `hsla()` or
-    /// `"without-alpha"` for `rgb()` and `hsl()`. There are no secondary options.
-    /// The rule checks the name, not whether the arguments include alpha. It
-    /// skips calls with a top-level hex color or Sass variable argument.
-    /// Autofix adds or removes the suffix without changing arguments.
-    ///
-    /// With `"without-alpha"`:
-    /// ```css
-    /// a { color: rgba(0 0 0 / 50%); } /* reported */
-    /// a { color: rgb(0 0 0 / 50%); }  /* accepted */
-    /// ```
-    "color-function-alias-notation", style, fix = fix;
+    /// Enforces either `"with-alpha"` (`rgba()`, `hsla()`) or `"without-alpha"` (`rgb()`, `hsl()`)
+    /// for color functions with identical syntax, ignoring non-standard preprocessor calls with
+    /// top-level hex or Sass variable arguments.
+    "color-function-alias-notation", style, fix = fix,
+    short_description = "Specify alias notation for color-functions with an identical syntax.";
+
+    #[derive(Debug, Default, Clone)]
     pub struct ColorFunctionAliasNotation {
+        /// Configured alias notation mode.
         mode: Mode,
     }
 }
 
-impl Default for ColorFunctionAliasNotation {
-    fn default() -> Self {
-        Self {
-            mode: Mode::WithoutAlpha,
-        }
-    }
-}
-
 impl ColorFunctionAliasNotation {
-    /// Creates a new `color-function-alias-notation` rule instance from the primary option.
+    /// Constructs [`ColorFunctionAliasNotation`] from the rule's primary option.
     ///
     /// Returns `None` if the primary option is neither `"with-alpha"` nor `"without-alpha"`.
+    #[must_use]
     pub fn from_primary(primary: &Value) -> Option<Self> {
         let mode = match primary.as_str()? {
             "with-alpha" => Mode::WithAlpha,
@@ -64,8 +69,9 @@ impl ColorFunctionAliasNotation {
         Some(Self { mode })
     }
 
-    /// Formats the diagnostic message for a mismatched color function name.
+    /// Formats the diagnostic message matching Stylelint's `messages.expected`.
     #[inline]
+    #[must_use]
     fn expected_message(unfixed: &str, fixed: &str) -> String {
         format!("Expected \"{unfixed}\" to be \"{fixed}\"")
     }
@@ -80,9 +86,9 @@ impl Rule for ColorFunctionAliasNotation {
         let Some(val_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
-        let start = val_span.start;
-        let end = val_span.end;
 
+        let start = val_span.start as usize;
+        let end = (val_span.end as usize).min(ctx.source.len());
         if start >= end {
             return;
         }
@@ -92,66 +98,76 @@ impl Rule for ColorFunctionAliasNotation {
             Mode::WithoutAlpha => WITH_ALPHA_ALIAS_COLOR_FUNCTIONS,
         };
 
+        let bytes = ctx.source.as_bytes();
         let mut i = start;
+
         while i < end {
-            let b = byte_at(ctx, i);
+            let b = bytes[i];
+
+            // Skip escape sequences.
+            if b == b'\\' {
+                i = (i + 2).min(end);
+                continue;
+            }
 
             // Skip block comments `/* ... */`.
-            if b == b'/' && i + 1 < end && byte_at(ctx, i + 1) == b'*' {
-                i = skip_block_comment(ctx, i, end);
+            if b == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
+                i = skip_block_comment(bytes, i, end);
                 continue;
             }
 
             // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
             if b == b'/'
                 && i + 1 < end
-                && byte_at(ctx, i + 1) == b'/'
-                && (i == start || byte_at(ctx, i - 1) != b':')
+                && bytes[i + 1] == b'/'
+                && (i == start || bytes[i - 1] != b':')
             {
-                i = skip_line_comment(ctx, i, end);
+                i = skip_line_comment(bytes, i, end);
                 continue;
             }
 
             // Skip quoted string literals.
             if b == b'"' || b == b'\'' {
-                i = skip_string(ctx, i, end);
+                i = skip_string(bytes, i, end);
                 continue;
             }
 
-            // Scan CSS identifiers and check if followed by `(`.
-            if is_ident_start(b) {
+            // Scan CSS identifiers that start on a clean word boundary and check if followed by `(`.
+            if is_ident_start(b) && (i == start || !is_word_prefix_char(bytes[i - 1])) {
                 let fn_start = i;
                 let mut fn_end = i + 1;
-                while fn_end < end && is_ident_char(byte_at(ctx, fn_end)) {
+                while fn_end < end && is_ident_char(bytes[fn_end]) {
                     fn_end += 1;
                 }
 
                 // Check for a function call `<ident>(`.
-                if fn_end < end && byte_at(ctx, fn_end) == b'(' {
-                    let fn_name = ctx.slice_range(fn_start, fn_end);
-
+                if fn_end < end && bytes[fn_end] == b'(' {
+                    let fn_name = &ctx.source[fn_start..fn_end];
                     if in_set_ignore_case(target_set, fn_name)
-                        && is_standard_syntax_color_function(ctx, fn_end + 1, end)
+                        && is_standard_syntax_color_function(bytes, fn_end + 1, end)
                     {
+                        let fn_start_u32 = fn_start as u32;
+                        let fn_end_u32 = fn_end as u32;
+
                         let (fixed_name, fix) = match self.mode {
                             Mode::WithAlpha => {
                                 let fixed = format!("{fn_name}a");
-                                let last_char = ctx.slice_range(fn_end - 1, fn_end);
+                                let last_char = &ctx.source[fn_end - 1..fn_end];
                                 let fix = Fix::single(
                                     Span {
-                                        start: fn_end - 1,
-                                        end: fn_end,
+                                        start: fn_end_u32 - 1,
+                                        end: fn_end_u32,
                                     },
                                     format!("{last_char}a"),
                                 );
                                 (fixed, fix)
                             }
                             Mode::WithoutAlpha => {
-                                let fixed = ctx.slice_range(fn_start, fn_end - 1).to_string();
+                                let fixed = ctx.source[fn_start..fn_end - 1].to_string();
                                 let fix = Fix::single(
                                     Span {
-                                        start: fn_end - 1,
-                                        end: fn_end,
+                                        start: fn_end_u32 - 1,
+                                        end: fn_end_u32,
                                     },
                                     String::new(),
                                 );
@@ -162,8 +178,8 @@ impl Rule for ColorFunctionAliasNotation {
                         ctx.report_with_fix(
                             self.name(),
                             Span {
-                                start: fn_start,
-                                end: fn_end,
+                                start: fn_start_u32,
+                                end: fn_end_u32,
                             },
                             Self::expected_message(fn_name, &fixed_name),
                             Some(fix),
@@ -180,29 +196,48 @@ impl Rule for ColorFunctionAliasNotation {
     }
 }
 
-/// Checks `isStandardSyntaxColorFunction(node)`: returns `false` if any top-level
-/// argument token inside the function call starts with `#` (hex color) or `$`
-/// (Sass variable), such as `rgba(#fff, 0.5)` or `rgba($color, 0.5)`.
-fn is_standard_syntax_color_function(ctx: &LintContext<'_>, args_start: u32, limit: u32) -> bool {
+/// Checks Stylelint's `isStandardSyntaxColorFunction(node)`: returns `false` if any
+/// top-level argument token inside the function call starts with `#` (hex color or
+/// SCSS `#{...}` interpolation), starts with `$` (Sass variable), or contains `.$`
+/// (SCSS module-namespaced variable, e.g. `rgba(module.$color, 0.5)`).
+#[must_use]
+fn is_standard_syntax_color_function(bytes: &[u8], args_start: usize, limit: usize) -> bool {
     let mut pos = args_start;
-    let mut paren_depth: u32 = 0;
+    let mut paren_depth: usize = 0;
 
     while pos < limit {
-        let b = byte_at(ctx, pos);
+        let b = bytes[pos];
 
-        if b == b'/' && pos + 1 < limit && byte_at(ctx, pos + 1) == b'*' {
-            pos = skip_block_comment(ctx, pos, limit);
+        if b == b'\\' {
+            pos = (pos + 2).min(limit);
             continue;
         }
+
+        if b == b'/' && pos + 1 < limit && bytes[pos + 1] == b'*' {
+            pos = skip_block_comment(bytes, pos, limit);
+            continue;
+        }
+
+        if b == b'/'
+            && pos + 1 < limit
+            && bytes[pos + 1] == b'/'
+            && (pos == args_start || bytes[pos - 1] != b':')
+        {
+            pos = skip_line_comment(bytes, pos, limit);
+            continue;
+        }
+
         if b == b'"' || b == b'\'' {
-            pos = skip_string(ctx, pos, limit);
+            pos = skip_string(bytes, pos, limit);
             continue;
         }
+
         if b == b'(' {
             paren_depth += 1;
             pos += 1;
             continue;
         }
+
         if b == b')' {
             if paren_depth == 0 {
                 return true;
@@ -223,29 +258,35 @@ fn is_standard_syntax_color_function(ctx: &LintContext<'_>, args_start: u32, lim
 }
 
 /// Skips a `/* ... */` block comment starting at `pos`.
-fn skip_block_comment(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
+#[inline]
+#[must_use]
+fn skip_block_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
     pos += 2;
-    while pos + 1 < len && !(byte_at(ctx, pos) == b'*' && byte_at(ctx, pos + 1) == b'/') {
+    while pos + 1 < len && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
         pos += 1;
     }
-    if pos + 1 < len { pos + 2 } else { len }
+    (pos + 2).min(len)
 }
 
 /// Skips a `// ...` line comment starting at `pos`.
-fn skip_line_comment(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
+#[inline]
+#[must_use]
+fn skip_line_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
     pos += 2;
-    while pos < len && byte_at(ctx, pos) != b'\n' {
+    while pos < len && bytes[pos] != b'\n' {
         pos += 1;
     }
     pos
 }
 
 /// Skips a quoted string literal starting at `pos`.
-fn skip_string(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
-    let quote = byte_at(ctx, pos);
+#[inline]
+#[must_use]
+fn skip_string(bytes: &[u8], mut pos: usize, len: usize) -> usize {
+    let quote = bytes[pos];
     pos += 1;
     while pos < len {
-        let cur = byte_at(ctx, pos);
+        let cur = bytes[pos];
         if cur == b'\\' {
             pos = (pos + 2).min(len);
             continue;
@@ -258,34 +299,40 @@ fn skip_string(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
     len
 }
 
-/// Returns the byte at `pos` in the source string.
-#[inline]
-fn byte_at(ctx: &LintContext<'_>, pos: u32) -> u8 {
-    ctx.slice_range(pos, pos + 1).as_bytes()[0]
-}
-
 /// Returns `true` if `b` can start a CSS identifier.
 #[inline]
+#[must_use]
 fn is_ident_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
 }
 
 /// Returns `true` if `b` can continue a CSS identifier.
 #[inline]
+#[must_use]
 fn is_ident_char(b: u8) -> bool {
     is_ident_start(b) || b.is_ascii_digit()
+}
+
+/// Returns `true` if `b` immediately before an identifier means the identifier is
+/// part of a larger `postcss-value-parser` word (such as `module.rgba(...)`,
+/// `$rgba(...)`, `#rgba(...)`, or `10rgb(...)`).
+#[inline]
+#[must_use]
+fn is_word_prefix_char(b: u8) -> bool {
+    is_ident_char(b) || matches!(b, b'.' | b'#' | b'$' | b'@' | b'\\')
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{Tester, reject};
+    use super::ColorFunctionAliasNotation;
+    use crate::tester::{Tester, reject, reject_warnings};
 
-    const NAME: &str = "color-function-alias-notation";
+    const NAME: &str = ColorFunctionAliasNotation::NAME;
 
     fn expected(unfixed: &str, fixed: &str) -> String {
-        format!("Expected \"{unfixed}\" to be \"{fixed}\"")
+        ColorFunctionAliasNotation::expected_message(unfixed, fixed)
     }
 
     #[test]
@@ -365,6 +412,71 @@ mod tests {
         Tester::new(NAME, json!(["without-alpha"]), pass, fail)
             .with_fix(true)
             .with_compute_edit_info(true)
+            .test();
+    }
+
+    #[test]
+    fn edge_cases_utf8_and_preprocessors() {
+        let pass = &[
+            "a { content: \"rgba(0, 0, 0, 0.5)\"; }",
+            "a { color: /* rgba(0, 0, 0, 0.5) */ rgb(0 0 0); }",
+            "a { color: var(--цвет, rgb(0 0 0)); }",
+            "a { color: custom-rgba(0 0 0); }",
+        ];
+
+        let fail = &[
+            reject(
+                "a { color: /* 日本語 */ rgba(0 0 0); }",
+                "a { color: /* 日本語 */ rgb(0 0 0); }",
+                expected("rgba", "rgb"),
+                (1, 22, 1, 26),
+            ),
+            reject(
+                "a { color: var(--цвет, rgba(0 0 0)); }",
+                "a { color: var(--цвет, rgb(0 0 0)); }",
+                expected("rgba", "rgb"),
+                (1, 24, 1, 28),
+            ),
+            reject_warnings(
+                "a { background: linear-gradient(rgba(0 0 0), hsla(0 0% 0%)); }",
+                "a { background: linear-gradient(rgb(0 0 0), hsl(0 0% 0%)); }",
+                vec![
+                    (expected("rgba", "rgb"), (1, 33, 1, 37)),
+                    (expected("hsla", "hsl"), (1, 46, 1, 50)),
+                ],
+            ),
+        ];
+
+        Tester::new(NAME, json!(["without-alpha"]), pass, fail)
+            .with_fix(true)
+            .test();
+
+        let scss_pass = &[
+            "a { color: rgba(#fff, 0.5); }",
+            "a { color: rgba($color, 0.5); }",
+            "a { color: rgba(module.$color, 0.5); }",
+            "a { color: rgba(#{$color}, 0.5); }",
+            "a { color: module.rgba(0, 0, 0, 0.5); }",
+        ];
+
+        let scss_fail = &[
+            reject(
+                "a {\n  color: rgba(\n    0, 0, 0 // $comment\n  );\n}",
+                "a {\n  color: rgb(\n    0, 0, 0 // $comment\n  );\n}",
+                expected("rgba", "rgb"),
+                (2, 10, 2, 14),
+            ),
+            reject(
+                "a { color: rgba(var(--r, $fallback), 0, 0, 0.5); }",
+                "a { color: rgb(var(--r, $fallback), 0, 0, 0.5); }",
+                expected("rgba", "rgb"),
+                (1, 12, 1, 16),
+            ),
+        ];
+
+        Tester::new(NAME, json!(["without-alpha"]), scss_pass, scss_fail)
+            .with_custom_syntax("postcss-scss")
+            .with_fix(true)
             .test();
     }
 }

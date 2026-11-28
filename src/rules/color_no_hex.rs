@@ -1,3 +1,18 @@
+//! Disallow hex colors (`color-no-hex`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declaration values**: Walks word and function nodes in CSS declaration
+//!    values via a `postcss-value-parser`-compatible scanner.
+//! 2. **Hex color words**: Reports any standalone word token matching
+//!    `/^#[\da-z]+$/i` (including 3-, 4-, 6-, and 8-digit hex colors as well as
+//!    malformed alphanumeric `#` tokens of other lengths).
+//! 3. **Ignored constructs**: Ignores comments, quoted strings, `url(...)`
+//!    function arguments (including fragment identifiers like
+//!    `url(../fonts/dashicons.svg#dashicons)`), functions matching
+//!    `ignoreFunctions`, and preprocessor interpolations such as `#$type-box`
+//!    or `#{$var}`.
+
 use crate::context::LintContext;
 use crate::diagnostic::Severity;
 use crate::rules::Rule;
@@ -7,13 +22,18 @@ use oxc_css_parser::ast::Declaration;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+/// Matcher supporting exact strings or `/pattern/flags` regular expressions.
 #[derive(Debug, Clone)]
 enum StringOrRegex {
+    /// Exact case-sensitive string match.
     Exact(String),
+    /// Compiled regular expression match.
     Regex(Regex),
 }
 
 impl StringOrRegex {
+    /// Parses a JSON string into either a slash-delimited regex or an exact string matcher.
+    #[must_use]
     fn parse(s: &str) -> Option<Self> {
         if s.starts_with('/')
             && s.len() >= 2
@@ -21,10 +41,16 @@ impl StringOrRegex {
         {
             let pattern = &s[1..=last_slash];
             let flags = &s[last_slash + 2..];
-            let full_pattern = if flags.contains('i') {
-                format!("(?i){pattern}")
-            } else {
+            let mut prefix = String::new();
+            for flag in ['i', 'm', 's'] {
+                if flags.contains(flag) {
+                    prefix.push(flag);
+                }
+            }
+            let full_pattern = if prefix.is_empty() {
                 pattern.to_string()
+            } else {
+                format!("(?{prefix}){pattern}")
             };
             if let Ok(re) = Regex::new(&full_pattern) {
                 return Some(Self::Regex(re));
@@ -33,6 +59,9 @@ impl StringOrRegex {
         Some(Self::Exact(s.to_string()))
     }
 
+    /// Returns `true` if `candidate` matches this matcher.
+    #[inline]
+    #[must_use]
     fn is_match(&self, candidate: &str) -> bool {
         match self {
             Self::Exact(s) => s == candidate,
@@ -42,25 +71,25 @@ impl StringOrRegex {
 }
 
 crate::define_stx_lint! {
-    /// Forbid hex color notation in declaration values.
+    /// Disallow hex colors.
     ///
-    /// Enable with `true`. The secondary `ignoreFunctions` list takes names
-    /// or slash-delimited regexes and skips the contents of matching calls.
-    /// `url()` contents are also skipped. The rule reports alphanumeric
-    /// hash tokens even if they are not valid hex colors.
-    ///
-    /// ```css
-    /// a { color: #f00; } /* reported */
-    /// a { color: red; }  /* accepted */
-    /// ```
-    "color-no-hex", restriction;
+    /// Reports `#` tokens followed by ASCII alphanumeric characters (`/^#[\da-z]+$/i`)
+    /// in declaration values, while ignoring `url(...)` arguments and functions
+    /// matched by `ignoreFunctions`.
+    "color-no-hex", restriction,
+    short_description = "Disallow hex colors.";
+
     pub struct ColorNoHex {
+        /// Function name matchers from `ignoreFunctions`.
         ignore_functions: Vec<StringOrRegex>,
+        /// Diagnostic severity level.
         pub severity: Severity,
     }
 }
 
 impl ColorNoHex {
+    /// Constructs the rule from primary and secondary configuration options.
+    #[must_use]
     pub fn from_config(
         primary: &Value,
         secondary: Option<&Map<String, Value>>,
@@ -72,13 +101,19 @@ impl ColorNoHex {
 
         let mut ignore_functions = Vec::new();
         if let Some(sec) = secondary
-            && let Some(arr) = sec.get("ignoreFunctions").and_then(|v| v.as_array())
+            && let Some(funcs_val) = sec.get("ignoreFunctions")
         {
-            for item in arr {
-                if let Some(s) = item.as_str()
-                    && let Some(matcher) = StringOrRegex::parse(s)
-                {
+            if let Some(s) = funcs_val.as_str() {
+                if let Some(matcher) = StringOrRegex::parse(s) {
                     ignore_functions.push(matcher);
+                }
+            } else if let Some(arr) = funcs_val.as_array() {
+                for item in arr {
+                    if let Some(s) = item.as_str()
+                        && let Some(matcher) = StringOrRegex::parse(s)
+                    {
+                        ignore_functions.push(matcher);
+                    }
                 }
             }
         }
@@ -89,11 +124,17 @@ impl ColorNoHex {
         })
     }
 
+    /// Returns `true` if `func_name` matches `ignoreFunctions`.
+    #[inline]
+    #[must_use]
     fn is_ignored_function(&self, func_name: &str) -> bool {
         self.ignore_functions.iter().any(|m| m.is_match(func_name))
     }
 }
 
+/// Formats the diagnostic message when a hex color is disallowed.
+#[inline]
+#[must_use]
 pub fn rejected_msg(hex: &str) -> String {
     format!("Disallowed hex color \"{hex}\"")
 }
@@ -107,17 +148,16 @@ impl Rule for ColorNoHex {
         let Some((val_raw, val_span)) = decl_value_raw(ctx.source, decl) else {
             return;
         };
-
         if !val_raw.contains('#') {
             return;
         }
-
         let nodes = parse_value_nodes(val_raw);
         self.walk_nodes(&nodes, val_raw, val_span.start, ctx);
     }
 }
 
 impl ColorNoHex {
+    /// Walks parsed value nodes, mirroring `postcss-value-parser`'s `.walk()` behavior.
     fn walk_nodes<'a>(
         &self,
         nodes: &[ValueNode],
@@ -156,17 +196,19 @@ impl ColorNoHex {
     }
 }
 
+/// Returns `true` if `word` matches Stylelint's `HEX` pattern (`/^#[\da-z]+$/i`).
+#[inline]
+#[must_use]
 fn is_hex_color(word: &str) -> bool {
-    // Matches /^#[\da-z]+$/i
     word.starts_with('#') && word.len() > 1 && word[1..].bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
+/// A parsed `postcss-value-parser` word or function node.
 #[derive(Debug)]
 enum ValueNode {
-    Word {
-        start: usize,
-        end: usize,
-    },
+    /// A `word` node with byte offsets in the declaration value slice.
+    Word { start: usize, end: usize },
+    /// A `function` node (including unnamed parenthesized blocks) and its child nodes.
     Function {
         name_start: usize,
         name_end: usize,
@@ -174,12 +216,27 @@ enum ValueNode {
     },
 }
 
+/// Parses a declaration value string into a tree of `ValueNode` items.
+#[must_use]
 fn parse_value_nodes(s: &str) -> Vec<ValueNode> {
     let bytes = s.as_bytes();
     let (nodes, _) = parse_value_slice(s, bytes, 0, bytes.len(), false);
     nodes
 }
 
+/// Advances past an escape sequence starting at `i` (where `bytes[i] == b'\\'`),
+/// respecting UTF-8 character boundaries.
+#[inline]
+#[must_use]
+fn skip_escape(s: &str, i: usize, limit: usize) -> usize {
+    if i + 1 >= limit {
+        return limit;
+    }
+    let next_char_len = s[i + 1..limit].chars().next().map_or(1, char::len_utf8);
+    (i + 1 + next_char_len).min(limit)
+}
+
+/// Recursively parses a slice of a declaration value into `ValueNode` items.
 fn parse_value_slice(
     s: &str,
     bytes: &[u8],
@@ -190,12 +247,11 @@ fn parse_value_slice(
     let mut nodes = Vec::new();
     while i < limit {
         let b = bytes[i];
-
         if stop_at_close_paren && b == b')' {
             return (nodes, i + 1);
         }
 
-        // Whitespace or dividers
+        // Whitespace, dividers, or comments
         if b.is_ascii_whitespace() || matches!(b, b',' | b'/' | b':') {
             if b == b'/' && i + 1 < limit && bytes[i + 1] == b'*' {
                 i += 2;
@@ -216,13 +272,13 @@ fn parse_value_slice(
             continue;
         }
 
-        // Strings
+        // Quoted strings
         if b == b'\'' || b == b'"' {
             let quote = b;
             i += 1;
             while i < limit {
                 if bytes[i] == b'\\' {
-                    i = (i + 2).min(limit);
+                    i = skip_escape(s, i, limit);
                     continue;
                 }
                 if bytes[i] == quote {
@@ -252,7 +308,7 @@ fn parse_value_slice(
         while i < limit {
             let c = bytes[i];
             if c == b'\\' {
-                i = (i + 2).min(limit);
+                i = skip_escape(s, i, limit);
                 continue;
             }
             if c.is_ascii_whitespace()
@@ -267,7 +323,7 @@ fn parse_value_slice(
         if i < limit && bytes[i] == b'(' {
             let func_name = &s[word_start..word_end];
             if func_name.eq_ignore_ascii_case("url") {
-                let next_i = skip_url_args(bytes, i + 1, limit);
+                let next_i = skip_url_args(s, bytes, i + 1, limit);
                 nodes.push(ValueNode::Function {
                     name_start: word_start,
                     name_end: word_end,
@@ -295,7 +351,8 @@ fn parse_value_slice(
     (nodes, i)
 }
 
-fn skip_url_args(bytes: &[u8], mut i: usize, limit: usize) -> usize {
+/// Skips past the closing `)` of a `url(...)` function call.
+fn skip_url_args(s: &str, bytes: &[u8], mut i: usize, limit: usize) -> usize {
     while i < limit && bytes[i].is_ascii_whitespace() {
         i += 1;
     }
@@ -304,7 +361,7 @@ fn skip_url_args(bytes: &[u8], mut i: usize, limit: usize) -> usize {
         i += 1;
         while i < limit {
             if bytes[i] == b'\\' {
-                i = (i + 2).min(limit);
+                i = skip_escape(s, i, limit);
                 continue;
             }
             if bytes[i] == quote {
@@ -322,10 +379,9 @@ fn skip_url_args(bytes: &[u8], mut i: usize, limit: usize) -> usize {
             i
         };
     }
-
     while i < limit && bytes[i] != b')' {
         if bytes[i] == b'\\' {
-            i = (i + 2).min(limit);
+            i = skip_escape(s, i, limit);
             continue;
         }
         i += 1;
@@ -339,14 +395,14 @@ fn skip_url_args(bytes: &[u8], mut i: usize, limit: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::rejected_msg;
+    use crate::tester::{Tester, reject, reject_message, reject_messages, reject_warnings};
     use serde_json::json;
-
-    use crate::tester::{Tester, reject, reject_message, reject_messages};
 
     const NAME: &str = "color-no-hex";
 
     fn rejected(hex: &str) -> String {
-        format!("Disallowed hex color \"{hex}\"")
+        rejected_msg(hex)
     }
 
     #[test]
@@ -361,7 +417,6 @@ mod tests {
             "a { box-sizing: #$type-box; }",
             "@font-face {\nfont-family: dashicons;\nsrc: url(data:application/font-woff;charset=utf-8;base64, ABCDEF==) format(\"woff\"),\nurl(../fonts/dashicons.ttf) format(\"truetype\"),\nurl(../fonts/dashicons.svg#dashicons) format(\"svg\");\nfont-weight: normal;\nfont-style: normal;\n}",
         ];
-
         let fail = &[
             reject(
                 "a { color: #12345; }",
@@ -412,7 +467,6 @@ mod tests {
                 (1, 12, 1, 21),
             ),
         ];
-
         Tester::new(NAME, json!([true]), pass, fail).test();
     }
 
@@ -427,7 +481,6 @@ mod tests {
             "css` color: red /* #ff0000 */; `;",
             "css` color: linear-gradient(green, rgb(123, 123, 123), hsl(24, 70%, 80%)); `;",
         ];
-
         let fail = &[
             reject_message("css` color: #abcdef `;", None, rejected("#abcdef")),
             reject_messages(
@@ -436,7 +489,6 @@ mod tests {
                 vec![rejected("#aaa"), rejected("#ffff"), rejected("#01234567")],
             ),
         ];
-
         Tester::new(NAME, json!([true]), pass, fail)
             .with_custom_syntax("naive-css-in-js")
             .test();
@@ -448,14 +500,12 @@ mod tests {
             "a { color: var(--foo, #fff); }",
             "a { color: --foo(#fff); }",
         ];
-
         let fail = &[reject(
             "a { color: #ffffff; }",
             None,
             rejected("#ffffff"),
             (1, 12, 1, 19),
         )];
-
         Tester::new(
             NAME,
             json!([true, { "ignoreFunctions": ["var", "/^--/"] }]),
@@ -463,5 +513,36 @@ mod tests {
             fail,
         )
         .test();
+    }
+
+    #[test]
+    fn utf8_and_nested_function_edge_cases() {
+        let pass = &[
+            "a { color: red /* #ff0000 🎨 */; }",
+            "a { background: URL(#aabbcc); }",
+            "a { background: url('#aabbcc'); }",
+            "a { color: #{$var}; }",
+            "a { content: \"🎨 \\ä #fff\"; color: pink; }",
+        ];
+        let fail = &[
+            reject(
+                "a { color: \\ä(#fff); }",
+                None,
+                rejected("#fff"),
+                (1, 16, 1, 20),
+            ),
+            reject_warnings(
+                "a { background-color: linear-gradient(#aaa, #ffff, #01234567); }",
+                None,
+                vec![
+                    (rejected("#aaa"), (1, 39, 1, 43)),
+                    (rejected("#ffff"), (1, 45, 1, 50)),
+                    (rejected("#01234567"), (1, 52, 1, 61)),
+                ],
+            ),
+        ];
+        Tester::new(NAME, json!([true]), pass, fail)
+            .with_custom_syntax("postcss-scss")
+            .test();
     }
 }

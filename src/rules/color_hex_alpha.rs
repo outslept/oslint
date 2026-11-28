@@ -1,50 +1,56 @@
-//! Rule `color-hex-alpha`: require or disallow alpha channel for hex colors.
+//! Requires or disallows an alpha channel for hex colors (`color-hex-alpha`).
 //!
-//! Reference: <https://stylelint.io/user-guide/rules/color-hex-alpha>
+
+//!
+//! # Checked Constructs
+//!
+//! 1. **Hex color tokens in declaration values**: Inspects valid 3-, 4-, 6-, and
+//!    8-digit hex color words (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, matched
+//!    case-insensitively) inside CSS declarations and preprocessor variable
+//!    declarations (such as SCSS `$var: #fff`).
+//! 2. **Ignored constructs**:
+//!    - `url(...)` function arguments (`isUrlFunction(node)`), such as
+//!      `url(#fff)` or `url(icon.svg#fff)`.
+//!    - Invalid hex lengths (`#12`, `#12345`, `#1234567`) and non-hex tokens.
+//!    - SCSS interpolations such as `#{f}` or `#{$var}`.
+//!    - Hex-like tokens inside comments or quoted strings.
 
 use oxc_css_parser::{Span, ast::Stylesheet};
 use serde_json::Value;
 
-use crate::context::LintContext;
-use crate::rules::Rule;
+use crate::{context::LintContext, rules::Rule};
 
 /// Primary option mode for [`ColorHexAlpha`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     /// Require an alpha channel in all hex colors (`#rgba` or `#rrggbbaa`).
     Always,
     /// Disallow an alpha channel in all hex colors (`#rgb` or `#rrggbb`).
+    #[default]
     Never,
 }
 
 crate::define_stx_lint! {
-    /// Require or forbid an explicit alpha channel in hex colors.
+    /// Require or disallow alpha channel for hex colors.
     ///
-    /// Use `"always"` for four or eight digits and `"never"` for three or six
-    /// digits. There are no secondary options. The rule checks valid hex
-    /// colors, not malformed hashes, URL fragments, or Sass interpolation.
-    ///
-    /// With `"always"`, even fully opaque colors need an alpha digit:
-    /// ```css
-    /// a { color: #123; }  /* reported */
-    /// a { color: #123f; } /* accepted */
-    /// ```
-    "color-hex-alpha", style;
+    /// Enforces either `"always"` (4- or 8-digit hex colors with an explicit alpha channel) or
+    /// `"never"` (3- or 6-digit hex colors without an alpha channel) across declaration values,
+    /// ignoring `url(...)` functions and preprocessor interpolations.
+    "color-hex-alpha", style,
+    short_description = "Require or disallow alpha channel for hex colors.";
+
+    #[derive(Debug, Default, Clone)]
     pub struct ColorHexAlpha {
+        /// Configured hex alpha mode (`"always"` or `"never"`).
         mode: Mode,
     }
 }
 
-impl Default for ColorHexAlpha {
-    fn default() -> Self {
-        Self { mode: Mode::Never }
-    }
-}
-
 impl ColorHexAlpha {
-    /// Creates a new `color-hex-alpha` rule instance from the primary option.
+    /// Constructs [`ColorHexAlpha`] from the rule's primary option.
     ///
     /// Returns `None` if the primary option is neither `"always"` nor `"never"`.
+    #[must_use]
     pub fn from_primary(primary: &Value) -> Option<Self> {
         let mode = match primary.as_str()? {
             "always" => Mode::Always,
@@ -56,12 +62,14 @@ impl ColorHexAlpha {
 
     /// Formats the diagnostic message when `"always"` is configured and a hex color lacks alpha.
     #[inline]
+    #[must_use]
     fn expected_message(hex: &str) -> String {
         format!("Expected alpha channel in \"{hex}\"")
     }
 
     /// Formats the diagnostic message when `"never"` is configured and a hex color has alpha.
     #[inline]
+    #[must_use]
     fn rejected_message(hex: &str) -> String {
         format!("Expected no alpha channel in \"{hex}\"")
     }
@@ -73,74 +81,114 @@ impl Rule for ColorHexAlpha {
     }
 
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        let len = u32::try_from(ctx.source.len()).unwrap_or(u32::MAX);
-        let mut pos: u32 = 0;
-        let mut paren_depth: u32 = 0;
-        let mut colon_pos: Option<u32> = None;
+        if !ctx.source.contains('#') {
+            return;
+        }
+
+        let bytes = ctx.source.as_bytes();
+        let len = bytes.len();
+        let mut pos = 0usize;
+        let mut paren_depth = 0usize;
+        let mut colon_pos: Option<usize> = None;
+        let mut at_stmt_start = true;
+        let mut is_at_rule_stmt = false;
+
         while pos < len {
-            let b = byte_at(ctx, pos);
-            // Skip block comments `/* ... */`.
-            if b == b'/' && pos + 1 < len && byte_at(ctx, pos + 1) == b'*' {
-                pos = skip_block_comment(ctx, pos, len);
+            let b = bytes[pos];
+
+            // Whitespace preserves `at_stmt_start`.
+            if b.is_ascii_whitespace() {
+                pos += 1;
                 continue;
             }
+
+            // Skip escape sequences.
+            if b == b'\\' {
+                at_stmt_start = false;
+                pos = (pos + 2).min(len);
+                continue;
+            }
+
+            // Skip block comments `/* ... */`.
+            if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+                pos = skip_block_comment(bytes, pos, len);
+                continue;
+            }
+
             // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
             if b == b'/'
                 && pos + 1 < len
-                && byte_at(ctx, pos + 1) == b'/'
-                && (pos == 0 || byte_at(ctx, pos - 1) != b':')
+                && bytes[pos + 1] == b'/'
+                && (pos == 0 || bytes[pos - 1] != b':')
             {
-                pos = skip_line_comment(ctx, pos, len);
+                pos = skip_line_comment(bytes, pos, len);
                 continue;
             }
+
             // Skip quoted string literals.
             if b == b'"' || b == b'\'' {
-                pos = skip_string(ctx, pos, len);
+                at_stmt_start = false;
+                pos = skip_string(bytes, pos, len);
                 continue;
             }
+
+            if at_stmt_start && paren_depth == 0 {
+                is_at_rule_stmt = b == b'@';
+                at_stmt_start = false;
+            }
+
             if b == b'(' {
                 paren_depth += 1;
                 pos += 1;
                 continue;
             }
+
             if b == b')' {
                 paren_depth = paren_depth.saturating_sub(1);
                 pos += 1;
                 continue;
             }
+
             if paren_depth == 0 {
-                if b == b':' && colon_pos.is_none() {
+                if b == b':' && colon_pos.is_none() && !is_at_rule_stmt {
                     colon_pos = Some(pos);
                     pos += 1;
                     continue;
                 }
+
                 // Opening brace `{` means any preceding `:` was a pseudo-class in a selector,
-                // unless it is a `#{...}` SCSS interpolation inside a declaration value.
+                // unless it is a `#{...}` SCSS interpolation.
                 if b == b'{' {
-                    if colon_pos.is_some()
-                        && pos > 0
-                        && byte_at(ctx, pos - 1) == b'#'
-                        && let Some(close_brace) = find_matching_brace(ctx, pos, len)
+                    if pos > 0
+                        && bytes[pos - 1] == b'#'
+                        && let Some(close_brace) = find_matching_brace(bytes, pos, len)
                     {
                         pos = close_brace + 1;
                         continue;
                     }
                     colon_pos = None;
+                    at_stmt_start = true;
+                    is_at_rule_stmt = false;
                     pos += 1;
                     continue;
                 }
+
                 // End of declaration (`;` or `}`).
                 if b == b';' || b == b'}' {
                     if let Some(colon) = colon_pos {
                         self.check_value_range(ctx, colon + 1, pos);
                     }
                     colon_pos = None;
+                    at_stmt_start = true;
+                    is_at_rule_stmt = false;
                     pos += 1;
                     continue;
                 }
             }
+
             pos += 1;
         }
+
         // Check trailing declaration without a semicolon at EOF (e.g. `$var: #fff`).
         if let Some(colon) = colon_pos {
             self.check_value_range(ctx, colon + 1, len);
@@ -149,106 +197,126 @@ impl Rule for ColorHexAlpha {
 }
 
 impl ColorHexAlpha {
-    /// Scans a declaration value range `val_start..val_end` for hex color tokens.
-    fn check_value_range<'a>(&self, ctx: &mut LintContext<'a>, val_start: u32, val_end: u32) {
+    /// Scans a declaration value range `val_start..val_end` for hex color word tokens.
+    fn check_value_range<'a>(&self, ctx: &mut LintContext<'a>, val_start: usize, val_end: usize) {
+        let bytes = ctx.source.as_bytes();
         let mut i = val_start;
+
         while i < val_end {
-            let b = byte_at(ctx, i);
-            // Skip block comments.
-            if b == b'/' && i + 1 < val_end && byte_at(ctx, i + 1) == b'*' {
-                i = skip_block_comment(ctx, i, val_end);
+            let b = bytes[i];
+
+            // Skip whitespace and single-character `postcss-value-parser` delimiters.
+            if b.is_ascii_whitespace() || matches!(b, b',' | b':' | b'(' | b')' | b';') {
+                i += 1;
                 continue;
             }
-            // Skip single-line comments.
+
+            // Skip block comments `/* ... */`.
+            if b == b'/' && i + 1 < val_end && bytes[i + 1] == b'*' {
+                i = skip_block_comment(bytes, i, val_end);
+                continue;
+            }
+
+            // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
             if b == b'/'
                 && i + 1 < val_end
-                && byte_at(ctx, i + 1) == b'/'
-                && (i == val_start || byte_at(ctx, i - 1) != b':')
+                && bytes[i + 1] == b'/'
+                && (i == val_start || bytes[i - 1] != b':')
             {
-                i = skip_line_comment(ctx, i, val_end);
+                i = skip_line_comment(bytes, i, val_end);
                 continue;
             }
+
+            // Standalone slash divider `/`.
+            if b == b'/' {
+                i += 1;
+                continue;
+            }
+
             // Skip quoted string literals.
             if b == b'"' || b == b'\'' {
-                i = skip_string(ctx, i, val_end);
+                i = skip_string(bytes, i, val_end);
                 continue;
             }
-            // Skip `url(...)` functions (`isUrlFunction(node)`).
-            if is_ident_start(b) {
-                let ident_start = i;
-                let mut ident_end = i + 1;
-                while ident_end < val_end && is_ident_char(byte_at(ctx, ident_end)) {
-                    ident_end += 1;
+
+            // Scan a `postcss-value-parser` word token (keeping `#{...}` interpolations intact).
+            let word_start = i;
+            while i < val_end {
+                let cur = bytes[i];
+                if cur == b'\\' {
+                    i = (i + 2).min(val_end);
+                    continue;
                 }
-                if ident_end < val_end
-                    && byte_at(ctx, ident_end) == b'('
-                    && ctx
-                        .slice_range(ident_start, ident_end)
-                        .eq_ignore_ascii_case("url")
+                if cur == b'#'
+                    && i + 1 < val_end
+                    && bytes[i + 1] == b'{'
+                    && let Some(close_brace) = find_matching_brace(bytes, i + 1, val_end)
                 {
-                    if let Some(close_paren) = find_matching_paren(ctx, ident_end, val_end) {
+                    i = close_brace + 1;
+                    continue;
+                }
+                if !is_word_char(cur) {
+                    break;
+                }
+                i += 1;
+            }
+            let word_end = i;
+
+            if word_start == word_end {
+                i += 1;
+                continue;
+            }
+
+            let word = &ctx.source[word_start..word_end];
+
+            // If followed by `(`, this word is a function name.
+            if word_end < val_end && bytes[word_end] == b'(' {
+                // Skip `url(...)` functions (`isUrlFunction(node)`).
+                if word.eq_ignore_ascii_case("url") {
+                    if let Some(close_paren) = find_matching_paren(bytes, word_end, val_end) {
                         i = close_paren + 1;
                     } else {
                         i = val_end;
                     }
-                    continue;
+                } else {
+                    i = word_end + 1;
                 }
-                i = ident_end;
                 continue;
             }
-            // Check `#...` tokens.
-            if b == b'#' {
-                // Skip SCSS interpolation `#{...}`.
-                if i + 1 < val_end && byte_at(ctx, i + 1) == b'{' {
-                    if let Some(close_brace) = find_matching_brace(ctx, i + 1, val_end) {
-                        i = close_brace + 1;
-                    } else {
-                        i = val_end;
+
+            if is_hex_color(word) {
+                let has_alpha = has_alpha_channel(word);
+                match self.mode {
+                    Mode::Always if !has_alpha => {
+                        ctx.report(
+                            self.name(),
+                            Span {
+                                start: word_start as u32,
+                                end: word_end as u32,
+                            },
+                            Self::expected_message(word),
+                        );
                     }
-                    continue;
-                }
-                let hex_start = i;
-                let mut hex_end = i + 1;
-                while hex_end < val_end && is_word_char(byte_at(ctx, hex_end)) {
-                    hex_end += 1;
-                }
-                let word = ctx.slice_range(hex_start, hex_end);
-                if is_hex_color(word) {
-                    let has_alpha = has_alpha_channel(word);
-                    match self.mode {
-                        Mode::Always if !has_alpha => {
-                            ctx.report(
-                                self.name(),
-                                Span {
-                                    start: hex_start,
-                                    end: hex_end,
-                                },
-                                Self::expected_message(word),
-                            );
-                        }
-                        Mode::Never if has_alpha => {
-                            ctx.report(
-                                self.name(),
-                                Span {
-                                    start: hex_start,
-                                    end: hex_end,
-                                },
-                                Self::rejected_message(word),
-                            );
-                        }
-                        _ => {}
+                    Mode::Never if has_alpha => {
+                        ctx.report(
+                            self.name(),
+                            Span {
+                                start: word_start as u32,
+                                end: word_end as u32,
+                            },
+                            Self::rejected_message(word),
+                        );
                     }
+                    _ => {}
                 }
-                i = hex_end;
-                continue;
             }
-            i += 1;
         }
     }
 }
 
 /// Returns `true` if `word` is a valid CSS hex color (`#` followed by 3, 4, 6, or 8 hex digits).
 #[inline]
+#[must_use]
 fn is_hex_color(word: &str) -> bool {
     let bytes = word.as_bytes();
     matches!(bytes.len(), 4 | 5 | 7 | 9)
@@ -258,22 +326,36 @@ fn is_hex_color(word: &str) -> bool {
 
 /// Returns `true` if `hex` has an alpha channel (4-digit `#rgba` or 8-digit `#rrggbbaa`).
 #[inline]
+#[must_use]
 fn has_alpha_channel(hex: &str) -> bool {
     hex.len() == 5 || hex.len() == 9
 }
 
 /// Finds the matching `)` for an opening `(` at `open_paren_pos`.
-fn find_matching_paren(ctx: &LintContext<'_>, open_paren_pos: u32, len: u32) -> Option<u32> {
-    let mut depth: u32 = 0;
+#[must_use]
+fn find_matching_paren(bytes: &[u8], open_paren_pos: usize, len: usize) -> Option<usize> {
+    let mut depth = 0usize;
     let mut pos = open_paren_pos;
     while pos < len {
-        let b = byte_at(ctx, pos);
-        if b == b'/' && pos + 1 < len && byte_at(ctx, pos + 1) == b'*' {
-            pos = skip_block_comment(ctx, pos, len);
+        let b = bytes[pos];
+        if b == b'\\' {
+            pos = (pos + 2).min(len);
+            continue;
+        }
+        if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+            pos = skip_block_comment(bytes, pos, len);
+            continue;
+        }
+        if b == b'/'
+            && pos + 1 < len
+            && bytes[pos + 1] == b'/'
+            && (pos == open_paren_pos || bytes[pos - 1] != b':')
+        {
+            pos = skip_line_comment(bytes, pos, len);
             continue;
         }
         if b == b'"' || b == b'\'' {
-            pos = skip_string(ctx, pos, len);
+            pos = skip_string(bytes, pos, len);
             continue;
         }
         if b == b'(' {
@@ -290,13 +372,22 @@ fn find_matching_paren(ctx: &LintContext<'_>, open_paren_pos: u32, len: u32) -> 
 }
 
 /// Finds the matching `}` for an opening `{` at `open_brace_pos`.
-fn find_matching_brace(ctx: &LintContext<'_>, open_brace_pos: u32, len: u32) -> Option<u32> {
-    let mut depth: u32 = 0;
+#[must_use]
+fn find_matching_brace(bytes: &[u8], open_brace_pos: usize, len: usize) -> Option<usize> {
+    let mut depth = 0usize;
     let mut pos = open_brace_pos;
     while pos < len {
-        let b = byte_at(ctx, pos);
+        let b = bytes[pos];
+        if b == b'\\' {
+            pos = (pos + 2).min(len);
+            continue;
+        }
+        if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+            pos = skip_block_comment(bytes, pos, len);
+            continue;
+        }
         if b == b'"' || b == b'\'' {
-            pos = skip_string(ctx, pos, len);
+            pos = skip_string(bytes, pos, len);
             continue;
         }
         if b == b'{' {
@@ -313,29 +404,35 @@ fn find_matching_brace(ctx: &LintContext<'_>, open_brace_pos: u32, len: u32) -> 
 }
 
 /// Skips a `/* ... */` block comment starting at `pos`.
-fn skip_block_comment(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
+#[inline]
+#[must_use]
+fn skip_block_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
     pos += 2;
-    while pos + 1 < len && !(byte_at(ctx, pos) == b'*' && byte_at(ctx, pos + 1) == b'/') {
+    while pos + 1 < len && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
         pos += 1;
     }
-    if pos + 1 < len { pos + 2 } else { len }
+    (pos + 2).min(len)
 }
 
 /// Skips a `// ...` line comment starting at `pos`.
-fn skip_line_comment(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
+#[inline]
+#[must_use]
+fn skip_line_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
     pos += 2;
-    while pos < len && byte_at(ctx, pos) != b'\n' {
+    while pos < len && bytes[pos] != b'\n' {
         pos += 1;
     }
     pos
 }
 
 /// Skips a quoted string literal starting at `pos`.
-fn skip_string(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
-    let quote = byte_at(ctx, pos);
+#[inline]
+#[must_use]
+fn skip_string(bytes: &[u8], mut pos: usize, len: usize) -> usize {
+    let quote = bytes[pos];
     pos += 1;
     while pos < len {
-        let cur = byte_at(ctx, pos);
+        let cur = bytes[pos];
         if cur == b'\\' {
             pos = (pos + 2).min(len);
             continue;
@@ -348,26 +445,9 @@ fn skip_string(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
     len
 }
 
-/// Returns the byte at `pos` in the source string.
+/// Returns `true` if `b` can be part of a `postcss-value-parser` word token.
 #[inline]
-fn byte_at(ctx: &LintContext<'_>, pos: u32) -> u8 {
-    ctx.slice_range(pos, pos + 1).as_bytes()[0]
-}
-
-/// Returns `true` if `b` can start a CSS identifier.
-#[inline]
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
-}
-
-/// Returns `true` if `b` can continue a CSS identifier.
-#[inline]
-fn is_ident_char(b: u8) -> bool {
-    is_ident_start(b) || b.is_ascii_digit()
-}
-
-/// Returns `true` if `b` is part of a `postcss-value-parser` word token.
-#[inline]
+#[must_use]
 fn is_word_char(b: u8) -> bool {
     !b.is_ascii_whitespace()
         && !matches!(
@@ -380,12 +460,17 @@ fn is_word_char(b: u8) -> bool {
 mod tests {
     use serde_json::json;
 
+    use super::ColorHexAlpha;
     use crate::tester::{Tester, reject, reject_warnings};
 
-    const NAME: &str = "color-hex-alpha";
+    const NAME: &str = ColorHexAlpha::NAME;
 
     fn expected(hex: &str) -> String {
-        format!("Expected alpha channel in \"{hex}\"")
+        ColorHexAlpha::expected_message(hex)
+    }
+
+    fn rejected(hex: &str) -> String {
+        ColorHexAlpha::rejected_message(hex)
     }
 
     #[test]
@@ -421,10 +506,11 @@ mod tests {
     #[test]
     fn never() {
         let pass = &["a { color: #fff; }", "a { color: #ffffff; }"];
+
         let fail = &[reject(
             "a { color: #ffff; }",
             None,
-            "Expected no alpha channel in \"#ffff\"",
+            rejected("#ffff"),
             (1, 12, 1, 17),
         )];
 
@@ -439,5 +525,61 @@ mod tests {
         Tester::new(NAME, json!(["always"]), pass, fail)
             .with_custom_syntax("postcss-scss")
             .test();
+    }
+
+    #[test]
+    fn edge_cases_utf8_and_word_boundaries() {
+        let pass = &[
+            "/* 日本語 #fff */ a { color: #ffff; }",
+            "a { content: \"#fff\"; }",
+            "a { background: URL(#fff); }",
+            "a { color: #12; }",
+            "a { color: #12345; }",
+            "a { color: #1234567; }",
+            "a { color: #ggg; }",
+            "a#fff { color: #ffff; }",
+            "a:hover, b#fff { color: #ffff; }",
+            "a { mask: icon#fff; }",
+        ];
+
+        let fail = &[
+            reject(
+                "/* Кириллица */ a { color: #FFF; }",
+                None,
+                expected("#FFF"),
+                (1, 28, 1, 32),
+            ),
+            reject(
+                "a { color: var(--цвет, #abcdef); }",
+                None,
+                expected("#abcdef"),
+                (1, 24, 1, 31),
+            ),
+        ];
+
+        Tester::new(NAME, json!(["always"]), pass, fail).test();
+
+        let never_pass = &[
+            "a { background: url(#ffff); }",
+            "a { content: \"#ffffffff\"; }",
+        ];
+        let never_fail = &[
+            reject(
+                "a { color: #FFFFFFFF; }",
+                None,
+                rejected("#FFFFFFFF"),
+                (1, 12, 1, 21),
+            ),
+            reject_warnings(
+                "a { background: linear-gradient(#fffa, #000000aa); }",
+                None,
+                vec![
+                    (rejected("#fffa"), (1, 33, 1, 38)),
+                    (rejected("#000000aa"), (1, 40, 1, 49)),
+                ],
+            ),
+        ];
+
+        Tester::new(NAME, json!(["never"]), never_pass, never_fail).test();
     }
 }

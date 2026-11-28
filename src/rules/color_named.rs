@@ -1,3 +1,25 @@
+//! Require or disallow named colors (`color-named`).
+//!
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declaration values**: Walks word and function nodes in CSS declaration
+//!    values, skipping properties in Stylelint's `acceptCustomIdentsProperties`
+//!    set (such as `animation`, `animation-name`, `font`, `font-family`,
+//!    `grid-area`, `list-style`, `transition`, `view-transition-name`, and
+//!    `will-change`) where color keywords may be custom identifiers.
+//! 2. **`"never"` mode**: Reports any standard-syntax word token matching a CSS
+//!    named color keyword in `namedColorsKeywords` (which excludes
+//!    `transparent` and `currentcolor`).
+//! 3. **`"always-where-possible"` mode**: Evaluates hex color words (`#rgb`,
+//!    `#rgba`, `#rrggbb`, `#rrggbbaa`) and supported color functions (`rgb()`,
+//!    `rgba()`, `hsl()`, `hsla()`, `hwb()`, `gray()`, `lab()`, `lch()`) via
+//!    `colord` semantics, reporting any opaque (`alpha == 1`) color whose RGB
+//!    channels map to a CSS named color keyword.
+//! 4. **Ignored constructs**: Ignores comments, strings, `url(...)` arguments,
+//!    preprocessor variables (`$var`, `@var`), interpolations (`#{...}`,
+//!    `@{...}`, `${...}`), and parenthesized non-function lists/maps.
+
 use crate::context::LintContext;
 use crate::diagnostic::Severity;
 use crate::rules::Rule;
@@ -7,19 +29,27 @@ use oxc_css_parser::ast::Declaration;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+/// Primary mode for `color-named`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
+    /// Disallow named colors (`"never"`).
     Never,
+    /// Require named colors when an exact named equivalent exists (`"always-where-possible"`).
     AlwaysWherePossible,
 }
 
+/// Matcher supporting exact strings or `/pattern/flags` regular expressions.
 #[derive(Debug, Clone)]
 enum StringOrRegex {
+    /// Exact case-sensitive string match.
     Exact(String),
+    /// Compiled regular expression match.
     Regex(Regex),
 }
 
 impl StringOrRegex {
+    /// Parses a JSON string into either a slash-delimited regex or an exact string matcher.
+    #[must_use]
     fn parse(s: &str) -> Option<Self> {
         if s.starts_with('/')
             && s.len() >= 2
@@ -27,10 +57,16 @@ impl StringOrRegex {
         {
             let pattern = &s[1..=last_slash];
             let flags = &s[last_slash + 2..];
-            let full_pattern = if flags.contains('i') {
-                format!("(?i){pattern}")
-            } else {
+            let mut prefix = String::new();
+            for flag in ['i', 'm', 's'] {
+                if flags.contains(flag) {
+                    prefix.push(flag);
+                }
+            }
+            let full_pattern = if prefix.is_empty() {
                 pattern.to_string()
+            } else {
+                format!("(?{prefix}){pattern}")
             };
             if let Ok(re) = Regex::new(&full_pattern) {
                 return Some(Self::Regex(re));
@@ -39,6 +75,9 @@ impl StringOrRegex {
         Some(Self::Exact(s.to_string()))
     }
 
+    /// Returns `true` if `candidate` matches this matcher.
+    #[inline]
+    #[must_use]
     fn is_match(&self, candidate: &str) -> bool {
         match self {
             Self::Exact(s) => s == candidate,
@@ -48,33 +87,32 @@ impl StringOrRegex {
 }
 
 crate::define_stx_lint! {
-    /// Forbid named colors or require them where an equivalent name is known.
+    /// Require or disallow named colors.
     ///
-    /// Use `"never"` to disallow color names or `"always-where-possible"` to
-    /// prefer names over equivalent hex colors and supported color functions.
-    /// The rule skips properties such as `animation-name` where a color word
-    /// may instead be a custom identifier.
-    ///
-    /// `ignoreProperties` and `ignoreFunctions` take names or slash-delimited
-    /// regexes. `ignore: ["inside-function"]` skips whole function calls,
-    /// including the call itself as a candidate for replacement.
-    ///
-    /// With `"always-where-possible"`:
-    /// ```css
-    /// a { color: #f00; } /* reported */
-    /// a { color: red; }  /* accepted */
-    /// ```
-    "color-named", style;
+    /// Enforces either avoiding CSS named color keywords (`"never"`) or using
+    /// named color keywords in place of equivalent hex colors and color
+    /// functions (`"always-where-possible"`), with optional `ignore`,
+    /// `ignoreProperties`, and `ignoreFunctions` filters.
+    "color-named", style,
+    short_description = "Require or disallow named colors.";
+
     pub struct ColorNamed {
+        /// Configured primary mode (`"never"` or `"always-where-possible"`).
         pub mode: Mode,
+        /// Whether `ignore: ["inside-function"]` is enabled.
         pub ignore_inside_function: bool,
+        /// Property name matchers from `ignoreProperties`.
         ignore_properties: Vec<StringOrRegex>,
+        /// Function name matchers from `ignoreFunctions`.
         ignore_functions: Vec<StringOrRegex>,
+        /// Diagnostic severity level.
         pub severity: Severity,
     }
 }
 
 impl ColorNamed {
+    /// Constructs the rule from primary and secondary configuration options.
+    #[must_use]
     pub fn from_config(
         primary: &Value,
         secondary: Option<&Map<String, Value>>,
@@ -91,30 +129,24 @@ impl ColorNamed {
         let mut ignore_functions = Vec::new();
 
         if let Some(sec) = secondary {
-            if let Some(arr) = sec.get("ignore").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if item.as_str() == Some("inside-function") {
-                        ignore_inside_function = true;
+            if let Some(ignore_val) = sec.get("ignore") {
+                if ignore_val.as_str() == Some("inside-function") {
+                    ignore_inside_function = true;
+                } else if let Some(arr) = ignore_val.as_array() {
+                    for item in arr {
+                        if item.as_str() == Some("inside-function") {
+                            ignore_inside_function = true;
+                        }
                     }
                 }
             }
-            if let Some(arr) = sec.get("ignoreProperties").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(s) = item.as_str()
-                        && let Some(matcher) = StringOrRegex::parse(s)
-                    {
-                        ignore_properties.push(matcher);
-                    }
-                }
+
+            if let Some(props_val) = sec.get("ignoreProperties") {
+                Self::collect_matchers(props_val, &mut ignore_properties);
             }
-            if let Some(arr) = sec.get("ignoreFunctions").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(s) = item.as_str()
-                        && let Some(matcher) = StringOrRegex::parse(s)
-                    {
-                        ignore_functions.push(matcher);
-                    }
-                }
+
+            if let Some(funcs_val) = sec.get("ignoreFunctions") {
+                Self::collect_matchers(funcs_val, &mut ignore_functions);
             }
         }
 
@@ -127,19 +159,48 @@ impl ColorNamed {
         })
     }
 
+    /// Collects `StringOrRegex` matchers from a string or array JSON value.
+    fn collect_matchers(val: &Value, out: &mut Vec<StringOrRegex>) {
+        if let Some(s) = val.as_str() {
+            if let Some(matcher) = StringOrRegex::parse(s) {
+                out.push(matcher);
+            }
+        } else if let Some(arr) = val.as_array() {
+            for item in arr {
+                if let Some(s) = item.as_str()
+                    && let Some(matcher) = StringOrRegex::parse(s)
+                {
+                    out.push(matcher);
+                }
+            }
+        }
+    }
+
+    /// Returns `true` if `prop` matches `ignoreProperties`.
+    #[inline]
+    #[must_use]
     fn is_ignored_property(&self, prop: &str) -> bool {
         self.ignore_properties.iter().any(|m| m.is_match(prop))
     }
 
+    /// Returns `true` if `func_name` matches `ignoreFunctions`.
+    #[inline]
+    #[must_use]
     fn is_ignored_function(&self, func_name: &str) -> bool {
         self.ignore_functions.iter().any(|m| m.is_match(func_name))
     }
 }
 
+/// Formats the diagnostic message when a color representation can be written as a named color.
+#[inline]
+#[must_use]
 pub fn expected_msg(actual: &str, expected: &str) -> String {
     format!("Expected \"{actual}\" to be \"{expected}\"")
 }
 
+/// Formats the diagnostic message when a named color keyword is disallowed.
+#[inline]
+#[must_use]
 pub fn rejected_msg(keyword: &str) -> String {
     format!("Disallowed named color \"{keyword}\"")
 }
@@ -170,6 +231,7 @@ impl Rule for ColorNamed {
 }
 
 impl ColorNamed {
+    /// Walks parsed value nodes, mirroring `postcss-value-parser`'s `.walk()` behavior.
     fn walk_nodes<'a>(
         &self,
         nodes: &[ValueNode],
@@ -184,7 +246,6 @@ impl ColorNamed {
                     if !is_standard_syntax_value(word) {
                         continue;
                     }
-
                     match self.mode {
                         Mode::Never => {
                             let lower = word.to_ascii_lowercase();
@@ -218,6 +279,7 @@ impl ColorNamed {
                     children,
                 } => {
                     let func_name = &raw_source[*name_start..*name_end];
+                    // Returning `false` in `valueParser.walk` skips children as well.
                     if self.ignore_inside_function {
                         continue;
                     }
@@ -227,11 +289,11 @@ impl ColorNamed {
                     if !is_standard_syntax_function(func_name) {
                         continue;
                     }
-                    if !is_standard_syntax_value(func_name) {
-                        continue;
-                    }
 
-                    if self.mode == Mode::AlwaysWherePossible {
+                    // Returning `undefined` for `!isStandardSyntaxValue(value)` only skips
+                    // checking the function node itself while still walking its children.
+                    if is_standard_syntax_value(func_name) && self.mode == Mode::AlwaysWherePossible
+                    {
                         let raw_color_string = &raw_source[*full_start..*full_end];
                         let color_string = normalize_color_function_string(raw_color_string);
                         if let Some(rgba) = parse_color_string(&color_string)
@@ -252,6 +314,9 @@ impl ColorNamed {
     }
 }
 
+/// Returns `true` if `prop` is in Stylelint's `acceptCustomIdentsProperties` set.
+#[inline]
+#[must_use]
 fn accepts_custom_idents(prop: &str) -> bool {
     let lower = prop.to_ascii_lowercase();
     let unprefixed = strip_vendor_prefix(&lower);
@@ -280,6 +345,9 @@ fn accepts_custom_idents(prop: &str) -> bool {
     )
 }
 
+/// Strips a standard vendor prefix (e.g. `-webkit-`, `-moz-`) if present.
+#[inline]
+#[must_use]
 fn strip_vendor_prefix(s: &str) -> &str {
     if let Some(rest) = s.strip_prefix('-')
         && !rest.starts_with('-')
@@ -290,6 +358,9 @@ fn strip_vendor_prefix(s: &str) -> &str {
     s
 }
 
+/// Mirrors Stylelint's `isStandardSyntaxFunction(node)`.
+#[inline]
+#[must_use]
 fn is_standard_syntax_function(name: &str) -> bool {
     if name.is_empty() {
         return false;
@@ -300,22 +371,63 @@ fn is_standard_syntax_function(name: &str) -> bool {
     true
 }
 
+/// Mirrors Stylelint's `isStandardSyntaxValue(value)`.
+#[must_use]
 fn is_standard_syntax_value(value: &str) -> bool {
-    if value.starts_with('$') || value.starts_with('@') {
+    if value.is_empty() {
         return false;
     }
-    if value.contains("#{") || value.contains("${") {
+
+    let normalized = if matches!(value.as_bytes()[0], b'-' | b'+' | b'*' | b'/') {
+        &value[1..]
+    } else {
+        value
+    };
+
+    if normalized.starts_with('$') || normalized.starts_with('@') {
         return false;
     }
+
+    if has_interpolation(normalized) {
+        return false;
+    }
+
+    if value.starts_with("__MSG_")
+        && value.ends_with("__")
+        && value.len() > 8
+        && !value[6..value.len() - 2].chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+
     true
 }
 
+/// Returns `true` if `s` contains SCSS, Less, PostCSS Simple Vars, or template interpolation.
+#[inline]
+#[must_use]
+fn has_interpolation(s: &str) -> bool {
+    if let Some(open) = s.find('{')
+        && let Some(close_rel) = s[open + 1..].find('}')
+        && close_rel > 0
+    {
+        return true;
+    }
+    if let Some(open) = s.find("$(")
+        && let Some(close_rel) = s[open + 2..].find(')')
+        && close_rel > 0
+    {
+        return true;
+    }
+    false
+}
+
+/// A parsed `postcss-value-parser` word or function node.
 #[derive(Debug)]
 enum ValueNode {
-    Word {
-        start: usize,
-        end: usize,
-    },
+    /// A `word` node with byte offsets in the declaration value slice.
+    Word { start: usize, end: usize },
+    /// A `function` node (including unnamed parenthesized blocks) and its child nodes.
     Function {
         name_start: usize,
         name_end: usize,
@@ -325,12 +437,27 @@ enum ValueNode {
     },
 }
 
+/// Parses a declaration value string into a tree of `ValueNode` items.
+#[must_use]
 fn parse_value_nodes(s: &str) -> Vec<ValueNode> {
     let bytes = s.as_bytes();
     let (nodes, _) = parse_value_slice(s, bytes, 0, bytes.len(), false);
     nodes
 }
 
+/// Advances past an escape sequence starting at `i` (where `bytes[i] == b'\\'`),
+/// respecting UTF-8 character boundaries.
+#[inline]
+#[must_use]
+fn skip_escape(s: &str, i: usize, limit: usize) -> usize {
+    if i + 1 >= limit {
+        return limit;
+    }
+    let next_char_len = s[i + 1..limit].chars().next().map_or(1, char::len_utf8);
+    (i + 1 + next_char_len).min(limit)
+}
+
+/// Recursively parses a slice of a declaration value into `ValueNode` items.
 fn parse_value_slice(
     s: &str,
     bytes: &[u8],
@@ -341,12 +468,11 @@ fn parse_value_slice(
     let mut nodes = Vec::new();
     while i < limit {
         let b = bytes[i];
-
         if stop_at_close_paren && b == b')' {
             return (nodes, i + 1);
         }
 
-        // Whitespace or dividers
+        // Whitespace, dividers, or comments
         if b.is_ascii_whitespace() || matches!(b, b',' | b'/' | b':') {
             if b == b'/' && i + 1 < limit && bytes[i + 1] == b'*' {
                 i += 2;
@@ -367,13 +493,13 @@ fn parse_value_slice(
             continue;
         }
 
-        // Strings
+        // Quoted strings
         if b == b'\'' || b == b'"' {
             let quote = b;
             i += 1;
             while i < limit {
                 if bytes[i] == b'\\' {
-                    i = (i + 2).min(limit);
+                    i = skip_escape(s, i, limit);
                     continue;
                 }
                 if bytes[i] == quote {
@@ -385,7 +511,7 @@ fn parse_value_slice(
             continue;
         }
 
-        // Parenthesized block without function name
+        // Parenthesized block without function name (e.g. Sass map/list)
         if b == b'(' {
             let full_start = i;
             let (children, next_i) = parse_value_slice(s, bytes, i + 1, limit, true);
@@ -400,12 +526,30 @@ fn parse_value_slice(
             continue;
         }
 
-        // Word or function
+        // Word or function name
         let word_start = i;
         while i < limit {
             let c = bytes[i];
             if c == b'\\' {
-                i = (i + 2).min(limit);
+                i = skip_escape(s, i, limit);
+                continue;
+            }
+            // Keep #{...} and @{...} interpolations attached to the current word/function name
+            if (c == b'#' || c == b'@') && i + 1 < limit && bytes[i + 1] == b'{' {
+                i += 2;
+                let mut depth = 1usize;
+                while i < limit && depth > 0 {
+                    match bytes[i] {
+                        b'{' => depth += 1,
+                        b'}' => depth -= 1,
+                        b'\\' => {
+                            i = skip_escape(s, i, limit);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
                 continue;
             }
             if c.is_ascii_whitespace()
@@ -420,7 +564,7 @@ fn parse_value_slice(
         if i < limit && bytes[i] == b'(' {
             let func_name = &s[word_start..word_end];
             if func_name.eq_ignore_ascii_case("url") {
-                let (children, next_i) = parse_url_args(bytes, i + 1, limit);
+                let (children, next_i) = parse_url_args(s, bytes, i + 1, limit);
                 nodes.push(ValueNode::Function {
                     name_start: word_start,
                     name_end: word_end,
@@ -452,7 +596,9 @@ fn parse_value_slice(
     (nodes, i)
 }
 
-fn parse_url_args(bytes: &[u8], mut i: usize, limit: usize) -> (Vec<ValueNode>, usize) {
+/// Parses the argument of a `url(...)` function call as a single unquoted word or quoted string,
+/// matching `postcss-value-parser`'s `url()` handling.
+fn parse_url_args(s: &str, bytes: &[u8], mut i: usize, limit: usize) -> (Vec<ValueNode>, usize) {
     while i < limit && bytes[i].is_ascii_whitespace() {
         i += 1;
     }
@@ -461,7 +607,7 @@ fn parse_url_args(bytes: &[u8], mut i: usize, limit: usize) -> (Vec<ValueNode>, 
         i += 1;
         while i < limit {
             if bytes[i] == b'\\' {
-                i = (i + 2).min(limit);
+                i = skip_escape(s, i, limit);
                 continue;
             }
             if bytes[i] == quote {
@@ -484,7 +630,7 @@ fn parse_url_args(bytes: &[u8], mut i: usize, limit: usize) -> (Vec<ValueNode>, 
     let arg_start = i;
     while i < limit && bytes[i] != b')' {
         if bytes[i] == b'\\' {
-            i = (i + 2).min(limit);
+            i = skip_escape(s, i, limit);
             continue;
         }
         i += 1;
@@ -508,9 +654,11 @@ fn parse_url_args(bytes: &[u8], mut i: usize, limit: usize) -> (Vec<ValueNode>, 
     (children, next_i)
 }
 
+/// Normalizes whitespace in a raw function string, matching Stylelint's:
+/// `rawColorString.replace(/\s*([,/()])\s*/g, '$1').replace(/\s{2,}/g, ' ')`.
+#[must_use]
 fn normalize_color_function_string(raw: &str) -> String {
-    // Equivalent to: raw.replace(/\s*([,/()])\s*/g, '$1').replace(/\s{2,}/g, ' ')
-    let mut step1 = String::with_capacity(raw.len());
+    let mut out = String::with_capacity(raw.len());
     let chars: Vec<char> = raw.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -520,32 +668,36 @@ fn normalize_color_function_string(raw: &str) -> String {
                 j += 1;
             }
             if j < chars.len() && matches!(chars[j], ',' | '/' | '(' | ')') {
-                step1.push(chars[j]);
+                out.push(chars[j]);
                 i = j + 1;
                 while i < chars.len() && chars[i].is_whitespace() {
                     i += 1;
                 }
                 continue;
-            } else {
-                step1.push(' ');
-                i = j;
-                continue;
             }
+            if j - i >= 2 {
+                out.push(' ');
+            } else {
+                out.push(chars[i]);
+            }
+            i = j;
+            continue;
         }
         if matches!(chars[i], ',' | '/' | '(' | ')') {
-            step1.push(chars[i]);
+            out.push(chars[i]);
             i += 1;
             while i < chars.len() && chars[i].is_whitespace() {
                 i += 1;
             }
             continue;
         }
-        step1.push(chars[i]);
+        out.push(chars[i]);
         i += 1;
     }
-    step1
+    out
 }
 
+/// An sRGB color with 8-bit channels and `[0.0, 1.0]` alpha, matching `colord`'s `RgbaColor`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Rgba {
     r: u8,
@@ -554,28 +706,50 @@ struct Rgba {
     a: f64,
 }
 
+#[cfg(test)]
+impl Rgba {
+    /// Formats this `Rgba` color as a lowercase hex string (`#rrggbb` or `#rrggbbaa`),
+    /// matching `colord(input).toHex()`.
+    #[must_use]
+    fn to_hex(self) -> String {
+        let alpha_u8 = (self.a * 255.0).round().clamp(0.0, 255.0) as u8;
+        if alpha_u8 == 255 {
+            format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+        } else {
+            format!(
+                "#{:02x}{:02x}{:02x}{:02x}",
+                self.r, self.g, self.b, alpha_u8
+            )
+        }
+    }
+}
+
+/// Parses a hex or function color string using `colord` + `colordUtils.mjs` semantics.
+#[must_use]
 fn parse_color_string(input: &str) -> Option<Rgba> {
     let s = input.trim();
     if let Some(hex) = s.strip_prefix('#') {
         return parse_hex_color(hex);
     }
-
     let open_paren = s.find('(')?;
     if !s.ends_with(')') {
         return None;
     }
     let func_name = s[..open_paren].to_ascii_lowercase();
     let args = s[open_paren + 1..s.len() - 1].trim();
-
     match func_name.as_str() {
         "rgb" | "rgba" => parse_rgb_function(args),
         "hsl" | "hsla" => parse_hsl_function(args),
         "hwb" => parse_hwb_function(args),
         "gray" => parse_gray_function(args),
+        "lab" => parse_lab_function(args),
+        "lch" => parse_lch_function(args),
         _ => None,
     }
 }
 
+/// Parses a 3-, 4-, 6-, or 8-digit hexadecimal color (without the leading `#`).
+#[must_use]
 fn parse_hex_color(hex: &str) -> Option<Rgba> {
     if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -596,7 +770,7 @@ fn parse_hex_color(hex: &str) -> Option<Rgba> {
                 r,
                 g,
                 b,
-                a: (a as f64) / 255.0,
+                a: round_2((a as f64) / 255.0),
             })
         }
         6 => {
@@ -614,13 +788,22 @@ fn parse_hex_color(hex: &str) -> Option<Rgba> {
                 r,
                 g,
                 b,
-                a: (a as f64) / 255.0,
+                a: round_2((a as f64) / 255.0),
             })
         }
         _ => None,
     }
 }
 
+/// Rounds a floating-point value to 2 decimal places (`colord`'s `round(n, 2)`).
+#[inline]
+#[must_use]
+fn round_2(n: f64) -> f64 {
+    (n * 100.0).round() / 100.0
+}
+
+/// Splits 3-channel color function arguments into `(channels, optional_alpha, is_comma_syntax)`.
+#[must_use]
 fn split_func_args(args: &str) -> Option<(Vec<&str>, Option<&str>, bool)> {
     if args.contains(',') {
         if args.contains('/') {
@@ -654,17 +837,48 @@ fn split_func_args(args: &str) -> Option<(Vec<&str>, Option<&str>, bool)> {
     }
 }
 
+/// Returns `true` if `s` matches a standard CSS decimal number `[+-]?\d*\.?\d+` with at least one digit.
+#[must_use]
+fn is_css_number(s: &str) -> bool {
+    let s = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if s.is_empty() {
+        return false;
+    }
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    for b in s.bytes() {
+        if b.is_ascii_digit() {
+            saw_digit = true;
+        } else if b == b'.' && !saw_dot {
+            saw_dot = true;
+        } else {
+            return false;
+        }
+    }
+    saw_digit
+}
+
+/// Parses a CSS number or percentage token, returning `(value, is_percentage)`.
+#[must_use]
 fn parse_number_or_percent(s: &str) -> Option<(f64, bool)> {
     let s = s.trim();
     if let Some(num_str) = s.strip_suffix('%') {
+        if !is_css_number(num_str) {
+            return None;
+        }
         let val = num_str.parse::<f64>().ok()?;
         Some((val, true))
     } else {
+        if !is_css_number(s) {
+            return None;
+        }
         let val = s.parse::<f64>().ok()?;
         Some((val, false))
     }
 }
 
+/// Parses an optional alpha channel argument into `[0.0, 1.0]`.
+#[must_use]
 fn parse_alpha_value(alpha_opt: Option<&str>) -> Option<f64> {
     let Some(a_str) = alpha_opt else {
         return Some(1.0);
@@ -674,22 +888,30 @@ fn parse_alpha_value(alpha_opt: Option<&str>) -> Option<f64> {
     Some(a.clamp(0.0, 1.0))
 }
 
+/// Parses a CSS angle token (`deg`, `grad`, `rad`, `turn`, or unitless degrees) into `[0.0, 360.0)`.
+#[must_use]
 fn parse_angle_degrees(s: &str) -> Option<f64> {
     let s = s.trim().to_ascii_lowercase();
-    let deg = if let Some(v) = s.strip_suffix("deg") {
-        v.parse::<f64>().ok()?
+    let (num_str, factor) = if let Some(v) = s.strip_suffix("deg") {
+        (v, 1.0)
     } else if let Some(v) = s.strip_suffix("grad") {
-        v.parse::<f64>().ok()? * 0.9
+        (v, 0.9)
     } else if let Some(v) = s.strip_suffix("rad") {
-        v.parse::<f64>().ok()?.to_degrees()
+        (v, 180.0 / std::f64::consts::PI)
     } else if let Some(v) = s.strip_suffix("turn") {
-        v.parse::<f64>().ok()? * 360.0
+        (v, 360.0)
     } else {
-        s.parse::<f64>().ok()?
+        (s.as_str(), 1.0)
     };
-    Some(deg.rem_euclid(360.0))
+    if !is_css_number(num_str) {
+        return None;
+    }
+    let val = num_str.parse::<f64>().ok()?;
+    Some((val * factor).rem_euclid(360.0))
 }
 
+/// Parses `rgb(...)` and `rgba(...)` arguments.
+#[must_use]
 fn parse_rgb_function(args: &str) -> Option<Rgba> {
     let (channels, alpha_opt, _) = split_func_args(args)?;
     let (r_val, r_pct) = parse_number_or_percent(channels[0])?;
@@ -711,6 +933,8 @@ fn parse_rgb_function(args: &str) -> Option<Rgba> {
     })
 }
 
+/// Parses `hsl(...)` and `hsla(...)` arguments.
+#[must_use]
 fn parse_hsl_function(args: &str) -> Option<Rgba> {
     let (channels, alpha_opt, _) = split_func_args(args)?;
     let h = parse_angle_degrees(channels[0])?;
@@ -728,6 +952,8 @@ fn parse_hsl_function(args: &str) -> Option<Rgba> {
     Some(Rgba { r, g, b, a })
 }
 
+/// Converts normalized HSL (`h` in `[0, 360)`, `s` and `l` in `[0, 1]`) to 8-bit sRGB.
+#[must_use]
 fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
@@ -752,6 +978,8 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
     )
 }
 
+/// Parses `hwb(...)` arguments (both modern space-separated and legacy comma-separated syntax).
+#[must_use]
 fn parse_hwb_function(args: &str) -> Option<Rgba> {
     let (channels, alpha_opt, _) = split_func_args(args)?;
     let h = parse_angle_degrees(channels[0])?;
@@ -781,6 +1009,71 @@ fn parse_hwb_function(args: &str) -> Option<Rgba> {
     })
 }
 
+/// Converts CIE L*a*b* (D50) to 8-bit sRGB with alpha, matching `colord/plugins/lab`.
+#[must_use]
+fn lab_to_rgba(l: f64, a_axis: f64, b_axis: f64, alpha: f64) -> Rgba {
+    const EPSILON: f64 = 216.0 / 24389.0;
+    const KAPPA: f64 = 24389.0 / 27.0;
+    const D50_X: f64 = 96.422;
+    const D50_Y: f64 = 100.0;
+    const D50_Z: f64 = 82.521;
+
+    let fy = (l + 16.0) / 116.0;
+    let fx = a_axis / 500.0 + fy;
+    let fz = fy - b_axis / 200.0;
+
+    let fx3 = fx * fx * fx;
+    let fz3 = fz * fz * fz;
+
+    let xr = if fx3 > EPSILON {
+        fx3
+    } else {
+        (116.0 * fx - 16.0) / KAPPA
+    };
+    let yr = if l > KAPPA * EPSILON {
+        fy * fy * fy
+    } else {
+        l / KAPPA
+    };
+    let zr = if fz3 > EPSILON {
+        fz3
+    } else {
+        (116.0 * fz - 16.0) / KAPPA
+    };
+
+    let x_d50 = xr * D50_X;
+    let y_d50 = yr * D50_Y;
+    let z_d50 = zr * D50_Z;
+
+    // Bradford chromatic adaptation from D50 to D65 ( divided by 100 )
+    let x = (x_d50 * 0.9555766 + y_d50 * -0.0230393 + z_d50 * 0.0631636) / 100.0;
+    let y = (x_d50 * -0.0282895 + y_d50 * 1.0099416 + z_d50 * 0.0210077) / 100.0;
+    let z = (x_d50 * 0.0122982 + y_d50 * -0.020483 + z_d50 * 1.3299098) / 100.0;
+
+    // Linear sRGB
+    let r_lin = x * 3.2404542 + y * -1.5371385 + z * -0.4985314;
+    let g_lin = x * -0.969266 + y * 1.8760108 + z * 0.041556;
+    let b_lin = x * 0.0556434 + y * -0.2040259 + z * 1.0572252;
+
+    let to_srgb_u8 = |c: f64| -> u8 {
+        let v = if c > 0.0031308 {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        } else {
+            12.92 * c
+        };
+        (v * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+
+    Rgba {
+        r: to_srgb_u8(r_lin),
+        g: to_srgb_u8(g_lin),
+        b: to_srgb_u8(b_lin),
+        a: alpha,
+    }
+}
+
+/// Parses `gray(...)` arguments, matching `parseGrayString` in `colordUtils.mjs`.
+#[must_use]
 fn parse_gray_function(args: &str) -> Option<Rgba> {
     if args.contains('/') || args.is_empty() {
         return None;
@@ -803,29 +1096,48 @@ fn parse_gray_function(args: &str) -> Option<Rgba> {
     } else {
         1.0
     };
-
-    // CIE Lab (l, 0, 0) -> sRGB
-    let y = (l + 16.0) / 116.0;
-    let y3 = y * y * y;
-    let xyz_y = if y3 > 0.008856 {
-        y3
-    } else {
-        (116.0 * y - 16.0) / 903.3
-    };
-    let srgb = if xyz_y > 0.0031308 {
-        1.055 * xyz_y.powf(1.0 / 2.4) - 0.055
-    } else {
-        12.92 * xyz_y
-    };
-    let v = (srgb * 255.0).round().clamp(0.0, 255.0) as u8;
-    Some(Rgba {
-        r: v,
-        g: v,
-        b: v,
-        a,
-    })
+    Some(lab_to_rgba(l, 0.0, 0.0, a))
 }
 
+/// Parses `lab(...)` arguments (`colord/plugins/lab`).
+#[must_use]
+fn parse_lab_function(args: &str) -> Option<Rgba> {
+    let (channels, alpha_opt, is_comma) = split_func_args(args)?;
+    if is_comma {
+        return None;
+    }
+    let (l, _) = parse_number_or_percent(channels[0])?;
+    let (a_axis, a_pct) = parse_number_or_percent(channels[1])?;
+    let (b_axis, b_pct) = parse_number_or_percent(channels[2])?;
+    if a_pct || b_pct {
+        return None;
+    }
+    let alpha = parse_alpha_value(alpha_opt)?;
+    Some(lab_to_rgba(l, a_axis, b_axis, alpha))
+}
+
+/// Parses `lch(...)` arguments (`colord/plugins/lch`).
+#[must_use]
+fn parse_lch_function(args: &str) -> Option<Rgba> {
+    let (channels, alpha_opt, is_comma) = split_func_args(args)?;
+    if is_comma {
+        return None;
+    }
+    let (l, _) = parse_number_or_percent(channels[0])?;
+    let (c, c_pct) = parse_number_or_percent(channels[1])?;
+    if c_pct || c < 0.0 {
+        return None;
+    }
+    let h_deg = parse_angle_degrees(channels[2])?;
+    let alpha = parse_alpha_value(alpha_opt)?;
+    let h_rad = h_deg.to_radians();
+    let a_axis = c * h_rad.cos();
+    let b_axis = c * h_rad.sin();
+    Some(lab_to_rgba(l, a_axis, b_axis, alpha))
+}
+
+/// Maps an opaque `Rgba` color to its CSS named color keyword, matching `colord/plugins/names`.
+#[must_use]
 fn rgba_to_name(c: Rgba) -> Option<&'static str> {
     if (c.a - 1.0).abs() > f64::EPSILON {
         return None;
@@ -974,6 +1286,9 @@ fn rgba_to_name(c: Rgba) -> Option<&'static str> {
     }
 }
 
+/// Returns `true` if `lower` is in Stylelint's `namedColorsKeywords` set.
+#[inline]
+#[must_use]
 fn is_named_color(lower: &str) -> bool {
     matches!(
         lower,
@@ -1130,18 +1445,18 @@ fn is_named_color(lower: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
+    use super::{expected_msg, parse_color_string, rejected_msg};
     use crate::tester::{Tester, reject};
+    use serde_json::json;
 
     const NAME: &str = "color-named";
 
     fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
+        expected_msg(actual, expected)
     }
 
     fn rejected(keyword: &str) -> String {
-        format!("Disallowed named color \"{keyword}\"")
+        rejected_msg(keyword)
     }
 
     #[test]
@@ -1168,7 +1483,6 @@ mod tests {
             "$colors: (white: #fff, blue: #00f);",
             "a { color: transparent; }",
         ];
-
         let fail = &[
             reject("a { color: red; }", None, rejected("red"), (1, 12, 1, 15)),
             reject("a { color: rEd; }", None, rejected("rEd"), (1, 12, 1, 15)),
@@ -1204,7 +1518,6 @@ mod tests {
                 (1, 23, 1, 28),
             ),
         ];
-
         Tester::new(NAME, json!(["never"]), pass, fail).test();
     }
 
@@ -1226,7 +1539,6 @@ mod tests {
             ".a { color: #fff0ffff; };",
             "a { color: rgba(0, 0, 0, 0); }",
         ];
-
         let fail = &[
             reject(
                 "a { color: #000 }",
@@ -1391,7 +1703,6 @@ mod tests {
                 (1, 18, 1, 22),
             ),
         ];
-
         Tester::new(NAME, json!(["always-where-possible"]), pass, fail).test();
     }
 
@@ -1403,7 +1714,6 @@ mod tests {
             "a { my-property: red; }",
             "a { my-other-property: blue; }",
         ];
-
         let fail = &[
             reject(
                 "a { color: rebeccapurple; }",
@@ -1418,7 +1728,6 @@ mod tests {
                 (1, 22, 1, 25),
             ),
         ];
-
         Tester::new(
             NAME,
             json!(["never", { "ignoreProperties": ["composes", "/^my-/"] }]),
@@ -1437,7 +1746,6 @@ mod tests {
             rejected("rebeccapurple"),
             (1, 12, 1, 25),
         )];
-
         Tester::new(
             NAME,
             json!(["never", { "ignoreProperties": ["/^my-/"] }]),
@@ -1457,7 +1765,6 @@ mod tests {
             "a { color: map-get($color, blue); }",
             "a { background: color(blue); }",
         ];
-
         let fail = &[
             reject(
                 "a { background: url(red) no-repeat rebeccapurple; }",
@@ -1467,7 +1774,6 @@ mod tests {
             ),
             reject("a { color: red; }", None, rejected("red"), (1, 12, 1, 15)),
         ];
-
         Tester::new(
             NAME,
             json!(["never", { "ignore": ["inside-function"] }]),
@@ -1484,7 +1790,6 @@ mod tests {
             "a { color: var(--foo, red); }",
             "a { color: --foo(red); }",
         ];
-
         let fail = &[
             reject("a { color: red; }", None, rejected("red"), (1, 12, 1, 15)),
             reject(
@@ -1494,7 +1799,6 @@ mod tests {
                 (1, 12, 1, 15),
             ),
         ];
-
         Tester::new(
             NAME,
             json!(["never", { "ignoreFunctions": ["var", "/^--/"] }]),
@@ -1511,14 +1815,12 @@ mod tests {
             "a { color: var(--foo, #000); }",
             "a { color: --foo(#000); }",
         ];
-
         let fail = &[reject(
             "a { color: #000; }",
             None,
             expected("#000", "black"),
             (1, 12, 1, 16),
         )];
-
         Tester::new(
             NAME,
             json!(["always-where-possible", { "ignoreFunctions": ["var", "/^--/"] }]),
@@ -1526,5 +1828,144 @@ mod tests {
             fail,
         )
         .test();
+    }
+
+    #[test]
+    fn colord_gray_unit_tests() {
+        let valid_cases = &[
+            ("gray(100)", "#ffffff"),
+            ("gray(0)", "#000000"),
+            ("gray(10)", "#1b1b1b"),
+            ("gray(100%)", "#ffffff"),
+            ("gray(0%)", "#000000"),
+            ("gray(10%)", "#1b1b1b"),
+            ("gray(100, 1)", "#ffffff"),
+            ("gray(0, 1)", "#000000"),
+            ("gray(10, 1)", "#1b1b1b"),
+            ("gray(100%, 1)", "#ffffff"),
+            ("gray(0%, 1)", "#000000"),
+            ("gray(10%, 1)", "#1b1b1b"),
+            ("gray(100, 100%)", "#ffffff"),
+            ("gray(0, 100%)", "#000000"),
+            ("gray(10, 100%)", "#1b1b1b"),
+            ("gray(100%, 100%)", "#ffffff"),
+            ("gray(0%, 100%)", "#000000"),
+            ("gray(10%, 100%)", "#1b1b1b"),
+            ("gray(100, .5)", "#ffffff80"),
+            ("gray(0, .5)", "#00000080"),
+            ("gray(10, 0.5)", "#1b1b1b80"),
+            ("gray(100%, .5)", "#ffffff80"),
+            ("gray(0%, .5)", "#00000080"),
+            ("gray(10%, .5)", "#1b1b1b80"),
+            ("gray(100, 50%)", "#ffffff80"),
+            ("gray(0, 50%)", "#00000080"),
+            ("gray(10, 50%)", "#1b1b1b80"),
+            ("gray(100%, 50%)", "#ffffff80"),
+            ("gray(0%, 50%)", "#00000080"),
+            ("gray(10%, 50%)", "#1b1b1b80"),
+        ];
+        for (input, expected_hex) in valid_cases {
+            let rgba = parse_color_string(input)
+                .unwrap_or_else(|| panic!("expected valid gray() input: {input}"));
+            assert_eq!(&rgba.to_hex(), expected_hex, "input: {input}");
+        }
+
+        let invalid_cases = &[
+            "gray(0% / 50%)",
+            "gray(100 / 50%)",
+            "gray(100 , 50px)",
+            "gray(100px , 1)",
+            "gray()",
+            "gray(    )",
+            "gray( , )",
+            "gray(100, 1, 1)",
+        ];
+        for input in invalid_cases {
+            assert!(
+                parse_color_string(input).is_none(),
+                "expected invalid gray() input: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn colord_hwb_with_comma_unit_tests() {
+        let valid_cases = &[
+            ("hwb(0, 0%, 0%)", "#ff0000"),
+            ("hwb(0, 0%, 0% , 0)", "#ff000000"),
+        ];
+        for (input, expected_hex) in valid_cases {
+            let rgba = parse_color_string(input)
+                .unwrap_or_else(|| panic!("expected valid hwb() input: {input}"));
+            assert_eq!(&rgba.to_hex(), expected_hex, "input: {input}");
+        }
+
+        let invalid_cases = &[
+            "hwb(0, 0%, 0% / 0%)",
+            "hwb(0, 0%)",
+            "hwb(0 0% 0% , , )",
+            "hwb( , , )",
+            "hwb()",
+            "hwb(    )",
+            "hwb(0px, 0%, 0%)",
+            "hwb(0, 0%, 0% , 0, 0)",
+        ];
+        for input in invalid_cases {
+            assert!(
+                parse_color_string(input).is_none(),
+                "expected invalid hwb() input: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_standard_syntax_and_utf8_edge_cases() {
+        let pass = &[
+            "a { color: -$red; }",
+            "a { color: @{red}; }",
+            "a { color: #{red}; }",
+            "a { color: __MSG_red__; }",
+            "a { content: \"🎨 \\ä red\"; color: #123456; }",
+        ];
+        let fail = &[
+            reject(
+                "a { /* 🎨 */ color: $fn(red); }",
+                None,
+                rejected("red"),
+                (1, 24, 1, 27),
+            ),
+            reject(
+                "a { color: \\ä(red); }",
+                None,
+                rejected("red"),
+                (1, 15, 1, 18),
+            ),
+        ];
+        Tester::new(NAME, json!(["never"]), pass, fail)
+            .with_custom_syntax("postcss-scss")
+            .test();
+    }
+
+    #[test]
+    fn lab_and_lch_always_where_possible() {
+        let pass = &[
+            "a { color: lab(50% 40 59.5); }",
+            "a { color: lch(52.2% 72.2 50); }",
+        ];
+        let fail = &[
+            reject(
+                "a { color: lab(0% 0 0); }",
+                None,
+                expected("lab(0% 0 0)", "black"),
+                (1, 12, 1, 23),
+            ),
+            reject(
+                "a { color: lch(0% 0 0); }",
+                None,
+                expected("lch(0% 0 0)", "black"),
+                (1, 12, 1, 23),
+            ),
+        ];
+        Tester::new(NAME, json!(["always-where-possible"]), pass, fail).test();
     }
 }

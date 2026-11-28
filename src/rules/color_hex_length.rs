@@ -1,52 +1,67 @@
-//! Rule `color-hex-length`: specify short or long notation for hex colors.
+//! Specifies short or long notation for hex colors (`color-hex-length`).
 //!
-//! Reference: <https://stylelint.io/user-guide/rules/color-hex-length>
+
+//!
+//! # Checked Constructs
+//!
+//! 1. **Hex color tokens in declaration values**: Inspects valid 3-, 4-, 6-, and
+//!    8-digit hex color words (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, matched
+//!    case-insensitively) inside declaration values:
+//!    - In `"short"` mode, 6- and 8-digit hex colors whose digit pairs repeat
+//!      case-insensitively (e.g. `#FFFFFF`, `#FfaAFF`, `#00ffAAaa`) must be
+//!      shortened to 3 or 4 digits (`#FFF`, `#FaF`, `#0fAa`), preserving the
+//!      first character of each pair.
+//!    - In `"long"` mode, 3- and 4-digit hex colors (e.g. `#FFF`, `#Ffa`,
+//!      `#0fAa`) must be expanded to 6 or 8 digits (`#FFFFFF`, `#FFffaa`,
+//!      `#00ffAAaa`) by duplicating each digit.
+//! 2. **Ignored constructs**:
+//!    - `url(...)` function arguments (`isUrlFunction(node)`), such as
+//!      `url(somefile.swvg#abcdef)` or `url(#abc)`.
+//!    - 6- or 8-digit hex colors that cannot be shortened losslessly in `"short"`
+//!      mode (e.g. `#123456`).
+//!    - Invalid hex lengths (`#ff`, `#ffffffa`, `#fffffffffff`) and non-hex words.
+//!    - Preprocessor interpolations (`#$type-box`, `#{...}`).
+//!    - Hex-like tokens inside comments or quoted strings.
 
 use oxc_css_parser::{Span, ast::Stylesheet};
 use serde_json::Value;
 
-use crate::context::{Fix, LintContext};
-use crate::rules::Rule;
+use crate::{
+    context::{Fix, LintContext},
+    rules::Rule,
+};
 
 /// Primary option mode for [`ColorHexLength`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum HexLengthMode {
     /// Prefer 3- or 4-digit hex colors (`#rgb`, `#rgba`) where possible.
+    #[default]
     Short,
     /// Prefer 6- or 8-digit hex colors (`#rrggbb`, `#rrggbbaa`).
     Long,
 }
 
 crate::define_stx_lint! {
-    /// Require short or long notation for hex colors without changing their value.
+    /// Specify short or long notation for hex colors.
     ///
-    /// Use `"short"` to collapse repeated digit pairs into three or four digits
-    /// where possible, or `"long"` to expand them to six or eight digits. There
-    /// are no secondary options. Invalid hex colors and `url()` contents are
-    /// skipped. Autofix rewrites the digits, retaining any alpha channel.
-    ///
-    /// With `"short"`:
-    /// ```css
-    /// a { color: #aabbcc; } /* reported */
-    /// a { color: #abc; }    /* accepted */
-    /// a { color: #123456; } /* accepted: cannot be shortened */
-    /// ```
-    "color-hex-length", style, fix = fix;
+    /// Enforces either `"short"` (3- or 4-digit hex notation where digit pairs repeat) or `"long"`
+    /// (6- or 8-digit hex notation) across declaration values, ignoring `url(...)` arguments and
+    /// preprocessor interpolations.
+    "color-hex-length", style, fix = fix,
+    short_description = "Specify short or long notation for hex colors.";
+
+    #[derive(Debug, Default, Clone)]
     pub struct ColorHexLength {
+        /// Configured hex length mode (`"short"` or `"long"`).
         pub mode: HexLengthMode,
     }
 }
 
-impl Default for ColorHexLength {
-    fn default() -> Self {
-        Self {
-            mode: HexLengthMode::Short,
-        }
-    }
-}
-
 impl ColorHexLength {
-    /// Creates a new `color-hex-length` rule instance from the primary option.
+    /// Constructs [`ColorHexLength`] from the rule's primary option.
+    ///
+    /// Returns `None` if the primary option is neither `"short"` nor `"long"`.
+    #[must_use]
     pub fn from_primary(primary: &Value) -> Option<Self> {
         let mode = match primary.as_str()? {
             "short" => HexLengthMode::Short,
@@ -56,7 +71,9 @@ impl ColorHexLength {
         Some(Self { mode })
     }
 
+    /// Formats the diagnostic message matching Stylelint's `messages.expected`.
     #[inline]
+    #[must_use]
     fn expected_message(actual: &str, expected: &str) -> String {
         format!("Expected \"{actual}\" to be \"{expected}\"")
     }
@@ -68,34 +85,60 @@ impl Rule for ColorHexLength {
     }
 
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        let len = u32::try_from(ctx.source.len()).unwrap_or(u32::MAX);
-        let mut pos: u32 = 0;
-        let mut paren_depth: u32 = 0;
-        let mut colon_pos: Option<u32> = None;
+        if !ctx.source.contains('#') {
+            return;
+        }
+
+        let bytes = ctx.source.as_bytes();
+        let len = bytes.len();
+        let mut pos = 0usize;
+        let mut paren_depth = 0usize;
+        let mut colon_pos: Option<usize> = None;
+        let mut at_stmt_start = true;
+        let mut is_at_rule_stmt = false;
 
         while pos < len {
-            let b = byte_at(ctx, pos);
+            let b = bytes[pos];
+
+            // Whitespace preserves `at_stmt_start`.
+            if b.is_ascii_whitespace() {
+                pos += 1;
+                continue;
+            }
+
+            // Skip escape sequences.
+            if b == b'\\' {
+                at_stmt_start = false;
+                pos = (pos + 2).min(len);
+                continue;
+            }
 
             // Skip block comments `/* ... */`.
-            if b == b'/' && pos + 1 < len && byte_at(ctx, pos + 1) == b'*' {
-                pos = skip_block_comment(ctx, pos, len);
+            if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+                pos = skip_block_comment(bytes, pos, len);
                 continue;
             }
 
             // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
             if b == b'/'
                 && pos + 1 < len
-                && byte_at(ctx, pos + 1) == b'/'
-                && (pos == 0 || byte_at(ctx, pos - 1) != b':')
+                && bytes[pos + 1] == b'/'
+                && (pos == 0 || bytes[pos - 1] != b':')
             {
-                pos = skip_line_comment(ctx, pos, len);
+                pos = skip_line_comment(bytes, pos, len);
                 continue;
             }
 
             // Skip quoted string literals.
             if b == b'"' || b == b'\'' {
-                pos = skip_string(ctx, pos, len);
+                at_stmt_start = false;
+                pos = skip_string(bytes, pos, len);
                 continue;
+            }
+
+            if at_stmt_start && paren_depth == 0 {
+                is_at_rule_stmt = b == b'@';
+                at_stmt_start = false;
             }
 
             if b == b'(' {
@@ -111,24 +154,25 @@ impl Rule for ColorHexLength {
             }
 
             if paren_depth == 0 {
-                if b == b':' && colon_pos.is_none() {
+                if b == b':' && colon_pos.is_none() && !is_at_rule_stmt {
                     colon_pos = Some(pos);
                     pos += 1;
                     continue;
                 }
 
                 // Opening brace `{` means any preceding `:` was a pseudo-class in a selector,
-                // unless it is a `#{...}` SCSS interpolation inside a declaration value.
+                // unless it is a `#{...}` SCSS interpolation.
                 if b == b'{' {
-                    if colon_pos.is_some()
-                        && pos > 0
-                        && byte_at(ctx, pos - 1) == b'#'
-                        && let Some(close_brace) = find_matching_brace(ctx, pos, len)
+                    if pos > 0
+                        && bytes[pos - 1] == b'#'
+                        && let Some(close_brace) = find_matching_brace(bytes, pos, len)
                     {
                         pos = close_brace + 1;
                         continue;
                     }
                     colon_pos = None;
+                    at_stmt_start = true;
+                    is_at_rule_stmt = false;
                     pos += 1;
                     continue;
                 }
@@ -139,6 +183,8 @@ impl Rule for ColorHexLength {
                         self.check_value_range(ctx, colon + 1, pos);
                     }
                     colon_pos = None;
+                    at_stmt_start = true;
+                    is_at_rule_stmt = false;
                     pos += 1;
                     continue;
                 }
@@ -155,123 +201,134 @@ impl Rule for ColorHexLength {
 }
 
 impl ColorHexLength {
-    /// Scans a declaration value range `val_start..val_end` for hex color tokens.
-    fn check_value_range<'a>(&self, ctx: &mut LintContext<'a>, val_start: u32, val_end: u32) {
+    /// Scans a declaration value range `val_start..val_end` for hex color word tokens.
+    fn check_value_range<'a>(&self, ctx: &mut LintContext<'a>, val_start: usize, val_end: usize) {
+        let bytes = ctx.source.as_bytes();
         let mut i = val_start;
-        while i < val_end {
-            let b = byte_at(ctx, i);
 
-            // Skip block comments.
-            if b == b'/' && i + 1 < val_end && byte_at(ctx, i + 1) == b'*' {
-                i = skip_block_comment(ctx, i, val_end);
+        while i < val_end {
+            let b = bytes[i];
+
+            // Skip whitespace and single-character `postcss-value-parser` delimiters.
+            if b.is_ascii_whitespace() || matches!(b, b',' | b':' | b'(' | b')' | b';') {
+                i += 1;
                 continue;
             }
 
-            // Skip single-line comments.
+            // Skip block comments `/* ... */`.
+            if b == b'/' && i + 1 < val_end && bytes[i + 1] == b'*' {
+                i = skip_block_comment(bytes, i, val_end);
+                continue;
+            }
+
+            // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
             if b == b'/'
                 && i + 1 < val_end
-                && byte_at(ctx, i + 1) == b'/'
-                && (i == val_start || byte_at(ctx, i - 1) != b':')
+                && bytes[i + 1] == b'/'
+                && (i == val_start || bytes[i - 1] != b':')
             {
-                i = skip_line_comment(ctx, i, val_end);
+                i = skip_line_comment(bytes, i, val_end);
+                continue;
+            }
+
+            // Standalone slash divider `/`.
+            if b == b'/' {
+                i += 1;
                 continue;
             }
 
             // Skip quoted string literals.
             if b == b'"' || b == b'\'' {
-                i = skip_string(ctx, i, val_end);
+                i = skip_string(bytes, i, val_end);
                 continue;
             }
 
-            // Skip `url(...)` functions (`isUrlFunction(node)`).
-            if is_ident_start(b) {
-                let ident_start = i;
-                let mut ident_end = i + 1;
-                while ident_end < val_end && is_ident_char(byte_at(ctx, ident_end)) {
-                    ident_end += 1;
+            // Scan a `postcss-value-parser` word token (keeping `#{...}` interpolations intact).
+            let word_start = i;
+            while i < val_end {
+                let cur = bytes[i];
+                if cur == b'\\' {
+                    i = (i + 2).min(val_end);
+                    continue;
                 }
-                if ident_end < val_end
-                    && byte_at(ctx, ident_end) == b'('
-                    && ctx
-                        .slice_range(ident_start, ident_end)
-                        .eq_ignore_ascii_case("url")
+                if cur == b'#'
+                    && i + 1 < val_end
+                    && bytes[i + 1] == b'{'
+                    && let Some(close_brace) = find_matching_brace(bytes, i + 1, val_end)
                 {
-                    if let Some(close_paren) = find_matching_paren(ctx, ident_end, val_end) {
+                    i = close_brace + 1;
+                    continue;
+                }
+                if !is_word_char(cur) {
+                    break;
+                }
+                i += 1;
+            }
+            let word_end = i;
+
+            if word_start == word_end {
+                i += 1;
+                continue;
+            }
+
+            let hex_value = &ctx.source[word_start..word_end];
+
+            // If followed by `(`, this word is a function name.
+            if word_end < val_end && bytes[word_end] == b'(' {
+                // Skip `url(...)` functions (`isUrlFunction(node)`).
+                if hex_value.eq_ignore_ascii_case("url") {
+                    if let Some(close_paren) = find_matching_paren(bytes, word_end, val_end) {
                         i = close_paren + 1;
                     } else {
                         i = val_end;
                     }
-                    continue;
+                } else {
+                    i = word_end + 1;
                 }
-                i = ident_end;
                 continue;
             }
 
-            // Check `#...` tokens.
-            if b == b'#' {
-                // Skip SCSS interpolation `#{...}`.
-                if i + 1 < val_end && byte_at(ctx, i + 1) == b'{' {
-                    if let Some(close_brace) = find_matching_brace(ctx, i + 1, val_end) {
-                        i = close_brace + 1;
-                    } else {
-                        i = val_end;
-                    }
-                    continue;
-                }
-
-                let hex_start = i;
-                let mut hex_end = i + 1;
-                while hex_end < val_end && is_word_char(byte_at(ctx, hex_end)) {
-                    hex_end += 1;
-                }
-
-                let hex_value = ctx.slice_range(hex_start, hex_end);
-                if is_hex_color(hex_value) {
-                    match self.mode {
-                        HexLengthMode::Long => {
-                            if hex_value.len() == 4 || hex_value.len() == 5 {
-                                let expected_hex = longer(hex_value);
-                                let span = Span {
-                                    start: hex_start,
-                                    end: hex_end,
-                                };
-                                ctx.report_with_fix(
-                                    self.name(),
-                                    span,
-                                    Self::expected_message(hex_value, &expected_hex),
-                                    Some(Fix::single(span, expected_hex)),
-                                );
-                            }
+            if is_hex_color(hex_value) {
+                match self.mode {
+                    HexLengthMode::Long => {
+                        if hex_value.len() == 4 || hex_value.len() == 5 {
+                            let expected_hex = longer(hex_value);
+                            let span = Span {
+                                start: word_start as u32,
+                                end: word_end as u32,
+                            };
+                            ctx.report_with_fix(
+                                self.name(),
+                                span,
+                                Self::expected_message(hex_value, &expected_hex),
+                                Some(Fix::single(span, expected_hex)),
+                            );
                         }
-                        HexLengthMode::Short => {
-                            if hex_value.len() >= 6 && can_shrink(hex_value) {
-                                let expected_hex = shorter(hex_value);
-                                let span = Span {
-                                    start: hex_start,
-                                    end: hex_end,
-                                };
-                                ctx.report_with_fix(
-                                    self.name(),
-                                    span,
-                                    Self::expected_message(hex_value, &expected_hex),
-                                    Some(Fix::single(span, expected_hex)),
-                                );
-                            }
+                    }
+                    HexLengthMode::Short => {
+                        if hex_value.len() >= 6 && can_shrink(hex_value) {
+                            let expected_hex = shorter(hex_value);
+                            let span = Span {
+                                start: word_start as u32,
+                                end: word_end as u32,
+                            };
+                            ctx.report_with_fix(
+                                self.name(),
+                                span,
+                                Self::expected_message(hex_value, &expected_hex),
+                                Some(Fix::single(span, expected_hex)),
+                            );
                         }
                     }
                 }
-
-                i = hex_end;
-                continue;
             }
-
-            i += 1;
         }
     }
 }
 
 /// Returns `true` if `word` is a valid CSS hex color (`#` followed by 3, 4, 6, or 8 hex digits).
 #[inline]
+#[must_use]
 fn is_hex_color(word: &str) -> bool {
     let bytes = word.as_bytes();
     matches!(bytes.len(), 4 | 5 | 7 | 9)
@@ -281,6 +338,7 @@ fn is_hex_color(word: &str) -> bool {
 
 /// Returns `true` if a 6- or 8-digit hex color can be shortened to 3 or 4 digits.
 #[inline]
+#[must_use]
 fn can_shrink(hex: &str) -> bool {
     let b = hex.as_bytes();
     (b.len() == 7 || b.len() == 9)
@@ -291,6 +349,7 @@ fn can_shrink(hex: &str) -> bool {
 }
 
 /// Converts a 6- or 8-digit hex color into its 3- or 4-digit form.
+#[must_use]
 fn shorter(hex: &str) -> String {
     let b = hex.as_bytes();
     let mut out = String::with_capacity(1 + (b.len() - 1) / 2);
@@ -304,6 +363,7 @@ fn shorter(hex: &str) -> String {
 }
 
 /// Converts a 3- or 4-digit hex color into its 6- or 8-digit form.
+#[must_use]
 fn longer(hex: &str) -> String {
     let b = hex.as_bytes();
     let mut out = String::with_capacity(1 + (b.len() - 1) * 2);
@@ -316,17 +376,30 @@ fn longer(hex: &str) -> String {
 }
 
 /// Finds the matching `)` for an opening `(` at `open_paren_pos`.
-fn find_matching_paren(ctx: &LintContext<'_>, open_paren_pos: u32, len: u32) -> Option<u32> {
-    let mut depth: u32 = 0;
+#[must_use]
+fn find_matching_paren(bytes: &[u8], open_paren_pos: usize, len: usize) -> Option<usize> {
+    let mut depth = 0usize;
     let mut pos = open_paren_pos;
     while pos < len {
-        let b = byte_at(ctx, pos);
-        if b == b'/' && pos + 1 < len && byte_at(ctx, pos + 1) == b'*' {
-            pos = skip_block_comment(ctx, pos, len);
+        let b = bytes[pos];
+        if b == b'\\' {
+            pos = (pos + 2).min(len);
+            continue;
+        }
+        if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+            pos = skip_block_comment(bytes, pos, len);
+            continue;
+        }
+        if b == b'/'
+            && pos + 1 < len
+            && bytes[pos + 1] == b'/'
+            && (pos == open_paren_pos || bytes[pos - 1] != b':')
+        {
+            pos = skip_line_comment(bytes, pos, len);
             continue;
         }
         if b == b'"' || b == b'\'' {
-            pos = skip_string(ctx, pos, len);
+            pos = skip_string(bytes, pos, len);
             continue;
         }
         if b == b'(' {
@@ -343,13 +416,22 @@ fn find_matching_paren(ctx: &LintContext<'_>, open_paren_pos: u32, len: u32) -> 
 }
 
 /// Finds the matching `}` for an opening `{` at `open_brace_pos`.
-fn find_matching_brace(ctx: &LintContext<'_>, open_brace_pos: u32, len: u32) -> Option<u32> {
-    let mut depth: u32 = 0;
+#[must_use]
+fn find_matching_brace(bytes: &[u8], open_brace_pos: usize, len: usize) -> Option<usize> {
+    let mut depth = 0usize;
     let mut pos = open_brace_pos;
     while pos < len {
-        let b = byte_at(ctx, pos);
+        let b = bytes[pos];
+        if b == b'\\' {
+            pos = (pos + 2).min(len);
+            continue;
+        }
+        if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+            pos = skip_block_comment(bytes, pos, len);
+            continue;
+        }
         if b == b'"' || b == b'\'' {
-            pos = skip_string(ctx, pos, len);
+            pos = skip_string(bytes, pos, len);
             continue;
         }
         if b == b'{' {
@@ -366,29 +448,35 @@ fn find_matching_brace(ctx: &LintContext<'_>, open_brace_pos: u32, len: u32) -> 
 }
 
 /// Skips a `/* ... */` block comment starting at `pos`.
-fn skip_block_comment(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
+#[inline]
+#[must_use]
+fn skip_block_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
     pos += 2;
-    while pos + 1 < len && !(byte_at(ctx, pos) == b'*' && byte_at(ctx, pos + 1) == b'/') {
+    while pos + 1 < len && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
         pos += 1;
     }
-    if pos + 1 < len { pos + 2 } else { len }
+    (pos + 2).min(len)
 }
 
 /// Skips a `// ...` line comment starting at `pos`.
-fn skip_line_comment(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
+#[inline]
+#[must_use]
+fn skip_line_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
     pos += 2;
-    while pos < len && byte_at(ctx, pos) != b'\n' {
+    while pos < len && bytes[pos] != b'\n' {
         pos += 1;
     }
     pos
 }
 
 /// Skips a quoted string literal starting at `pos`.
-fn skip_string(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
-    let quote = byte_at(ctx, pos);
+#[inline]
+#[must_use]
+fn skip_string(bytes: &[u8], mut pos: usize, len: usize) -> usize {
+    let quote = bytes[pos];
     pos += 1;
     while pos < len {
-        let cur = byte_at(ctx, pos);
+        let cur = bytes[pos];
         if cur == b'\\' {
             pos = (pos + 2).min(len);
             continue;
@@ -401,26 +489,9 @@ fn skip_string(ctx: &LintContext<'_>, mut pos: u32, len: u32) -> u32 {
     len
 }
 
-/// Returns the byte at `pos` in the source string.
-#[inline]
-fn byte_at(ctx: &LintContext<'_>, pos: u32) -> u8 {
-    ctx.source.as_bytes()[pos as usize]
-}
-
-/// Returns `true` if `b` can start a CSS identifier.
-#[inline]
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
-}
-
-/// Returns `true` if `b` can continue a CSS identifier.
-#[inline]
-fn is_ident_char(b: u8) -> bool {
-    is_ident_start(b) || b.is_ascii_digit()
-}
-
 /// Returns `true` if `b` is part of a `postcss-value-parser` word token.
 #[inline]
+#[must_use]
 fn is_word_char(b: u8) -> bool {
     !b.is_ascii_whitespace()
         && !matches!(
@@ -433,12 +504,13 @@ fn is_word_char(b: u8) -> bool {
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{Tester, reject, reject_message};
+    use super::ColorHexLength;
+    use crate::tester::{Tester, reject, reject_message, reject_warnings};
 
-    const NAME: &str = "color-hex-length";
+    const NAME: &str = ColorHexLength::NAME;
 
     fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
+        ColorHexLength::expected_message(actual, expected)
     }
 
     #[test]
@@ -447,6 +519,8 @@ mod tests {
             "a { color: pink; }",
             "a { color: #000; }",
             "a { color: #FFF; }",
+            "a { color: #fFf; }",
+            "a { color: #fffa; }",
             "a { color: #f00; }",
             "a { color: #0000; }",
             "a { color: #FFFF; }",
@@ -496,6 +570,17 @@ mod tests {
             .with_fix(true)
             .with_compute_edit_info(true)
             .test();
+
+        // Shared Sass-like interpolation tests from `index.test.mjs`.
+        Tester::new(
+            NAME,
+            json!(["short"]),
+            &["a { border-#$side: 0; }", "a { box-sizing: #$type-box; }"],
+            &[],
+        )
+        .with_custom_syntax("postcss-scss")
+        .with_fix(true)
+        .test();
     }
 
     #[test]
@@ -504,6 +589,8 @@ mod tests {
             "a { color: pink; }",
             "a { color: #000000; }",
             "a { color: #FFFFFF; }",
+            "a { color: #fFfFfF; }",
+            "a { color: #ffffffaa; }",
             "a { color: #f00000; }",
             "a { color: #00000000; }",
             "a { color: #FFFFFFFF; }",
@@ -542,6 +629,13 @@ mod tests {
             )
             .with_edit_info(0, (13, 15, "0aa00a")),
             reject(
+                "a { something: #ffffff, #aabbaa, #0fAa; }",
+                "a { something: #ffffff, #aabbaa, #00ffAAaa; }",
+                expected("#0fAa", "#00ffAAaa"),
+                (1, 34, 1, 39),
+            )
+            .with_edit_info(0, (35, 37, "0ffAAa")),
+            reject(
                 "a { something: #000000, #ffffff, #aba; }",
                 "a { something: #000000, #ffffff, #aabbaa; }",
                 expected("#aba", "#aabbaa"),
@@ -561,20 +655,114 @@ mod tests {
             .with_fix(true)
             .with_compute_edit_info(true)
             .test();
+
+        // Shared Sass-like interpolation tests from `index.test.mjs`.
+        Tester::new(
+            NAME,
+            json!(["long"]),
+            &["a { border-#$side: 0; }", "a { box-sizing: #$type-box; }"],
+            &[],
+        )
+        .with_custom_syntax("postcss-scss")
+        .with_fix(true)
+        .test();
     }
 
     #[test]
     #[ignore = "naive-css-in-js is not supported"]
     fn short_css_in_js() {
-        let pass = &["export default <svg style={{ color: \"#fff\" }} />;"];
+        let pass = &[
+            "css` color: #aaa; `;",
+            "css` color: #ababab; `;",
+            "css` stroke: url(#aaaaaa); `;",
+            "css` color: darkred; `;",
+            "css` background: linear-gradient(#aaa, #ffff, #01234567); `;",
+            "css` content: \"#aabbcc\"; `;",
+            "css` color: white /* #ffffff */; `;",
+        ];
         let fail = &[reject_message(
-            "export default <svg style={{ color: \"#ffffff\" }} />;",
-            "export default <svg style={{ color: \"#fff\" }} />;",
-            expected("#ffffff", "#fff"),
+            "css` color: #aaaaaa; `;",
+            "css` color: #aaa; `;",
+            expected("#aaaaaa", "#aaa"),
         )];
 
         Tester::new(NAME, json!(["short"]), pass, fail)
             .with_custom_syntax("naive-css-in-js")
+            .with_fix(true)
+            .test();
+    }
+
+    #[test]
+    #[ignore = "naive-css-in-js is not supported"]
+    fn long_css_in_js() {
+        let pass = &[
+            "css` color: #aaaaaa; `;",
+            "css` color: #abababab; `;",
+            "css` stroke: url(#aaa); `;",
+            "css` color: pink; `;",
+            "css` background: linear-gradient(#aaaaaa, #ffffffff, #01234567); `;",
+            "css` content: \"#abc\"; `;",
+            "css` color: white /* #fff */; `;",
+        ];
+        let fail = &[reject_message(
+            "css` color: #aaa; `;",
+            "css` color: #aaaaaa; `;",
+            expected("#aaa", "#aaaaaa"),
+        )];
+
+        Tester::new(NAME, json!(["long"]), pass, fail)
+            .with_custom_syntax("naive-css-in-js")
+            .with_fix(true)
+            .test();
+    }
+
+    #[test]
+    fn edge_cases_utf8_and_word_boundaries() {
+        let short_pass = &[
+            "/* 日本語 #ffffff */ a { color: #fff; }",
+            "a { stroke: URL(#aaaaaa); }",
+            "a { background: linear-gradient(#aaa, #ffff, #01234567); }",
+            "a { mask: icon#ffffff; }",
+        ];
+
+        let short_fail = &[
+            reject(
+                "/* Кириллица */ a { color: var(--цвет, #aaaaaa); }",
+                "/* Кириллица */ a { color: var(--цвет, #aaa); }",
+                expected("#aaaaaa", "#aaa"),
+                (1, 40, 1, 47),
+            ),
+            reject_warnings(
+                "a { background: linear-gradient(#aabbcc, #0000ffcc); }",
+                "a { background: linear-gradient(#abc, #00fc); }",
+                vec![
+                    (expected("#aabbcc", "#abc"), (1, 33, 1, 40)),
+                    (expected("#0000ffcc", "#00fc"), (1, 42, 1, 51)),
+                ],
+            ),
+        ];
+
+        Tester::new(NAME, json!(["short"]), short_pass, short_fail)
+            .with_fix(true)
+            .test();
+
+        let long_pass = &[
+            "/* 日本語 #fff */ a { color: #ffffff; }",
+            "a { stroke: URL(#aaa); }",
+            "a { background: linear-gradient(#aaaaaa, #ffffffff, #01234567); }",
+            "a { mask: icon#fff; }",
+        ];
+
+        let long_fail = &[reject_warnings(
+            "a { background: linear-gradient(#abc, #00fc); }",
+            "a { background: linear-gradient(#aabbcc, #0000ffcc); }",
+            vec![
+                (expected("#abc", "#aabbcc"), (1, 33, 1, 37)),
+                (expected("#00fc", "#0000ffcc"), (1, 39, 1, 44)),
+            ],
+        )];
+
+        Tester::new(NAME, json!(["long"]), long_pass, long_fail)
             .with_fix(true)
             .test();
     }
