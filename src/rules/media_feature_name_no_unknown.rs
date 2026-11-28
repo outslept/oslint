@@ -1,3 +1,21 @@
+//! Disallows unknown media feature names (`media-feature-name-no-unknown`).
+//!
+
+//! # Checked Constructs
+//! 1. **`@media` preludes**:
+//!    Inspects media feature names inside `@media` (case-insensitive) at-rule
+//!    preludes across boolean `(feature)`, plain `(feature: value)`, and Media
+//!    Queries Level 4 range (`(width < 100px)`, `(10px >= width <= 100px)`) contexts.
+//! 2. **Known and exempt names**:
+//!    - Standard CSS media feature names in [`MEDIA_FEATURE_NAMES`] (matched
+//!      case-insensitively).
+//!    - Vendor-prefixed media feature names (e.g., `-webkit-min-device-pixel-ratio`).
+//!    - Custom media queries starting with `--` (e.g., `--viewport-medium`).
+//!    - Preprocessor variables and interpolations in feature name position
+//!      (e.g., `$feature`, `#{$feature}`, `@feature`), while still validating
+//!      standard identifiers compared against preprocessor variables
+//!      (e.g., `($tablet = unknown)` or `(@mobile <= unknown < @tablet)`).
+
 use crate::{
     context::LintContext,
     rules::Rule,
@@ -20,11 +38,21 @@ crate::define_stx_lint! {
     /// Example: `@media (10em < unknown <= 50em) {}` is reported.
     "media-feature-name-no-unknown", correctness, recommended = true;
     pub struct MediaFeatureNameNoUnknown {
+        /// Configured matchers from `ignoreMediaFeatureNames`.
         ignore: Vec<OptionMatcher>,
     }
 }
 
+/// Formats the diagnostic message for an unknown media feature name.
+#[inline]
+#[must_use]
+fn rejected_message(name: &str) -> String {
+    format!("Unknown media feature name \"{name}\"")
+}
+
 impl MediaFeatureNameNoUnknown {
+    /// Creates a new rule instance from secondary options.
+    #[must_use]
     pub fn new(secondary: Option<&Map<String, Value>>) -> Self {
         Self {
             ignore: parse_option_matchers(secondary, "ignoreMediaFeatureNames"),
@@ -51,16 +79,15 @@ impl Rule for MediaFeatureNameNoUnknown {
                 && !in_set_ignore_case(MEDIA_FEATURE_NAMES, raw)
                 && !options_matches(&self.ignore, raw)
             {
-                ctx.report(
-                    self.name(),
-                    name.span,
-                    format!("Unknown media feature name \"{raw}\""),
-                );
+                ctx.report(self.name(), name.span, rejected_message(raw));
             }
         });
     }
 }
 
+/// Walks each media feature in a `@media` prelude, invoking `visit` with the feature
+/// name token and its associated value token slices (0 slices for boolean context,
+/// 1 for plain or single-comparison range, 2 for double-comparison range).
 pub(super) fn for_each_media_feature<'a>(
     source: &'a str,
     prelude: Span,
@@ -87,7 +114,6 @@ pub(super) fn for_each_media_feature<'a>(
             _ => {}
         }
     }
-
     let mut components = Vec::new();
     let mut i = 0;
     while let Some(token) = tokens.get(i) {
@@ -119,6 +145,10 @@ pub(super) fn for_each_media_feature<'a>(
     }
 }
 
+/// Returns the single identifier token if `tokens` represents a valid CSS media
+/// feature name (excluding preprocessor variables and media query keywords).
+#[inline]
+#[must_use]
 fn feature_name<'t, 'a>(tokens: &'t [ValueToken<'a>]) -> Option<&'t ValueToken<'a>> {
     let [token] = tokens else { return None };
     (token.kind == ValueTokenKind::Ident
@@ -129,6 +159,8 @@ fn feature_name<'t, 'a>(tokens: &'t [ValueToken<'a>]) -> Option<&'t ValueToken<'
     .then_some(token)
 }
 
+/// Parses the top-level tokens inside a media feature parenthesized block and
+/// dispatches the feature name and value slices to `visit`.
 fn visit_feature<'a>(
     tokens: &[ValueToken<'a>],
     visit: &mut impl FnMut(&ValueToken<'a>, &[&[ValueToken<'a>]]),
@@ -189,10 +221,289 @@ fn visit_feature<'a>(
 
 #[cfg(test)]
 mod tests {
+    use super::rejected_message;
     use crate::tester::{Tester, reject};
     use serde_json::json;
 
     const RULE: &str = "media-feature-name-no-unknown";
+
+    #[test]
+    fn stylelint_default_config() {
+        let pass = vec![
+            "@media all and (monochrome) { }",
+            "@media all and (MONOCHROME) { }",
+            "@media (min-width: 700px) { }",
+            "@media (MIN-WIDTH: 700px) { }",
+            "@media (width < 100px) { }",
+            "@media (width = 100px) { }",
+            "@media (width <= 100px) { }",
+            "@media (10px >= width <= 100px) { }",
+            "@media (min-width: 700px) and (orientation: landscape) { }",
+            "@media (MIN-WIDTH: 700px) and (ORIENTATION: landscape) { }",
+            "@media (-webkit-min-device-pixel-ratio: 2) { }",
+            "@media (--viewport-medium) { }",
+            "@media (forced-colors: active) { }",
+            "@media not (width) { }",
+            "@media (not (width)) { }",
+            "@media (width) or (height) { }",
+            "@media ((width) or (height)) { }",
+            "@media () { }",
+            "@media (grid: 1) {}",
+            "@media (environment-blending: additive) {}",
+            "@media (nav-controls: none) {}",
+            "@media (prefers-reduced-data: reduce) {}",
+            "@media (video-color-gamut: p3) {}",
+        ];
+        let fail = vec![
+            reject(
+                "@media screen and (unknown) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 20, 1, 27),
+            ),
+            reject(
+                "@media screen and (/* a comment */unknown) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 35, 1, 42),
+            ),
+            reject(
+                "@media screen and /* a comment */(unknown) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 35, 1, 42),
+            ),
+            reject(
+                "@media screen and (UNKNOWN) { }",
+                None,
+                rejected_message("UNKNOWN"),
+                (1, 20, 1, 27),
+            ),
+            reject(
+                "@media screen and (unknown: 2) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 20, 1, 27),
+            ),
+            reject(
+                "@media screen and (UNKNOWN: 2) { }",
+                None,
+                rejected_message("UNKNOWN"),
+                (1, 20, 1, 27),
+            ),
+            reject(
+                "@media (min-width: 700px) and (unknown: landscape) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 32, 1, 39),
+            ),
+            reject(
+                "@media (min-width: 700px) and (UNKNOWN: landscape) { }",
+                None,
+                rejected_message("UNKNOWN"),
+                (1, 32, 1, 39),
+            ),
+            reject(
+                "@media (UNKNOWN >= 50em) { }",
+                None,
+                rejected_message("UNKNOWN"),
+                (1, 9, 1, 16),
+            ),
+            reject(
+                "@media (10em < unknown <= 50em) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 16, 1, 23),
+            ),
+            reject(
+                "@media (10em < width < 50em) and (50em < unknown) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 42, 1, 49),
+            ),
+            reject(
+                "@media (min-grid: 1) { }",
+                None,
+                rejected_message("min-grid"),
+                (1, 9, 1, 17),
+            ),
+        ];
+        Tester::new(RULE, json!(true), &pass, &fail).test();
+    }
+
+    #[test]
+    fn stylelint_less_syntax() {
+        let pass = vec![
+            "@media (min-width: @tablet) { }",
+            "@media (@feature: @tablet) { }",
+            "@media (@feature: 100px) { }",
+            "@media (@feature = @tablet) { }",
+            "@media (@feature = 100px) { }",
+            "@media (@feature < @tablet) { }",
+            "@media (@mobile < @feature < @tablet) { }",
+            "@media (10px < @feature < 100px) { }",
+            "@media @smartphones and (orientation: landscape) { }",
+            "@media @smartphones { }",
+            "@media (@smartphones) { }",
+        ];
+        let fail = vec![
+            reject(
+                "@media (unknown: @tablet) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 9, 1, 16),
+            ),
+            reject(
+                "@media (unknown < @tablet) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 9, 1, 16),
+            ),
+            reject(
+                "@media (unknown = @tablet) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 9, 1, 16),
+            ),
+            reject(
+                "@media (@tablet = unknown) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 19, 1, 26),
+            ),
+            reject(
+                "@media (@mobile <= unknown < @tablet) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 20, 1, 27),
+            ),
+        ];
+        Tester::new(RULE, json!(true), &pass, &fail)
+            .with_custom_syntax("postcss-less")
+            .test();
+    }
+
+    #[test]
+    fn stylelint_scss_syntax() {
+        let pass = vec![
+            "@media not all and ($monochrome) { }",
+            "@media not all and (#{$monochrome}) { }",
+            "@media (min-width: $var) { }",
+            "@media ($feature-name: $value) { }",
+            "@media (#{$feature-name}: $value) { }",
+            "@media (#{$width}: $value) { }",
+            "@media (#{$WIDTH}: $value) { }",
+            "@media #{$feature-name} { }",
+            "@media ($feature: 100px) { }",
+            "@media ($feature = $tablet) { }",
+            "@media ($feature = 100px) { }",
+            "@media ($feature < $tablet) { }",
+            "@media ($mobile < $feature < $tablet) { }",
+            "@media (10px < $feature < 100px) { }",
+            "@media ($feature < namespace.$var) { }",
+            "@media ($feature: namespace.$var) { }",
+            "@media (namespace.$min < width < namespace.$max) { }",
+        ];
+        let fail = vec![
+            reject(
+                "@media (unknown: $var) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 9, 1, 16),
+            ),
+            reject(
+                "@media (unknown < $tablet) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 9, 1, 16),
+            ),
+            reject(
+                "@media (unknown = $tablet) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 9, 1, 16),
+            ),
+            reject(
+                "@media ($tablet = unknown) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 19, 1, 26),
+            ),
+            reject(
+                "@media ($mobile <= unknown < $tablet) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 20, 1, 27),
+            ),
+        ];
+        Tester::new(RULE, json!(true), &pass, &fail)
+            .with_custom_syntax("postcss-scss")
+            .test();
+    }
+
+    #[test]
+    fn stylelint_ignore_media_feature_names() {
+        let pass = vec![
+            "@media screen and (my-media-feature-name) { }",
+            "@media screen and (custom: 10px) { }",
+            "@media screen and (YOUR-custom: 10px) { }",
+            "@media screen and (your-custom: 10px) { }",
+        ];
+        let fail = vec![
+            reject(
+                "@media screen and (unknown) { }",
+                None,
+                rejected_message("unknown"),
+                (1, 20, 1, 27),
+            ),
+            reject(
+                "@media screen and (MY-MEDIA-FEATURE-NAME) { }",
+                None,
+                rejected_message("MY-MEDIA-FEATURE-NAME"),
+                (1, 20, 1, 41),
+            ),
+            reject(
+                "@media screen and (CUSTOM: 10px) { }",
+                None,
+                rejected_message("CUSTOM"),
+                (1, 20, 1, 26),
+            ),
+            reject(
+                "@media screen and (UNKNOWN) { }",
+                None,
+                rejected_message("UNKNOWN"),
+                (1, 20, 1, 27),
+            ),
+        ];
+        Tester::new(
+            RULE,
+            json!([
+                true,
+                { "ignoreMediaFeatureNames": ["/^my-/", "custom", "/^YOUR-/i"] }
+            ]),
+            &pass,
+            &fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_ignore_media_feature_names_regex() {
+        let pass = vec!["@media screen and (my-media-feature-name) { }"];
+        let fail = vec![reject(
+            "@media screen and (unknown) { }",
+            None,
+            rejected_message("unknown"),
+            (1, 20, 1, 27),
+        )];
+        Tester::new(
+            RULE,
+            json!([true, { "ignoreMediaFeatureNames": ["/^my-/"] }]),
+            &pass,
+            &fail,
+        )
+        .test();
+    }
 
     #[test]
     fn finds_the_name_in_commented_and_reversed_features() {
@@ -204,59 +515,16 @@ mod tests {
                 reject(
                     "@media (/* ) */unknown) {}",
                     None,
-                    "Unknown media feature name \"unknown\"",
+                    rejected_message("unknown"),
                     (1, 16, 1, 23),
                 ),
                 reject(
                     "@media (10em < unknown <= 50em) {}",
                     None,
-                    "Unknown media feature name \"unknown\"",
+                    rejected_message("unknown"),
                     (1, 16, 1, 23),
                 ),
             ],
-        )
-        .test();
-
-        for (syntax, code, pass) in [
-            (
-                "postcss-scss",
-                "@media ($var = unknown) {}",
-                "@media (ns.$min < width < ns.$max) {}",
-            ),
-            (
-                "postcss-less",
-                "@media (@var = unknown) {}",
-                "@media (1px < @feature < 2px) {}",
-            ),
-        ] {
-            Tester::new(
-                RULE,
-                json!(true),
-                [pass],
-                [reject(
-                    code,
-                    None,
-                    "Unknown media feature name \"unknown\"",
-                    (1, 16, 1, 23),
-                )],
-            )
-            .with_custom_syntax(syntax)
-            .test();
-        }
-    }
-
-    #[test]
-    fn name_ignores_match_the_original_spelling() {
-        Tester::new(
-            RULE,
-            json!([true, {"ignoreMediaFeatureNames": ["custom", "/^my-/", "/^YOUR-/i"]}]),
-            ["@media (custom) and (my-feature) and (your-feature) {}"],
-            [reject(
-                "@media (CUSTOM) {}",
-                None,
-                "Unknown media feature name \"CUSTOM\"",
-                (1, 9, 1, 15),
-            )],
         )
         .test();
     }

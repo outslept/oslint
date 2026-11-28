@@ -1,3 +1,17 @@
+//! Specifies a list of disallowed property and value pairs within declarations
+//! (`declaration-property-value-disallowed-list`).
+//!
+
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declaration property and value pairs**: Finds all configured property
+//!    keys (literal strings or `/regex/` patterns) that match a declaration's
+//!    property name.
+//! 2. **Union of matching property entries**: Reports the declaration value
+//!    (excluding `!important`) if it matches any disallowed value string or
+//!    `/regex/` pattern under any matching property entry.
+
 use oxc_css_parser::ast::Declaration;
 
 use crate::{
@@ -20,14 +34,18 @@ crate::define_stx_lint! {
     /// a { color: pink; } /* passes */
     /// a { color: red; } /* reported */
     /// ```
-    "declaration-property-value-disallowed-list", restriction;
-    #[derive(Debug, Default)]
+    "declaration-property-value-disallowed-list", restriction,
+    short_description = "Specify a list of disallowed property and value pairs within declarations";
+    #[derive(Debug, Default, Clone)]
     pub struct DeclarationPropertyValueDisallowedList {
+        /// Configured property matchers paired with their disallowed value matchers.
         entries: Vec<(OptionMatcher, Vec<OptionMatcher>)>,
     }
 }
 
 impl DeclarationPropertyValueDisallowedList {
+    /// Creates a rule instance from the primary configuration option.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
         let object = primary.as_object()?;
         let mut entries = Vec::with_capacity(object.len());
@@ -37,12 +55,11 @@ impl DeclarationPropertyValueDisallowedList {
                 serde_json::Value::String(s) => disallowed.push(OptionMatcher::parse(s)),
                 serde_json::Value::Array(items) => {
                     for item in items {
-                        if let Some(s) = item.as_str() {
-                            disallowed.push(OptionMatcher::parse(s));
-                        }
+                        let s = item.as_str()?;
+                        disallowed.push(OptionMatcher::parse(s));
                     }
                 }
-                _ => {}
+                _ => return None,
             }
             entries.push((OptionMatcher::parse(key), disallowed));
         }
@@ -50,6 +67,8 @@ impl DeclarationPropertyValueDisallowedList {
     }
 }
 
+/// Formats the diagnostic message when a declaration value is in the disallowed list.
+#[must_use]
 pub fn rejected_message(property: &str, value: &str) -> String {
     format!("Disallowed value \"{value}\" for property \"{property}\"")
 }
@@ -63,39 +82,43 @@ impl Rule for DeclarationPropertyValueDisallowedList {
         let Some(prop) = ident_name(&decl.name) else {
             return;
         };
-        let Some(value_span) = decl_value_span(ctx.source, decl) else {
-            return;
-        };
-        let value = ctx.slice(value_span);
 
-        let mut matched = false;
-        let mut disallowed = false;
+        let mut cached_value = None;
+
         for (key, values) in &self.entries {
-            if key.is_match(prop) {
-                matched = true;
-                if values.iter().any(|matcher| matcher.is_match(value)) {
-                    disallowed = true;
-                    break;
+            if values.is_empty() || !key.is_match(prop) {
+                continue;
+            }
+            let (value_span, value) = match cached_value {
+                Some(v) => v,
+                None => {
+                    let Some(span) = decl_value_span(ctx.source, decl) else {
+                        return;
+                    };
+                    let pair = (span, ctx.slice(span));
+                    cached_value = Some(pair);
+                    pair
                 }
+            };
+            if values.iter().any(|matcher| matcher.is_match(value)) {
+                ctx.report(self.name(), value_span, rejected_message(prop, value));
+                return;
             }
         }
-        if !matched || !disallowed {
-            return;
-        }
-
-        ctx.report(self.name(), value_span, rejected_message(prop, value));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::rejected_message;
     use crate::tester::{Tester, reject, reject_message, reject_messages};
     use serde_json::json;
 
+    const RULE_NAME: &str = "declaration-property-value-disallowed-list";
+
     #[test]
     fn default_config() {
-        let pass = vec![
+        let pass = [
             "a { color: pink; }",
             "a { color: lightgreen; }",
             "a { text-transform: lowercase; }",
@@ -107,8 +130,7 @@ mod tests {
             "a { color: --some-red; }",
             "a { color: darkseagreen }",
         ];
-
-        let fail = vec![
+        let fail = [
             reject(
                 "a { color: red; }",
                 None,
@@ -146,30 +168,28 @@ mod tests {
                 (1, 12, 1, 20),
             ),
         ];
-
         Tester::new(
-            "declaration-property-value-disallowed-list",
+            RULE_NAME,
             json!([{
                 "text-transform": "uppercase",
                 "/^(-webkit-)?transform$/": ["/scale3d/", "/rotate3d/", "/translate3d/"],
                 "color": ["red", "green", "blue", "/^sea/"],
             }]),
-            &pass,
-            &fail,
+            pass,
+            fail,
         )
         .test();
     }
 
     #[test]
     fn animation_units() {
-        let pass = vec![
+        let pass = [
             "a { animation: foo 1s linear; }",
             "a { -webkit-animation: foo 1s linear; }",
             "a { animation-timing-function: linear; }",
             "a { -webkit-animation-timing-function: linear; }",
         ];
-
-        let fail = vec![
+        let fail = [
             reject_message(
                 "a { animation: foo 1s ease-in-out; }",
                 None,
@@ -191,14 +211,49 @@ mod tests {
                 rejected_message("-webkit-animation-timing-function", "ease-in-out"),
             ),
         ];
-
         Tester::new(
-            "declaration-property-value-disallowed-list",
+            RULE_NAME,
             json!([{
                 "/^(-webkit-)?animation/": ["/ease/"],
             }]),
-            &pass,
-            &fail,
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn animation_units_regex() {
+        let pass = ["a { animation: foo 1s linear; }"];
+        let fail = [
+            reject_message(
+                "a { animation: foo 1s ease-in-out; }",
+                None,
+                rejected_message("animation", "foo 1s ease-in-out"),
+            ),
+            reject_message(
+                "a { -webkit-animation: foo 1s ease-in-out; }",
+                None,
+                rejected_message("-webkit-animation", "foo 1s ease-in-out"),
+            ),
+            reject_message(
+                "a { animation-timing-function: ease-in-out; }",
+                None,
+                rejected_message("animation-timing-function", "ease-in-out"),
+            ),
+            reject_message(
+                "a { -webkit-animation-timing-function: ease-in-out; }",
+                None,
+                rejected_message("-webkit-animation-timing-function", "ease-in-out"),
+            ),
+        ];
+        Tester::new(
+            RULE_NAME,
+            json!([{
+                "/^(-webkit-)?animation/": ["/ease/"],
+            }]),
+            pass,
+            fail,
         )
         .test();
     }
@@ -206,7 +261,7 @@ mod tests {
     #[test]
     fn irrelevant_css() {
         Tester::new(
-            "declaration-property-value-disallowed-list",
+            RULE_NAME,
             json!({"position": ["fixed"]}),
             ["a { font-size: 1em; }"],
             [],
@@ -216,7 +271,7 @@ mod tests {
 
     #[test]
     fn wildcard_property() {
-        let fail = vec![reject_messages(
+        let fail = [reject_messages(
             "a { color: rebeccapurple; background-color: none; }",
             None,
             vec![
@@ -224,12 +279,41 @@ mod tests {
                 rejected_message("background-color", "none"),
             ],
         )];
-
         Tester::new(
-            "declaration-property-value-disallowed-list",
+            RULE_NAME,
             json!({"/.*/": ["rebeccapurple"], "background-color": ["none"]}),
             [],
-            &fail,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn overlapping_patterns_important_and_regex_flags() {
+        let pass = ["a { color: pink !important; }", "a { display: block; }"];
+        let fail = [
+            reject(
+                "a { background-color: rebeccapurple; }",
+                None,
+                rejected_message("background-color", "rebeccapurple"),
+                (1, 23, 1, 36),
+            ),
+            reject(
+                "a { color: RED !important; }",
+                None,
+                rejected_message("color", "RED"),
+                (1, 12, 1, 15),
+            ),
+        ];
+        Tester::new(
+            RULE_NAME,
+            json!([{
+                "/.*/": ["rebeccapurple", "/^red$/i"],
+                "background-color": ["none"],
+                "display": [],
+            }]),
+            pass,
+            fail,
         )
         .test();
     }

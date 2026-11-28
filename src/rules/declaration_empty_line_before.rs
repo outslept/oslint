@@ -1,9 +1,7 @@
 //! Requires or disallows an empty line before standard declarations
 //! (`declaration-empty-line-before`).
 //!
-//! This rule is a 1:1 behavioral port of Stylelint's official
-//! [`declaration-empty-line-before`](https://stylelint.io/user-guide/rules/declaration-empty-line-before/)
-//! rule.
+
 //!
 //! # Checked Constructs
 //!
@@ -17,17 +15,6 @@
 //!    - First node of the root stylesheet (`isFirstNodeOfRoot`).
 //!    - Non-standard declarations (`$var`, `namespace.$var`, `@var`, SCSS
 //!      nested properties `font: { ... }`, and Less detached rulesets/maps).
-//!
-//! # Configuration
-//!
-//! - **Primary option**: `"always"` (require at least one empty line) or
-//!   `"never"` (disallow empty lines).
-//! - **Secondary option `except`**: array of `"first-nested"`, `"after-block"`,
-//!   `"after-comment"`, and/or `"after-declaration"` reversing the primary
-//!   expectation when matched.
-//! - **Secondary option `ignore`**: array of `"after-comment"`,
-//!   `"after-declaration"`, `"first-nested"`, and/or
-//!   `"inside-single-line-block"` skipping the check when matched.
 
 use oxc_css_parser::ast::{ComponentValue, Declaration, Statement, Stylesheet};
 

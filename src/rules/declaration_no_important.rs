@@ -1,8 +1,6 @@
 //! Disallows `!important` within declarations (`declaration-no-important`).
 //!
-//! This rule is a 1:1 behavioral port of Stylelint's official
-//! [`declaration-no-important`](https://stylelint.io/user-guide/rules/declaration-no-important/)
-//! rule.
+
 //!
 //! # Checked Constructs
 //!
@@ -13,11 +11,6 @@
 //! 2. **Ignored constructs**: `!important` occurring inside strings (e.g.
 //!    `content: "!important"`) or CSS comments (`/* !important */`) is not a
 //!    declaration annotation and is ignored.
-//!
-//! # Configuration
-//!
-//! - **Primary option**: `true` (enables the rule). This rule has no secondary
-//!   options.
 
 use oxc_css_parser::ast::Declaration;
 
@@ -54,10 +47,7 @@ impl Rule for DeclarationNoImportant {
 #[cfg(test)]
 mod tests {
     use super::{DeclarationNoImportant, REJECTED_MSG};
-    use crate::{
-        rules::RuleMeta,
-        tester::{Tester, reject, reject_warnings},
-    };
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     const RULE_NAME: &str = DeclarationNoImportant::NAME;

@@ -1,13 +1,36 @@
+//! Specifies keyword or percentage notation for keyframe selectors (`keyframe-selector-notation`).
+//!
+
+//!
+//! # Checked Constructs
+//! 1. **Keyframe selectors**: Inspects endpoint selectors (`from`, `to`, `0%`,
+//!    `100%`) inside `@keyframes` at-rules (including case variations and
+//!    vendor-prefixed variants such as `@-webkit-keyframes`, `@-moz-keyframes`,
+//!    and `@-o-keyframes`, matching Stylelint's `atRuleRegexes.keyframesName`).
+//! 2. **Ignored constructs**:
+//!    - Intermediate percentage selectors (e.g., `20%`, `50%`, `80%`).
+//!    - Scroll-driven animation `<timeline-range-name> <percentage>` selectors
+//!      (e.g., `cover 0%`, `contain 100%`, `entry 0%`, `exit 100%`,
+//!      `entry-crossing 0%`, `exit-crossing 100%`).
+//!    - Keyword-only `@keyframes` blocks when configured with
+//!      `"percentage-unless-within-keyword-only-block"`.
+
 use super::keyframe_block_no_duplicate_selectors::{
     is_keyframes, selector_span, walk_keyframe_blocks,
 };
 use crate::{context::LintContext, fix::Fix, rules::Rule};
 use oxc_css_parser::ast::AtRule;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Primary configuration mode for `keyframe-selector-notation`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeyframeSelectorMode {
+    /// Require percentage notation unless every selector in the `@keyframes`
+    /// block is `from` or `to`.
+    #[default]
     PercentageUnlessWithinKeywordOnlyBlock,
+    /// Always require `0%` and `100%` instead of `from` and `to`.
     Percentage,
+    /// Always require `from` and `to` instead of bare `0%` and `100%`.
     Keyword,
 }
 
@@ -26,20 +49,25 @@ crate::define_stx_lint! {
     /// ```css
     /// @keyframes fade { from { opacity: 0; } } /* fixes to 0% with "percentage" */
     /// ```
-    "keyframe-selector-notation", style, fix = fix;
+    "keyframe-selector-notation", style, fix = fix, short_description = "Specify keyword or percentage notation for keyframe selectors";
+    #[derive(Default)]
     pub struct KeyframeSelectorNotation {
+        /// Configured notation mode for keyframe endpoint selectors.
         pub mode: KeyframeSelectorMode,
     }
 }
 
-impl Default for KeyframeSelectorNotation {
-    fn default() -> Self {
-        Self {
-            mode: KeyframeSelectorMode::PercentageUnlessWithinKeywordOnlyBlock,
-        }
-    }
+/// Formats the diagnostic message when a keyframe selector does not match the configured notation.
+#[inline]
+#[must_use]
+fn expected_message(selector: &str, fixed_selector: &str) -> String {
+    format!("Expected \"{selector}\" to be \"{fixed_selector}\"")
 }
 
+/// Maps a keyword keyframe selector (`from` or `to`, matched ASCII case-insensitively)
+/// to its percentage equivalent (`0%` or `100%`).
+#[inline]
+#[must_use]
 fn keyword_percentage(selector: &str) -> Option<&'static str> {
     if selector.eq_ignore_ascii_case("from") {
         Some("0%")
@@ -62,7 +90,6 @@ impl Rule for KeyframeSelectorNotation {
         let Some(block) = &at_rule.block else {
             return;
         };
-
         let mut selectors = Vec::new();
         walk_keyframe_blocks(block, &mut |frame| {
             selectors.extend(frame.selectors.iter().map(selector_span));
@@ -74,7 +101,6 @@ impl Rule for KeyframeSelectorNotation {
         {
             return;
         }
-
         for span in selectors {
             let raw = ctx.slice(span);
             let expected = match self.mode {
@@ -83,13 +109,16 @@ impl Rule for KeyframeSelectorNotation {
                     "100%" => Some("to"),
                     _ => None,
                 },
-                _ => keyword_percentage(raw),
+                KeyframeSelectorMode::Percentage
+                | KeyframeSelectorMode::PercentageUnlessWithinKeywordOnlyBlock => {
+                    keyword_percentage(raw)
+                }
             };
             if let Some(expected) = expected {
                 ctx.report_with_fix(
-                    self.name(),
+                    Self::NAME,
                     span,
-                    format!("Expected \"{raw}\" to be \"{expected}\""),
+                    expected_message(raw, expected),
                     Fix::single(span, expected),
                 );
             }
@@ -99,13 +128,271 @@ impl Rule for KeyframeSelectorNotation {
 
 #[cfg(test)]
 mod tests {
+    use super::expected_message;
     use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     const RULE_NAME: &str = "keyframe-selector-notation";
 
-    fn expected(original: &str, replacement: &str) -> String {
-        format!("Expected \"{original}\" to be \"{replacement}\"")
+    const ACCEPT_TIMELINE_RANGE_NAME_TEST_CASES: [&str; 7] = [
+        "@keyframes foo { cover 0% {} cover 100% {} }",
+        "@keyframes foo { contain 0% {} contain 100% {} }",
+        "@keyframes foo { entry 0% {} entry 100% {} }",
+        "@keyframes foo { exit 0% {} exit 100% {} }",
+        "@keyframes foo { entry-crossing 0% {} entry-crossing 100% {} }",
+        "@keyframes foo { exit-crossing 0% {} exit-crossing 100% {} }",
+        "@keyframes foo { cover {} }",
+    ];
+
+    #[test]
+    fn stylelint_keyword() {
+        let mut pass = vec![
+            "@keyframes foo { from {} }",
+            "@keyframes foo { to {} }",
+            "@keyframes foo { from {} to {} }",
+            "@keyframes foo { from {} from {} to {} }",
+            "@keyframes foo { from {} 50% {} to {} }",
+            "@keyframes foo { from, to {} }",
+            "@keyframes foo { {} }",
+            "@keyframes foo { .from {} }",
+        ];
+        pass.extend_from_slice(&ACCEPT_TIMELINE_RANGE_NAME_TEST_CASES);
+
+        let fail = [
+            reject(
+                "@keyframes foo { 0% {} }",
+                "@keyframes foo { from {} }",
+                expected_message("0%", "from"),
+                (1, 18, 1, 20),
+            )
+            .with_edit_info(0, (17, 19, "from")),
+            reject(
+                "@keyframes foo { 100% {} }",
+                "@keyframes foo { to {} }",
+                expected_message("100%", "to"),
+                (1, 18, 1, 22),
+            )
+            .with_edit_info(0, (17, 21, "to")),
+            reject_warnings(
+                "@keyframes foo { 0% {} 100% {} }",
+                "@keyframes foo { from {} to {} }",
+                vec![
+                    (expected_message("0%", "from"), (1, 18, 1, 20)),
+                    (expected_message("100%", "to"), (1, 24, 1, 28)),
+                ],
+            )
+            .with_edit_info(0, (17, 19, "from"))
+            .with_edit_info(1, (23, 27, "to")),
+            reject_warnings(
+                "@keyframes foo { 0%, 0% {} }",
+                "@keyframes foo { from, from {} }",
+                vec![
+                    (expected_message("0%", "from"), (1, 18, 1, 20)),
+                    (expected_message("0%", "from"), (1, 22, 1, 24)),
+                ],
+            )
+            .with_edit_info(0, (17, 19, "from")),
+            reject_warnings(
+                "@keyframes foo { 100%, 0% {} }",
+                "@keyframes foo { to, from {} }",
+                vec![
+                    (expected_message("100%", "to"), (1, 18, 1, 22)),
+                    (expected_message("0%", "from"), (1, 24, 1, 26)),
+                ],
+            )
+            .with_edit_info(0, (17, 21, "to")),
+            reject_warnings(
+                "@keyframes foo { 0% {} 0% {} 100% {} }",
+                "@keyframes foo { from {} from {} to {} }",
+                vec![
+                    (expected_message("0%", "from"), (1, 18, 1, 20)),
+                    (expected_message("0%", "from"), (1, 24, 1, 26)),
+                    (expected_message("100%", "to"), (1, 30, 1, 34)),
+                ],
+            )
+            .with_edit_info(0, (17, 19, "from"))
+            .with_edit_info(1, (23, 25, "from"))
+            .with_edit_info(2, (29, 33, "to")),
+            reject_warnings(
+                "@keyframes foo { 0% {} 50% {} 100% {} }",
+                "@keyframes foo { from {} 50% {} to {} }",
+                vec![
+                    (expected_message("0%", "from"), (1, 18, 1, 20)),
+                    (expected_message("100%", "to"), (1, 31, 1, 35)),
+                ],
+            )
+            .with_edit_info(0, (17, 19, "from"))
+            .with_edit_info(1, (30, 34, "to")),
+            reject_warnings(
+                "@keyframes foo { 0%, 100% {} }",
+                "@keyframes foo { from, to {} }",
+                vec![
+                    (expected_message("0%", "from"), (1, 18, 1, 20)),
+                    (expected_message("100%", "to"), (1, 22, 1, 26)),
+                ],
+            )
+            .with_edit_info(0, (17, 19, "from")),
+        ];
+
+        Tester::new(RULE_NAME, json!("keyword"), pass, fail)
+            .with_fix(true)
+            .test();
+    }
+
+    #[test]
+    fn stylelint_percentage() {
+        let mut pass = vec![
+            "@keyframes foo { 0% {} }",
+            "@keyframes foo { 100% {} }",
+            "@keyframes foo { 0% {} 100% {} }",
+            "@keyframes foo { 0% {} 0% {} 100% {} }",
+            "@keyframes foo { 0%, 100% {} }",
+            "@keyframes foo {\n\t/* stylelint-disable-next-line keyframe-selector-notation */\n\tfrom, /* stylelint-disable-next-line keyframe-selector-notation */\n\tfrom,\n\t/* stylelint-disable-next-line keyframe-selector-notation */\n\tfrom\n\t{}\n}",
+        ];
+        pass.extend_from_slice(&ACCEPT_TIMELINE_RANGE_NAME_TEST_CASES);
+
+        let fail = [
+            reject(
+                "@keyframes foo { from {} }",
+                "@keyframes foo { 0% {} }",
+                expected_message("from", "0%"),
+                (1, 18, 1, 22),
+            )
+            .with_edit_info(0, (17, 21, "0%")),
+            reject(
+                "@keyframes foo { to {} }",
+                "@keyframes foo { 100% {} }",
+                expected_message("to", "100%"),
+                (1, 18, 1, 20),
+            )
+            .with_edit_info(0, (17, 19, "100%")),
+            reject_warnings(
+                "@keyframes foo { from {} to {} }",
+                "@keyframes foo { 0% {} 100% {} }",
+                vec![
+                    (expected_message("from", "0%"), (1, 18, 1, 22)),
+                    (expected_message("to", "100%"), (1, 26, 1, 28)),
+                ],
+            )
+            .with_edit_info(0, (17, 21, "0%"))
+            .with_edit_info(1, (25, 27, "100%")),
+            reject_warnings(
+                "@keyframes foo { from {} from {} to {} }",
+                "@keyframes foo { 0% {} 0% {} 100% {} }",
+                vec![
+                    (expected_message("from", "0%"), (1, 18, 1, 22)),
+                    (expected_message("from", "0%"), (1, 26, 1, 30)),
+                    (expected_message("to", "100%"), (1, 34, 1, 36)),
+                ],
+            )
+            .with_edit_info(0, (17, 21, "0%"))
+            .with_edit_info(1, (25, 29, "0%"))
+            .with_edit_info(2, (33, 35, "100%")),
+            reject_warnings(
+                "@keyframes foo { from {} 50% {} to {} }",
+                "@keyframes foo { 0% {} 50% {} 100% {} }",
+                vec![
+                    (expected_message("from", "0%"), (1, 18, 1, 22)),
+                    (expected_message("to", "100%"), (1, 33, 1, 35)),
+                ],
+            )
+            .with_edit_info(0, (17, 21, "0%"))
+            .with_edit_info(1, (32, 34, "100%")),
+            reject_warnings(
+                "@keyframes foo { from, to {} }",
+                "@keyframes foo { 0%, 100% {} }",
+                vec![
+                    (expected_message("from", "0%"), (1, 18, 1, 22)),
+                    (expected_message("to", "100%"), (1, 24, 1, 26)),
+                ],
+            )
+            .with_edit_info(0, (17, 21, "0%")),
+            reject_warnings(
+                "@keyframes foo {\n\t/* a comment */\n\tfrom, /* a comment */\n\tfrom,\n\t/* a comment */\n\tfrom\n\t{}\n}",
+                "@keyframes foo {\n\t/* a comment */\n\t0%, /* a comment */\n\t0%,\n\t/* a comment */\n\t0%\n\t{}\n}",
+                vec![
+                    (expected_message("from", "0%"), (3, 2, 3, 6)),
+                    (expected_message("from", "0%"), (4, 2, 4, 6)),
+                    (expected_message("from", "0%"), (6, 2, 6, 6)),
+                ],
+            )
+            .with_edit_info(0, (35, 39, "0%")),
+        ];
+
+        Tester::new(RULE_NAME, json!("percentage"), pass, fail)
+            .with_fix(true)
+            .test();
+    }
+
+    #[test]
+    fn stylelint_percentage_unless_within_keyword_only_block() {
+        let mut pass = vec![
+            "@keyframes foo { 0% {} 100% {} }",
+            "@keyframes foo { 0% {} 20%,80% {} 100% {} }",
+            "@keyframes foo { 0%,100% {} }",
+            "@keyframes foo { from {} to {} }",
+            "@keyframes foo { from,to {} }",
+            "@keyframes foo { from {} TO {} }",
+            "@keyframes foo { from,TO {} }",
+        ];
+        pass.extend_from_slice(&ACCEPT_TIMELINE_RANGE_NAME_TEST_CASES);
+
+        let fail = [
+            reject(
+                "@keyframes foo { from {} 100% {} }",
+                "@keyframes foo { 0% {} 100% {} }",
+                expected_message("from", "0%"),
+                (1, 18, 1, 22),
+            )
+            .with_edit_info(0, (17, 21, "0%")),
+            reject(
+                "@keyframes foo { 0% {} to {} }",
+                "@keyframes foo { 0% {} 100% {} }",
+                expected_message("to", "100%"),
+                (1, 24, 1, 26),
+            )
+            .with_edit_info(0, (23, 25, "100%")),
+            reject_warnings(
+                "@keyframes foo { from {} 20%,80% {} to {} }",
+                "@keyframes foo { 0% {} 20%,80% {} 100% {} }",
+                vec![
+                    (expected_message("from", "0%"), (1, 18, 1, 22)),
+                    (expected_message("to", "100%"), (1, 37, 1, 39)),
+                ],
+            )
+            .with_edit_info(0, (17, 21, "0%"))
+            .with_edit_info(1, (36, 38, "100%")),
+            reject(
+                "@keyframes foo { from,100% {} }",
+                "@keyframes foo { 0%,100% {} }",
+                expected_message("from", "0%"),
+                (1, 18, 1, 22),
+            )
+            .with_edit_info(0, (17, 21, "0%")),
+            reject(
+                "@keyframes foo { 0%,to {} }",
+                "@keyframes foo { 0%,100% {} }",
+                expected_message("to", "100%"),
+                (1, 21, 1, 23),
+            )
+            .with_edit_info(0, (20, 22, "100%")),
+            reject(
+                "@keyframes foo { 0%,TO {} }",
+                "@keyframes foo { 0%,100% {} }",
+                expected_message("TO", "100%"),
+                (1, 21, 1, 23),
+            )
+            .with_edit_info(0, (20, 22, "100%")),
+        ];
+
+        Tester::new(
+            RULE_NAME,
+            json!("percentage-unless-within-keyword-only-block"),
+            pass,
+            fail,
+        )
+        .with_fix(true)
+        .test();
     }
 
     #[test]
@@ -114,8 +401,8 @@ mod tests {
             "@keyframes foo {\n  /* lead, { */\n  FROM, /* between, } */\n  to /* tail, */ {}\n}",
             "@keyframes foo {\n  /* lead, { */\n  0%, /* between, } */\n  100% /* tail, */ {}\n}",
             vec![
-                (expected("FROM", "0%"), (3, 3, 3, 7)),
-                (expected("to", "100%"), (4, 3, 4, 5)),
+                (expected_message("FROM", "0%"), (3, 3, 3, 7)),
+                (expected_message("to", "100%"), (4, 3, 4, 5)),
             ],
         )];
         Tester::new(RULE_NAME, json!("percentage"), [], fail)
@@ -129,7 +416,7 @@ mod tests {
         let fail = [reject(
             "@-o-keyframes foo {\n  from {}\n  entry 0% {}\n}",
             "@-o-keyframes foo {\n  0% {}\n  entry 0% {}\n}",
-            expected("from", "0%"),
+            expected_message("from", "0%"),
             (2, 3, 2, 7),
         )];
         Tester::new(
@@ -147,7 +434,7 @@ mod tests {
         let fail = [reject(
             "@keyframes foo {\n  entry 0%, /* keep, */ 100% {}\n}",
             "@keyframes foo {\n  entry 0%, /* keep, */ to {}\n}",
-            expected("100%", "to"),
+            expected_message("100%", "to"),
             (2, 25, 2, 29),
         )];
         Tester::new(RULE_NAME, json!("keyword"), [], fail)

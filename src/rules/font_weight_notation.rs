@@ -1,3 +1,22 @@
+//! Enforces numeric or named weight notation in `font-weight` and `font` declarations
+//! (`font-weight-notation`).
+//!
+
+//! # Checked Constructs
+//!
+//! 1. **`font-weight` and `font` shorthand declarations**: Inspects top-level word/number tokens in
+//!    `font-weight` (including `@font-face` range descriptors like `font-weight: 400 700`) and
+//!    `font` shorthand declarations.
+//! 2. **`<font-size>/<line-height>` exclusion**: Ignores tokens adjacent to `/` dividers (such as
+//!    `16px/400` or `16px / 700`) so numeric `line-height` values are never mistaken for
+//!    `font-weight`.
+//! 3. **`normal` disambiguation in `font` shorthands**: When a `font` shorthand contains another
+//!    explicit weight token (such as `400`, `bold`, or `lighter`), any `normal` tokens in that
+//!    shorthand represent `font-style`, `font-variant`, or `font-stretch` and are skipped. When all
+//!    candidate tokens are `normal`, only the first `normal` is checked/fixed.
+//! 4. **Variables and functions**: Ignores preprocessor variables (`$sass`, `@less`), custom
+//!    properties, and tokens inside function calls (such as `var(--w, normal)`).
+
 use oxc_css_parser::ast::Declaration;
 
 use crate::{
@@ -5,14 +24,19 @@ use crate::{
     fix::Fix,
     rules::Rule,
     utils::{
-        FONT_WEIGHT_NON_NUMERIC_KEYWORDS, FONT_WEIGHT_RELATIVE_KEYWORDS, ValueTokenKind,
-        decl_value_span, ident_name, is_standard_syntax_value, secondary_has_flag, tokenize_value,
+        FONT_WEIGHT_NON_NUMERIC_KEYWORDS, FONT_WEIGHT_RELATIVE_KEYWORDS, ValueToken,
+        ValueTokenKind, decl_value_span, ident_name, is_standard_syntax_value, secondary_has_flag,
+        tokenize_value,
     },
 };
 
+/// Primary mode for `font-weight-notation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontWeightMode {
+    /// Require numeric `font-weight` values (e.g. `400`, `700`).
     Numeric,
+    /// Require keyword `font-weight` values where an exact keyword equivalent exists (`normal` for
+    /// `400`, `bold` for `700`).
     NamedWherePossible,
 }
 
@@ -31,7 +55,9 @@ crate::define_stx_lint! {
     /// a { font-weight: normal; } /* fixes to 400 with "numeric" */
     /// a { font-weight: 400; } /* fixes to normal with "named-where-possible" */
     /// ```
-    "font-weight-notation", style, fix = conditional;
+    "font-weight-notation", style,
+    fix = conditional,
+    short_description = "Specify numeric or named notation for font-weight";
     pub struct FontWeightNotation {
         mode: FontWeightMode,
         ignore_relative: bool,
@@ -39,6 +65,8 @@ crate::define_stx_lint! {
 }
 
 impl FontWeightNotation {
+    /// Constructs the rule from primary and optional secondary configuration values.
+    #[must_use]
     pub fn from_config(
         primary: &serde_json::Value,
         secondary: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -55,31 +83,95 @@ impl FontWeightNotation {
     }
 }
 
+/// Formats the diagnostic message when an unfixable relative keyword is used with `"numeric"`.
+#[must_use]
 pub fn expected_message(kind: &str) -> String {
     format!("Expected {kind} font-weight notation")
 }
 
+/// Formats the diagnostic message when a weight token should be replaced with `expected`.
+#[must_use]
 pub fn expected_with_actual_message(actual: &str, expected: &str) -> String {
     format!("Expected \"{actual}\" to be \"{expected}\"")
 }
 
+/// Returns `true` if `value` parses as a finite number (`isNumbery` in Stylelint).
+#[inline]
+#[must_use]
 fn is_numbery(value: &str) -> bool {
-    !value.trim().is_empty() && value.trim().parse::<f64>().is_ok()
+    let trimmed = value.trim();
+    !trimmed.is_empty() && trimmed.parse::<f64>().is_ok()
 }
 
+/// Returns `true` if `lower` is one of `normal`, `bold`, `bolder`, or `lighter`.
+#[inline]
+#[must_use]
 fn is_non_numeric_keyword(lower: &str) -> bool {
     FONT_WEIGHT_NON_NUMERIC_KEYWORDS.contains(&lower)
 }
 
+/// Returns `true` if `lower` is `bolder` or `lighter`.
+#[inline]
+#[must_use]
 fn is_relative_keyword(lower: &str) -> bool {
     FONT_WEIGHT_RELATIVE_KEYWORDS.contains(&lower)
 }
 
-fn is_div(kind: &ValueTokenKind) -> bool {
+/// Returns `true` if `token` is a divider (`/`, `,`, `:`) or adjacent slash in `tokenize_value`.
+#[inline]
+#[must_use]
+fn is_div_token(token: &ValueToken<'_>) -> bool {
     matches!(
-        kind,
+        token.kind,
         ValueTokenKind::Slash | ValueTokenKind::Comma | ValueTokenKind::Colon
-    )
+    ) || token.raw == "/"
+}
+
+/// Retains only top-level tokens in-place (excluding tokens inside function calls and parentheses),
+/// mirroring `postcss-value-parser`'s top-level `parsedValue.nodes`.
+fn retain_top_level_tokens(tokens: &mut Vec<ValueToken<'_>>) {
+    let mut depth = 0usize;
+    tokens.retain(|tok| match tok.kind {
+        ValueTokenKind::Function => {
+            let is_top = depth == 0;
+            depth += 1;
+            is_top
+        }
+        ValueTokenKind::CloseParen => {
+            depth = depth.saturating_sub(1);
+            false
+        }
+        _ if tok.raw == "(" => {
+            depth += 1;
+            false
+        }
+        _ => depth == 0,
+    });
+}
+
+/// Returns `true` if `tokens[index]` is a top-level word/number not adjacent to a divider.
+#[inline]
+#[must_use]
+fn is_possible_font_weight_node(tokens: &[ValueToken<'_>], index: usize) -> bool {
+    let tok = &tokens[index];
+    if !matches!(tok.kind, ValueTokenKind::Ident | ValueTokenKind::Number) {
+        return false;
+    }
+    if tok.raw.contains('/') {
+        return false;
+    }
+    if index > 0 {
+        let prev = &tokens[index - 1];
+        if is_div_token(prev) || prev.raw.ends_with('/') {
+            return false;
+        }
+    }
+    if let Some(next) = tokens.get(index + 1)
+        && (is_div_token(next) || next.raw.starts_with('/'))
+    {
+        return false;
+    }
+    true
 }
 
 impl Rule for FontWeightNotation {
@@ -95,36 +187,23 @@ impl Rule for FontWeightNotation {
         if !is_shorthand && !prop.eq_ignore_ascii_case("font-weight") {
             return;
         }
+
         let Some(value_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
 
-        let tokens = tokenize_value(ctx.source, value_span);
-        let candidates: Vec<usize> = tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, token)| {
-                matches!(token.kind, ValueTokenKind::Ident | ValueTokenKind::Number)
-            })
-            .map(|(index, _)| index)
-            .collect();
+        let mut tokens = tokenize_value(ctx.source, value_span);
+        retain_top_level_tokens(&mut tokens);
 
-        let is_candidate = |index: usize| -> bool {
-            let prev_div = index > 0 && is_div(&tokens[index - 1].kind);
-            let next_div = index + 1 < tokens.len() && is_div(&tokens[index + 1].kind);
-            !prev_div && !next_div
-        };
-
-        let has_other = candidates.iter().any(|&index| {
-            is_candidate(index) && {
-                let raw = tokens[index].raw;
-                let lower = raw.to_ascii_lowercase();
+        let has_other = (0..tokens.len()).any(|index| {
+            is_possible_font_weight_node(&tokens, index) && {
+                let lower = tokens[index].raw.to_ascii_lowercase();
                 lower != "normal" && (is_numbery(&lower) || is_non_numeric_keyword(&lower))
             }
         });
 
-        for &index in &candidates {
-            if !is_candidate(index) {
+        for index in 0..tokens.len() {
+            if !is_possible_font_weight_node(&tokens, index) {
                 continue;
             }
             let token = &tokens[index];
@@ -142,15 +221,18 @@ impl Rule for FontWeightNotation {
 }
 
 impl FontWeightNotation {
-    fn check_weight<'a>(
-        &self,
-        token: &crate::utils::ValueToken<'a>,
-        ctx: &mut LintContext<'a>,
-    ) -> bool {
+    /// Checks a single candidate weight token and returns `true` if it matched a font-weight rule.
+    fn check_weight<'a>(&self, token: &ValueToken<'a>, ctx: &mut LintContext<'a>) -> bool {
         let weight = token.raw;
-        if !is_standard_syntax_value(weight) || weight.to_ascii_lowercase().starts_with("var(") {
+        if !is_standard_syntax_value(weight)
+            || weight.starts_with('$')
+            || weight.starts_with('@')
+            || weight.starts_with("--")
+            || weight.to_ascii_lowercase().starts_with("var(")
+        {
             return false;
         }
+
         let lower = weight.to_ascii_lowercase();
         if self.ignore_relative && is_relative_keyword(&lower) {
             return false;
@@ -186,7 +268,6 @@ impl FontWeightNotation {
                 }
             }
         }
-
         false
     }
 }
@@ -233,44 +314,49 @@ mod tests {
             "@font-face { font-weight: 400 /*700*/700; }",
             "@font-face { font-weight: 400.5/*700*/ 700.5; }",
         ];
-
         let fail = vec![
             reject(
                 "a { font-weight: normal; }",
                 "a { font-weight: 400; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 18, 1, 24),
-            ),
+            )
+            .with_edit_info(0, (17, 23, "400")),
             reject(
                 "a { fOnT-wEiGhT: normal; }",
                 "a { fOnT-wEiGhT: 400; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 18, 1, 24),
-            ),
+            )
+            .with_edit_info(0, (17, 23, "400")),
             reject(
                 "a { FONT-WEIGHT: normal; }",
                 "a { FONT-WEIGHT: 400; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 18, 1, 24),
-            ),
+            )
+            .with_edit_info(0, (17, 23, "400")),
             reject(
                 "a { font-weight: nOrMaL; }",
                 "a { font-weight: 400; }",
                 expected_with_actual_message("nOrMaL", "400"),
                 (1, 18, 1, 24),
-            ),
+            )
+            .with_edit_info(0, (17, 23, "400")),
             reject(
                 "a { font-weight: NORMAL; }",
                 "a { font-weight: 400; }",
                 expected_with_actual_message("NORMAL", "400"),
                 (1, 18, 1, 24),
-            ),
+            )
+            .with_edit_info(0, (17, 23, "400")),
             reject(
                 "a { font-weight: /* bold */ normal; }",
                 "a { font-weight: /* bold */ 400; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 29, 1, 35),
-            ),
+            )
+            .with_edit_info(0, (28, 34, "400")),
             reject(
                 "a { font: italic small-caps bolder 16px/3 cursive; }",
                 None,
@@ -282,25 +368,29 @@ mod tests {
                 "a { font: 400 16px/3 cursive; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 11, 1, 17),
-            ),
+            )
+            .with_edit_info(0, (10, 16, "400")),
             reject(
                 "a { font: normal normal 16px/3 cursive; }",
                 "a { font: 400 normal 16px/3 cursive; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 11, 1, 17),
-            ),
+            )
+            .with_edit_info(0, (10, 16, "400")),
             reject(
                 "a { font: normal normal normal 16px/3 cursive; }",
                 "a { font: 400 normal normal 16px/3 cursive; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 11, 1, 17),
-            ),
+            )
+            .with_edit_info(0, (10, 16, "400")),
             reject(
                 "a { font: normal bold 16px/3 cursive; }",
                 "a { font: normal 700 16px/3 cursive; }",
                 expected_with_actual_message("bold", "700"),
                 (1, 18, 1, 22),
-            ),
+            )
+            .with_edit_info(0, (17, 21, "700")),
             reject_warnings(
                 "@font-face { font-weight: normal bold; }",
                 "@font-face { font-weight: 400 700; }",
@@ -311,39 +401,44 @@ mod tests {
                     ),
                     (expected_with_actual_message("bold", "700"), (1, 34, 1, 38)),
                 ],
-            ),
+            )
+            .with_edit_info(0, (26, 32, "400")),
             reject(
                 "@font-face { font-weight: 400 bold; }",
                 "@font-face { font-weight: 400 700; }",
                 expected_with_actual_message("bold", "700"),
                 (1, 31, 1, 35),
-            ),
+            )
+            .with_edit_info(0, (30, 34, "700")),
             reject(
                 "@font-face { font-weight: normal 700; }",
                 "@font-face { font-weight: 400 700; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 27, 1, 33),
-            ),
+            )
+            .with_edit_info(0, (26, 32, "400")),
             reject(
                 "@font-face { font-weight: /* 400 */ normal 700; }",
                 "@font-face { font-weight: /* 400 */ 400 700; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 37, 1, 43),
-            ),
+            )
+            .with_edit_info(0, (36, 42, "400")),
             reject(
                 "@font-face { font-weight: normal /* 400 */700; }",
                 "@font-face { font-weight: 400 /* 400 */700; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 27, 1, 33),
-            ),
+            )
+            .with_edit_info(0, (26, 32, "400")),
             reject(
                 "@font-face { font-weight: normal/* 400 */ 700; }",
                 "@font-face { font-weight: 400/* 400 */ 700; }",
                 expected_with_actual_message("normal", "400"),
                 (1, 27, 1, 33),
-            ),
+            )
+            .with_edit_info(0, (26, 32, "400")),
         ];
-
         Tester::new("font-weight-notation", json!(["numeric"]), &pass, &fail)
             .with_fix(true)
             .test();
@@ -360,17 +455,18 @@ mod tests {
             "a { font: italic small-caps lighter 16px/3 cursive; }",
             "a { font: normal lighter 16px/3 cursive; }",
         ];
-
-        let fail = vec![reject(
-            "a { font-weight: normal; }",
-            "a { font-weight: 400; }",
-            expected_with_actual_message("normal", "400"),
-            (1, 18, 1, 24),
-        )];
-
+        let fail = vec![
+            reject(
+                "a { font-weight: normal; }",
+                "a { font-weight: 400; }",
+                expected_with_actual_message("normal", "400"),
+                (1, 18, 1, 24),
+            )
+            .with_edit_info(0, (17, 23, "400")),
+        ];
         Tester::new(
             "font-weight-notation",
-            json!(["numeric", {"ignore": ["relative"]}]),
+            json!(["numeric", { "ignore": ["relative"] }]),
             &pass,
             &fail,
         )
@@ -402,40 +498,43 @@ mod tests {
             "a { font-weight: iNhErIt; }",
             "a { font-weight: INHERIT; }",
         ];
-
         let fail = vec![
             reject(
                 "a { font-weight: 400; }",
                 "a { font-weight: normal; }",
                 expected_with_actual_message("400", "normal"),
                 (1, 18, 1, 21),
-            ),
+            )
+            .with_edit_info(0, (17, 20, "normal")),
             reject(
                 "a { font: italic small-caps 700 16px/3 cursive; }",
                 "a { font: italic small-caps bold 16px/3 cursive; }",
                 expected_with_actual_message("700", "bold"),
                 (1, 29, 1, 32),
-            ),
+            )
+            .with_edit_info(0, (28, 31, "bold")),
             reject(
                 "a { font: normal 400 normal 16px serif; }",
                 "a { font: normal normal normal 16px serif; }",
                 expected_with_actual_message("400", "normal"),
                 (1, 18, 1, 21),
-            ),
+            )
+            .with_edit_info(0, (17, 20, "normal")),
             reject(
                 "a { font: 400 normal 16px serif; }",
                 "a { font: normal normal 16px serif; }",
                 expected_with_actual_message("400", "normal"),
                 (1, 11, 1, 14),
-            ),
+            )
+            .with_edit_info(0, (10, 13, "normal")),
             reject(
                 "a { font: 400 16px serif; }",
                 "a { font: normal 16px serif; }",
                 expected_with_actual_message("400", "normal"),
                 (1, 11, 1, 14),
-            ),
+            )
+            .with_edit_info(0, (10, 13, "normal")),
         ];
-
         Tester::new(
             "font-weight-notation",
             json!(["named-where-possible"]),
@@ -454,9 +553,77 @@ mod tests {
             "a { font-weight: map-deep-get($theme, typography, weight, semibold); }",
             "a { font-weight: /*comment*/ map-deep-get($theme, typography, weight, semibold); }",
         ];
-
         Tester::new("font-weight-notation", json!(["numeric"]), &pass, [])
             .with_custom_syntax("postcss-scss")
             .test();
+    }
+
+    #[test]
+    fn extra_functions_slash_spacing_and_edge_cases() {
+        let numeric_pass = vec![
+            "a { font-weight: var(--w, normal); }",
+            "a { font-weight: var(--w, bold); }",
+            "a { font: italic small-caps 400 16px/ 700 cursive; }",
+            "a { font: italic small-caps 400 16px /700 cursive; }",
+            "a { font: italic small-caps 400 16px / 700 cursive; }",
+        ];
+        let numeric_fail = vec![
+            reject(
+                "a { font-weight: lighter; }",
+                None,
+                expected_message("numeric"),
+                (1, 18, 1, 25),
+            ),
+            reject(
+                "a { font-weight: bold !important; }",
+                "a { font-weight: 700 !important; }",
+                expected_with_actual_message("bold", "700"),
+                (1, 18, 1, 22),
+            ),
+        ];
+        Tester::new(
+            "font-weight-notation",
+            json!(["numeric"]),
+            &numeric_pass,
+            &numeric_fail,
+        )
+        .with_fix(true)
+        .test();
+
+        let named_pass = vec![
+            "a { font-weight: var(--w, 400); }",
+            "a { font-weight: var(--w, 700); }",
+            "a { font: italic small-caps bold 16px/400 cursive; }",
+            "a { font: italic small-caps bold 16px / 400 cursive; }",
+            "a { font: italic small-caps bold 16px/ 700 cursive; }",
+        ];
+        let named_fail = vec![reject_warnings(
+            "@font-face { font-weight: 400 700; }",
+            "@font-face { font-weight: normal bold; }",
+            vec![
+                (
+                    expected_with_actual_message("400", "normal"),
+                    (1, 27, 1, 30),
+                ),
+                (expected_with_actual_message("700", "bold"), (1, 31, 1, 34)),
+            ],
+        )];
+        Tester::new(
+            "font-weight-notation",
+            json!(["named-where-possible"]),
+            &named_pass,
+            &named_fail,
+        )
+        .with_fix(true)
+        .test();
+
+        Tester::new(
+            "font-weight-notation",
+            json!(["numeric"]),
+            ["a { font-weight: map-deep-get($theme, typography, weight, bold); }"],
+            [],
+        )
+        .with_custom_syntax("postcss-scss")
+        .test();
     }
 }

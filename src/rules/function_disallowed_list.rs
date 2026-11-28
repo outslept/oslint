@@ -1,4 +1,20 @@
-use oxc_css_parser::Span;
+//! Specifies a list of disallowed CSS functions (`function-disallowed-list`).
+//!
+
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declaration value function calls**: Walks all function tokens in
+//!    declaration values (including nested calls such as
+//!    `color(rgba(0, 0, 0, 0) lightness(50%))`) and reports any function whose
+//!    name matches the configured disallow list.
+//! 2. **Non-standard syntax ignored**: Parenthesized expressions without a
+//!    function name (such as Sass lists `(value, value2)`), preprocessor
+//!    interpolated function names (`#{func}(...)`, `${func}(...)`), template
+//!    literals (`` `func`(...) ``), strings, and comments are ignored, matching
+//!    Stylelint's `isStandardSyntaxFunction`.
+
+use oxc_css_parser::{Span, ast::Declaration};
 
 use crate::{
     context::LintContext,
@@ -21,14 +37,19 @@ crate::define_stx_lint! {
     /// a { transform: rotate(7deg); } /* passes */
     /// a { transform: scale(1); } /* reported */
     /// ```
-    "function-disallowed-list", restriction;
+    "function-disallowed-list", restriction,
+    short_description = "Specify a list of disallowed functions";
+
     #[derive(Debug, Default)]
     pub struct FunctionDisallowedList {
+        /// Disallowed function name matchers configured via the primary option.
         disallowed: Vec<OptionMatcher>,
     }
 }
 
 impl FunctionDisallowedList {
+    /// Constructs the rule from the primary configuration value.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Self {
         Self {
             disallowed: parse_primary_option_matchers(primary),
@@ -36,6 +57,9 @@ impl FunctionDisallowedList {
     }
 }
 
+/// Formats the diagnostic message reported when a disallowed function is used.
+#[inline]
+#[must_use]
 pub fn rejected_message(name: &str) -> String {
     format!("Disallowed function \"{name}\"")
 }
@@ -45,11 +69,7 @@ impl Rule for FunctionDisallowedList {
         Self::NAME
     }
 
-    fn check_declaration<'a>(
-        &self,
-        decl: &'a oxc_css_parser::ast::Declaration<'a>,
-        ctx: &mut LintContext<'a>,
-    ) {
+    fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
         let Some(value_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
@@ -61,10 +81,15 @@ impl Rule for FunctionDisallowedList {
             if token.kind != ValueTokenKind::Function {
                 continue;
             }
+
             let name = token.raw.strip_suffix('(').unwrap_or(token.raw);
+            if !is_standard_syntax_function(name) {
+                continue;
+            }
             if !options_matches(&self.disallowed, name) {
                 continue;
             }
+
             let span = Span {
                 start: token.span.start,
                 end: token.span.start + name.len() as u32,
@@ -74,10 +99,18 @@ impl Rule for FunctionDisallowedList {
     }
 }
 
+/// Returns `true` if `name` represents a standard CSS function identifier,
+/// matching Stylelint's `isStandardSyntaxFunction`.
+#[inline]
+#[must_use]
+fn is_standard_syntax_function(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with("#{") && !name.starts_with("${") && !name.starts_with('`')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tester::{Tester, reject};
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     #[test]
@@ -94,7 +127,6 @@ mod tests {
             "@media (max-width: 10px) { a { color: color(rgb(0, 0, 0) lightness(50%)); } }",
             "$scale: (value, value2)",
         ];
-
         let fail = vec![
             reject(
                 "a { transform: scale(1); }",
@@ -178,6 +210,7 @@ mod tests {
                 (1, 12, 1, 16),
             ),
         ];
+
         Tester::new("function-disallowed-list", json!("/rgb/"), &pass, &fail).test();
         Tester::new("function-disallowed-list", json!(["/rgb/"]), &pass, &fail).test();
     }
@@ -190,7 +223,6 @@ mod tests {
             "a { transform: scaleX(1); }",
             "a { transform: matrix3d(a1); }",
         ];
-
         let fail = vec![
             reject(
                 "a { transform: skewx(10deg); }",
@@ -242,6 +274,74 @@ mod tests {
             &pass,
             &fail,
         )
+        .test();
+    }
+
+    #[test]
+    fn extra_edge_cases() {
+        // Non-array single string primary option & ignored strings/comments/interpolations
+        let pass = vec![
+            "a { transform: translate(1px); }",
+            "a { content: \"scale(1)\"; /* scale(2) */ transform: translate(1px); }",
+            "a { transform: #{scale}(1); }",
+            "a { transform: ${scale}(1); }",
+        ];
+        let fail = vec![
+            reject(
+                "a { transform: scale(1) !important; }",
+                None,
+                rejected_message("scale"),
+                (1, 16, 1, 21),
+            ),
+            reject(
+                "a { content: \"🎨\"; transform: scale(1); }",
+                None,
+                rejected_message("scale"),
+                (1, 30, 1, 35),
+            ),
+            reject_warnings(
+                "a { transform: scale(1) scale(2); }",
+                None,
+                vec![
+                    (rejected_message("scale"), (1, 16, 1, 21)),
+                    (rejected_message("scale"), (1, 25, 1, 30)),
+                ],
+            ),
+            reject_warnings(
+                "a { width: calc(min(10px, max(20px, 30px))); }",
+                None,
+                vec![
+                    (rejected_message("calc"), (1, 12, 1, 16)),
+                    (rejected_message("min"), (1, 17, 1, 20)),
+                    (rejected_message("max"), (1, 27, 1, 30)),
+                ],
+            ),
+        ];
+
+        Tester::new(
+            "function-disallowed-list",
+            json!(["scale", "calc", "min", "max"]),
+            &pass,
+            &fail,
+        )
+        .with_custom_syntax("postcss-scss")
+        .test();
+
+        // Broad regex still ignores non-standard interpolated function names (`isStandardSyntaxFunction`)
+        let interp_pass = vec!["a { transform: #{$fn}(1); }", "a { transform: ${fn}(1); }"];
+        let interp_fail = vec![reject(
+            "a { transform: scale(1); }",
+            None,
+            rejected_message("scale"),
+            (1, 16, 1, 21),
+        )];
+        Tester::new(
+            "function-disallowed-list",
+            json!("/.+/"),
+            &interp_pass,
+            &interp_fail,
+        )
+        .with_custom_syntax("postcss-scss")
         .test();
     }
 }

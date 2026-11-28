@@ -1,9 +1,25 @@
+//! Specifies a list of disallowed units for a declaration property
+//! (`declaration-property-unit-disallowed-list`).
+//!
+
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declaration values**: For each declaration whose property name matches a
+//!    configured string or `/regex/` key (using first-match precedence), inspects
+//!    all dimension and percentage tokens in the declaration value.
+//! 2. **Ignored constructs**: Ignores unitless numbers, strings, comments,
+//!    `url(...)` arguments, and preprocessor variables/interpolations.
+
 use oxc_css_parser::ast::Declaration;
 
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{OptionMatcher, ValueTokenKind, decl_value_span, ident_name, tokenize_value},
+    utils::{
+        OptionMatcher, ValueTokenKind, decl_value_span, ident_name, is_standard_syntax_value,
+        tokenize_value,
+    },
 };
 
 crate::define_stx_lint! {
@@ -20,14 +36,18 @@ crate::define_stx_lint! {
     /// a { font-size: 1.2rem; } /* passes */
     /// a { font-size: 12px; } /* reported */
     /// ```
-    "declaration-property-unit-disallowed-list", restriction;
-    #[derive(Debug, Default)]
+    "declaration-property-unit-disallowed-list", restriction,
+    short_description = "Specify a list of disallowed units for a declaration property";
+    #[derive(Debug, Default, Clone)]
     pub struct DeclarationPropertyUnitDisallowedList {
+        /// Ordered list of property matchers and their lowercase disallowed units.
         entries: Vec<(OptionMatcher, Vec<String>)>,
     }
 }
 
 impl DeclarationPropertyUnitDisallowedList {
+    /// Creates a rule instance from the primary configuration option.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
         let object = primary.as_object()?;
         let mut entries = Vec::with_capacity(object.len());
@@ -37,12 +57,11 @@ impl DeclarationPropertyUnitDisallowedList {
                 serde_json::Value::String(s) => units.push(s.to_ascii_lowercase()),
                 serde_json::Value::Array(items) => {
                     for item in items {
-                        if let Some(s) = item.as_str() {
-                            units.push(s.to_ascii_lowercase());
-                        }
+                        let s = item.as_str()?;
+                        units.push(s.to_ascii_lowercase());
                     }
                 }
-                _ => {}
+                _ => return None,
             }
             entries.push((OptionMatcher::parse(key), units));
         }
@@ -50,8 +69,24 @@ impl DeclarationPropertyUnitDisallowedList {
     }
 }
 
+/// Formats the diagnostic message when a disallowed unit is used for a property.
+#[must_use]
 pub fn rejected_message(property: &str, unit: &str) -> String {
     format!("Disallowed unit \"{unit}\" for property \"{property}\"")
+}
+
+/// Strips a trailing IE CSS hack suffix (`\0`, `\9`, etc.) from a unit slice,
+/// matching Stylelint's `getDimension` helper.
+#[inline]
+#[must_use]
+fn strip_hack_unit(unit: &str) -> &str {
+    if let Some(backslash_pos) = unit.rfind('\\') {
+        let suffix = &unit[backslash_pos + 1..];
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            return &unit[..backslash_pos];
+        }
+    }
+    unit
 }
 
 impl Rule for DeclarationPropertyUnitDisallowedList {
@@ -63,20 +98,22 @@ impl Rule for DeclarationPropertyUnitDisallowedList {
         let Some(prop) = ident_name(&decl.name) else {
             return;
         };
+        let Some(disallowed) = self
+            .entries
+            .iter()
+            .find_map(|(matcher, units)| matcher.is_match(prop).then_some(units))
+        else {
+            return;
+        };
+        if disallowed.is_empty() {
+            return;
+        }
         let Some(value_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
-
-        let mut disallowed = None;
-        for (matcher, units) in &self.entries {
-            if matcher.is_match(prop) {
-                disallowed = Some(units);
-                break;
-            }
-        }
-        let Some(disallowed) = disallowed else {
+        if !ctx.slice(value_span).bytes().any(|b| b.is_ascii_digit()) {
             return;
-        };
+        }
 
         let tokens = tokenize_value(ctx.source, value_span);
         let mut depth = 0usize;
@@ -93,6 +130,9 @@ impl Rule for DeclarationPropertyUnitDisallowedList {
                         }
                     }
                 }
+                _ if token.raw == "(" => {
+                    depth += 1;
+                }
                 ValueTokenKind::CloseParen => {
                     depth = depth.saturating_sub(1);
                     if skip_from.is_some_and(|from| depth < from) {
@@ -101,7 +141,13 @@ impl Rule for DeclarationPropertyUnitDisallowedList {
                 }
                 _ if skip_from.is_some() => {}
                 ValueTokenKind::Dimension { num_len } => {
-                    let unit = &token.raw[num_len..];
+                    if !is_standard_syntax_value(token.raw) {
+                        continue;
+                    }
+                    let unit = strip_hack_unit(&token.raw[num_len..]);
+                    if unit.is_empty() {
+                        continue;
+                    }
                     if disallowed.iter().any(|u| u.eq_ignore_ascii_case(unit)) {
                         ctx.report(self.name(), token.span, rejected_message(prop, unit));
                     }
@@ -117,13 +163,15 @@ impl Rule for DeclarationPropertyUnitDisallowedList {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::rejected_message;
     use crate::tester::{Tester, reject, reject_message};
     use serde_json::json;
 
+    const RULE_NAME: &str = "declaration-property-unit-disallowed-list";
+
     #[test]
     fn default_config() {
-        let pass = vec![
+        let pass = [
             "a { color: pink; }",
             "a { top: 0; }",
             "a { color: #000; }",
@@ -142,8 +190,7 @@ mod tests {
             "a { font-size: $fs10px; }",
             "a { font-size: --some-fs-10px; }",
         ];
-
-        let fail = vec![
+        let fail = [
             reject(
                 "a { font-size: 12px; }",
                 None,
@@ -199,31 +246,29 @@ mod tests {
                 (1, 28, 1, 30),
             ),
         ];
-
         Tester::new(
-            "declaration-property-unit-disallowed-list",
+            RULE_NAME,
             json!([{
                 "font-size": ["px", "em"],
                 "margin": "em",
                 "background-position": ["%"],
                 "/^(-webkit-)?animation$/": ["s"],
             }]),
-            &pass,
-            &fail,
+            pass,
+            fail,
         )
         .test();
     }
 
     #[test]
     fn animation_units() {
-        let pass = vec![
+        let pass = [
             "a { animation: animation-name 300ms ease; }",
             "a { -webkit-animation: animation-name 300ms ease; }",
             "a { animation-duration: 300ms; }",
             "a { -webkit-animation-duration: 300ms; }",
         ];
-
-        let fail = vec![
+        let fail = [
             reject_message(
                 "a { animation: animation-name 3s ease; }",
                 None,
@@ -245,14 +290,54 @@ mod tests {
                 rejected_message("-webkit-animation-duration", "s"),
             ),
         ];
-
         Tester::new(
-            "declaration-property-unit-disallowed-list",
+            RULE_NAME,
             json!([{
                 "/^(-webkit-)?animation/": ["s"],
             }]),
-            &pass,
-            &fail,
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn urls_nested_parens_and_hack_units() {
+        let pass = [
+            "a { background: url(https://example.com/100px/20em.png) 1rem 2rem; }",
+            "a { background: url(\"https://example.com/100px.png\") 1rem 2rem; }",
+            "a { font-size: 1.2rem\\9; }",
+            "a { line-height: 1.5; }",
+        ];
+        let fail = [
+            reject(
+                "a { font-size: 12px\\9; }",
+                None,
+                rejected_message("font-size", "px"),
+                (1, 16, 1, 22),
+            ),
+            reject(
+                "a { font-size: calc((1rem + 12px) * 2); }",
+                None,
+                rejected_message("font-size", "px"),
+                (1, 29, 1, 33),
+            ),
+            reject(
+                "a { background: url(https://example.com/100px.png) 10px 2rem; }",
+                None,
+                rejected_message("background", "px"),
+                (1, 52, 1, 56),
+            ),
+        ];
+        Tester::new(
+            RULE_NAME,
+            json!([{
+                "font-size": ["px"],
+                "background": ["px"],
+                "line-height": [],
+            }]),
+            pass,
+            fail,
         )
         .test();
     }

@@ -1,3 +1,20 @@
+//! Specifies a list of disallowed URL schemes in declaration `url()` arguments (`function-url-scheme-disallowed-list`).
+//!
+
+//! # Checked Constructs
+//!
+//! 1. **Declaration `url()` arguments**: Walks every CSS declaration (`root.walkDecls`) and
+//!    extracts the argument slice of each `url(...)` function call (case-insensitively) via
+//!    [`url_arguments`], ignoring hyphenated function names such as `some-url(...)` as well as
+//!    `@import` at-rules.
+//! 2. **Non-standard syntax exclusions**: Skips `url(...)` arguments that fail
+//!    [`is_standard_syntax_url`] (such as preprocessor variables `$image` / `@image`,
+//!    interpolations `#{...}` / `@{...}` / `$(...)`, and CSS `var(...)` calls).
+//! 3. **Scheme extraction**: Strips surrounding single or double quotes and extracts the lowercase
+//!    scheme via [`get_scheme_from_url`] (`data:` or `<scheme>://`). Relative URLs,
+//!    scheme-relative URLs (`//example.com`), and schemeless `host:port` values (`example.com:3000`)
+//!    yield `None` and are ignored.
+
 use oxc_css_parser::{Span, ast::Declaration};
 
 use crate::{
@@ -22,14 +39,19 @@ crate::define_stx_lint! {
     /// ```css
     /// a { background: url(HTTP://example.com/file.jpg); } /* reported */
     /// ```
-    "function-url-scheme-disallowed-list", restriction;
+    "function-url-scheme-disallowed-list", restriction,
+    short_description = "Specify a list of disallowed URL schemes";
+
     #[derive(Debug, Default)]
     pub struct FunctionUrlSchemeDisallowedList {
+        /// Compiled string or regular-expression matchers from the primary option.
         disallowed: Vec<OptionMatcher>,
     }
 }
 
 impl FunctionUrlSchemeDisallowedList {
+    /// Constructs the rule from the primary configuration value (`string | RegExp | Array`).
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Self {
         Self {
             disallowed: parse_primary_option_matchers(primary),
@@ -37,14 +59,18 @@ impl FunctionUrlSchemeDisallowedList {
     }
 }
 
+/// Formats the diagnostic message for a `url()` argument whose scheme matches the disallow list.
+#[inline]
+#[must_use]
 pub fn rejected_message(scheme: &str) -> String {
     format!("Disallowed URL scheme \"{scheme}:\"")
 }
 
+/// Strips leading and trailing single or double quote characters (`^['"]+|['"]+$`).
+#[inline]
+#[must_use]
 fn strip_quotes(value: &str) -> &str {
-    value
-        .trim_start_matches(['\'', '"'])
-        .trim_end_matches(['\'', '"'])
+    value.trim_matches(['\'', '"'])
 }
 
 impl Rule for FunctionUrlSchemeDisallowedList {
@@ -53,20 +79,29 @@ impl Rule for FunctionUrlSchemeDisallowedList {
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
+        if self.disallowed.is_empty() {
+            return;
+        }
+
         let raw = ctx.slice(decl.span);
+
         for (start, end) in url_arguments(raw) {
             let unspaced = raw[start..end].trim();
-            if !is_standard_syntax_url(unspaced) {
+            let lower = unspaced.to_ascii_lowercase();
+            if !is_standard_syntax_url(&lower) {
                 continue;
             }
-            let Some(scheme) = get_scheme_from_url(strip_quotes(unspaced)) else {
+
+            let Some(scheme) = get_scheme_from_url(strip_quotes(&lower)) else {
                 continue;
             };
+
             if !options_matches(&self.disallowed, &scheme) {
                 continue;
             }
+
             ctx.report(
-                self.name(),
+                Self::NAME,
                 Span {
                     start: decl.span.start + start as u32,
                     end: decl.span.start + end as u32,
@@ -80,7 +115,7 @@ impl Rule for FunctionUrlSchemeDisallowedList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tester::{Tester, reject};
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     #[test]
@@ -92,6 +127,7 @@ mod tests {
             [],
         )
         .test();
+
         Tester::new(
             "function-url-scheme-disallowed-list",
             json!(""),
@@ -197,29 +233,82 @@ mod tests {
             "a { background-image: url('data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs='); }",
             "a { background: url(./file.jpg); }",
         ];
+
+        for config in [json!(["/^http/"]), json!("/^http/")] {
+            let fail = vec![
+                reject(
+                    "a { background: url(https://example.com/file.jpg); }",
+                    None,
+                    rejected_message("https"),
+                    (1, 21, 1, 49),
+                ),
+                reject(
+                    "a { background: url(HTTPS://example.com/file.jpg); }",
+                    None,
+                    rejected_message("https"),
+                    (1, 21, 1, 49),
+                ),
+                reject(
+                    "a { background: url(http://example.com/file.jpg); }",
+                    None,
+                    rejected_message("http"),
+                    (1, 21, 1, 48),
+                ),
+            ];
+
+            Tester::new("function-url-scheme-disallowed-list", config, &pass, &fail).test();
+        }
+    }
+
+    #[test]
+    fn edge_cases() {
+        let pass = vec![
+            // `@import` at-rules are not declarations and must not be checked
+            "@import url('https://www.example.com/file.css');",
+            // Uppercase `VAR()` inside `url()` is skipped as non-standard syntax
+            "a { background: url(VAR(--image)); }",
+            // `url(...)` inside comments or strings is ignored
+            "a { /* url(https://www.example.com/file.jpg) */ content: 'url(https://www.example.com/file.jpg)'; }",
+            // Allowed scheme when single string primary option is configured
+            "a { background: url(http://www.example.com/file.jpg); }",
+        ];
+
         let fail = vec![
+            // Multiple `url()` calls in a single declaration: only disallowed schemes are reported
+            reject_warnings(
+                "a { background-image: url('http://example.com/a.jpg'), url('https://example.com/b.jpg'), url('HTTPS://example.com/c.jpg'); }",
+                None,
+                vec![
+                    (rejected_message("https"), (1, 60, 1, 87)),
+                    (rejected_message("https"), (1, 94, 1, 121)),
+                ],
+            ),
+            // Padded whitespace inside `url(...)`: span covers full raw argument slice `args`
             reject(
-                "a { background: url(https://example.com/file.jpg); }",
+                "a { background: url(  'https://www.example.com/file.jpg'  ); }",
                 None,
                 rejected_message("https"),
-                (1, 21, 1, 49),
+                (1, 21, 1, 59),
             ),
+            // Mixed-case `uRl` and `HtTpS` scheme reported as lowercase `"https"`
             reject(
-                "a { background: url(HTTPS://example.com/file.jpg); }",
+                "a { background: uRl('HtTpS://www.example.com/file.jpg'); }",
                 None,
                 rejected_message("https"),
-                (1, 21, 1, 49),
+                (1, 21, 1, 55),
             ),
+            // Multi-byte UTF-8 before disallowed `url()` preserves exact column calculation
             reject(
-                "a { background: url(http://example.com/file.jpg); }",
+                "/* привет */ a { background: url(https://www.example.com/file.jpg); }",
                 None,
-                rejected_message("http"),
-                (1, 21, 1, 48),
+                rejected_message("https"),
+                (1, 34, 1, 66),
             ),
         ];
+
         Tester::new(
             "function-url-scheme-disallowed-list",
-            json!(["/^http/"]),
+            json!("https"),
             &pass,
             &fail,
         )

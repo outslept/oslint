@@ -1,3 +1,21 @@
+//! Specifies a list of allowed media feature name and unit pairs (`media-feature-name-unit-allowed-list`).
+//!
+
+//! # Checked Constructs
+//! 1. **`@media` preludes**:
+//!    Inspects dimension tokens inside plain `(feature: 50em)` and Media Queries
+//!    Level 4 range (`(feature <= 50em)`, `(30em <= feature <= 50em)`) media features
+//!    within `@media` (case-insensitive) at-rule preludes.
+//! 2. **Matching semantics**:
+//!    - Configuration keys are checked in insertion order; the first key matching
+//!      the media feature name supplies the allowed unit list.
+//!    - Units are compared case-insensitively, while diagnostics preserve the
+//!      original spelling of both the unit and the media feature name.
+//! 3. **Ignored constructs**:
+//!    - Boolean media features (e.g., `@media (color)`) and unitless numeric or
+//!      keyword values (e.g., `@media (grid: 0)`, `@media (video-dynamic-range: high)`).
+//!    - Invalid media queries and CSS comments.
+
 use oxc_css_parser::{Span, ast::AtRule};
 
 use crate::{
@@ -20,11 +38,14 @@ crate::define_stx_lint! {
     "media-feature-name-unit-allowed-list", restriction;
     #[derive(Debug, Default)]
     pub struct MediaFeatureNameUnitAllowedList {
+        /// Ordered pairs of `(feature_name_matcher, allowed_lowercase_units)`.
         entries: Vec<(OptionMatcher, Vec<String>)>,
     }
 }
 
 impl MediaFeatureNameUnitAllowedList {
+    /// Creates a new rule instance from the primary configuration object.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
         let object = primary.as_object()?;
         let mut entries = Vec::with_capacity(object.len());
@@ -47,6 +68,9 @@ impl MediaFeatureNameUnitAllowedList {
     }
 }
 
+/// Formats the diagnostic message for a disallowed unit on a media feature name.
+#[inline]
+#[must_use]
 pub fn rejected_message(unit: &str, name: &str) -> String {
     format!("Disallowed unit \"{unit}\" for name \"{name}\"")
 }
@@ -114,7 +138,6 @@ mod tests {
             "@media (max-height: 50rem) {}",
             "@media (30rem <= height <= 50rem) {}",
         ];
-
         let fail = vec![
             reject(
                 "@media (width: 50rem) {}",
@@ -175,7 +198,6 @@ mod tests {
                 (1, 21, 1, 27),
             ),
         ];
-
         Tester::new(
             "media-feature-name-unit-allowed-list",
             json!({"width": "em", "/height/": ["em", "rem"]}),
@@ -198,6 +220,64 @@ mod tests {
             json!({"grid": [], "prefers-reduced-motion": [], "video-dynamic-range": []}),
             &pass,
             [],
+        )
+        .test();
+    }
+
+    #[test]
+    fn edge_cases() {
+        let pass = vec![
+            // Case-insensitive unit comparison.
+            "@media (width: 50EM) {}",
+            // Literal feature key is case-sensitive, so `WIDTH` is not matched by `"width"`.
+            "@media (WIDTH: 50rem) {}",
+            // Comments inside prelude are ignored.
+            "@media (/* width: 50rem */ width: 50em) {}",
+            // Non-@media at-rules are ignored.
+            "@container (width: 50rem) {}",
+        ];
+        let fail = vec![
+            // Uppercase `@MEDIA` and uppercase unit preserved in diagnostic message.
+            reject(
+                "@MEDIA (width: 50REM) {}",
+                None,
+                rejected_message("REM", "width"),
+                (1, 16, 1, 21),
+            ),
+            // Reversed single-comparison range.
+            reject(
+                "@media (50rem >= width) {}",
+                None,
+                rejected_message("rem", "width"),
+                (1, 9, 1, 14),
+            ),
+            // Empty unit list disallows all units for that feature.
+            reject(
+                "@media (resolution: 2dppx) {}",
+                None,
+                rejected_message("dppx", "resolution"),
+                (1, 21, 1, 26),
+            ),
+        ];
+        Tester::new(
+            "media-feature-name-unit-allowed-list",
+            json!({"width": "em", "resolution": []}),
+            &pass,
+            &fail,
+        )
+        .test();
+
+        // First matching key in the configuration object takes precedence.
+        Tester::new(
+            "media-feature-name-unit-allowed-list",
+            json!({"min-width": "em", "/width/": "px"}),
+            &["@media (min-width: 50em) {}", "@media (max-width: 50px) {}"],
+            &[reject(
+                "@media (min-width: 50px) {}",
+                None,
+                rejected_message("px", "min-width"),
+                (1, 20, 1, 24),
+            )],
         )
         .test();
     }

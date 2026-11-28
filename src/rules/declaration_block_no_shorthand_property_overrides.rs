@@ -1,9 +1,7 @@
 //! Disallows shorthand properties that override related longhand properties
 //! (`declaration-block-no-shorthand-property-overrides`).
 //!
-//! This rule is a 1:1 behavioral port of Stylelint's official
-//! [`declaration-block-no-shorthand-property-overrides`](https://stylelint.io/user-guide/rules/declaration-block-no-shorthand-property-overrides/)
-//! rule.
+
 //!
 //! # Checked Constructs
 //!
@@ -21,11 +19,6 @@
 //! 4. **Vendor prefixes**: properties are matched within the same lowercase
 //!    vendor prefix group (e.g. `-webkit-transition` overrides
 //!    `-webkit-transition-property`, but `transition` does not).
-//!
-//! # Configuration
-//!
-//! - **Primary option**: `true` (enables the rule). This rule has no secondary
-//!   options.
 
 use std::collections::HashMap;
 
@@ -135,10 +128,7 @@ impl Rule for DeclarationBlockNoShorthandPropertyOverrides {
 #[cfg(test)]
 mod tests {
     use super::DeclarationBlockNoShorthandPropertyOverrides;
-    use crate::{
-        rules::RuleMeta,
-        tester::{Tester, reject, reject_warnings},
-    };
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     const RULE_NAME: &str = DeclarationBlockNoShorthandPropertyOverrides::NAME;

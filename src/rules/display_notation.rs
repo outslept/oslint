@@ -1,4 +1,23 @@
-use oxc_css_parser::ast::Declaration;
+//! Enforces short or expanded keyword notation for `display` values (`display-notation`).
+//!
+
+//! # Checked Constructs
+//!
+//! 1. **Standard `display` declarations**: Inspects `display` declarations (case-insensitively)
+//!    whose values consist solely of standard CSS identifier tokens (plus optional whitespace and
+//!    comments).
+//! 2. **Keyword normalization**: Sorts keywords by CSS Display Level 3 category
+//!    (`display-outside` -> `display-inside` -> `display-list-item`), lowercases them, and looks
+//!    up the normalized sequence in the mode's replacement table (`SHORT_TO_LONG` or
+//!    `LONG_TO_SHORT`).
+//! 3. **Ignored values**: Skips non-standard preprocessor values (such as Sass `$vars`, Less
+//!    `@vars`, or interpolations), values containing functions (such as `var()`), and keyword
+//!    combinations without a short/full equivalent (such as `none` or `run-in flow-root`).
+//! 4. **Comment-preserving autofix**: Replaces the span from the first keyword to the last
+//!    keyword with the target notation while preserving any block comments that appeared between
+//!    the original keywords.
+
+use oxc_css_parser::{Span, ast::Declaration};
 
 use crate::{
     context::LintContext,
@@ -10,55 +29,66 @@ use crate::{
     },
 };
 
+/// Primary mode for `display-notation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayMode {
+    /// Require shortened `display` keyword notation (e.g. `block`, `inline-flex`).
     Short,
+    /// Require expanded multi-keyword `display` notation (e.g. `block flow`, `inline flex`).
     Full,
 }
 
-const SHORT_TO_LONG: &[(&str, &[&str])] = &[
-    ("block list-item", &["block", "flow", "list-item"]),
-    ("block", &["block", "flow"]),
-    ("flex", &["block", "flex"]),
-    ("flow list-item", &["block", "flow", "list-item"]),
-    ("flow", &["block", "flow"]),
-    ("flow-root", &["block", "flow-root"]),
-    ("grid", &["block", "grid"]),
-    ("inline list-item", &["inline", "flow", "list-item"]),
-    ("inline", &["inline", "flow"]),
-    ("inline-block", &["inline", "flow-root"]),
-    ("inline-flex", &["inline", "flex"]),
-    ("inline-grid", &["inline", "grid"]),
-    ("inline-table", &["inline", "table"]),
-    ("list-item", &["block", "flow", "list-item"]),
-    ("ruby", &["inline", "ruby"]),
-    ("run-in", &["run-in", "flow"]),
-    ("table", &["block", "table"]),
+/// Mapping from normalized short `display` values to their expanded `"full"` equivalents.
+const SHORT_TO_LONG: &[(&str, &str)] = &[
+    ("block list-item", "block flow list-item"),
+    ("block", "block flow"),
+    ("flex", "block flex"),
+    ("flow list-item", "block flow list-item"),
+    ("flow", "block flow"),
+    ("flow-root", "block flow-root"),
+    ("grid", "block grid"),
+    ("inline list-item", "inline flow list-item"),
+    ("inline", "inline flow"),
+    ("inline-block", "inline flow-root"),
+    ("inline-flex", "inline flex"),
+    ("inline-grid", "inline grid"),
+    ("inline-table", "inline table"),
+    ("list-item", "block flow list-item"),
+    ("ruby", "inline ruby"),
+    ("run-in", "run-in flow"),
+    ("table", "block table"),
 ];
 
-const LONG_TO_SHORT: &[(&str, &[&str])] = &[
-    ("block flex", &["flex"]),
-    ("block flow list-item", &["list-item"]),
-    ("block flow", &["block"]),
-    ("block flow-root", &["flow-root"]),
-    ("block grid", &["grid"]),
-    ("block list-item", &["list-item"]),
-    ("block table", &["table"]),
-    ("flow list-item", &["list-item"]),
-    ("inline flex", &["inline-flex"]),
-    ("inline flow list-item", &["inline", "list-item"]),
-    ("inline flow", &["inline"]),
-    ("inline flow-root", &["inline-block"]),
-    ("inline grid", &["inline-grid"]),
-    ("inline ruby", &["ruby"]),
-    ("inline table", &["inline-table"]),
-    ("run-in flow", &["run-in"]),
+/// Mapping from normalized expanded `display` values to their `"short"` equivalents.
+const LONG_TO_SHORT: &[(&str, &str)] = &[
+    ("block flex", "flex"),
+    ("block flow list-item", "list-item"),
+    ("block flow", "block"),
+    ("block flow-root", "flow-root"),
+    ("block grid", "grid"),
+    ("block list-item", "list-item"),
+    ("block table", "table"),
+    ("flow list-item", "list-item"),
+    ("inline flex", "inline-flex"),
+    ("inline flow list-item", "inline list-item"),
+    ("inline flow", "inline"),
+    ("inline flow-root", "inline-block"),
+    ("inline grid", "inline-grid"),
+    ("inline ruby", "ruby"),
+    ("inline table", "inline-table"),
+    ("run-in flow", "run-in"),
 ];
 
+/// Formats the diagnostic message when a `display` value does not match the configured notation.
+#[must_use]
 pub fn expected_message(unexpected: &str, expected: &str) -> String {
     format!("Expected \"{unexpected}\" to be \"{expected}\"")
 }
 
+/// Returns the canonical CSS Display sorting weight for a keyword (`outside` = 1, `inside` = 2,
+/// `list-item` = 3, other = 0).
+#[inline]
+#[must_use]
 fn keyword_order(keyword: &str) -> u8 {
     if DISPLAY_OUTSIDE_KEYWORDS
         .iter()
@@ -90,13 +120,17 @@ crate::define_stx_lint! {
     /// a { display: inline flex; } /* fixes to inline-flex with "short" */
     /// a { display: inline-flex; } /* fixes to inline flex with "full" */
     /// ```
-    "display-notation", style, fix = fix;
+    "display-notation", style,
+    fix = fix,
+    short_description = "Specify short or long notation for the display property";
     pub struct DisplayNotation {
         mode: DisplayMode,
     }
 }
 
 impl DisplayNotation {
+    /// Constructs the rule from the primary configuration value (`"short"` or `"full"`).
+    #[must_use]
     pub fn from_primary(primary: &serde_json::Value) -> Option<Self> {
         let mode = match primary.as_str()? {
             "short" => DisplayMode::Short,
@@ -119,33 +153,39 @@ impl Rule for DisplayNotation {
         if !prop.eq_ignore_ascii_case("display") {
             return;
         }
+
         let Some(value_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
-        if !is_standard_syntax_value(ctx.slice(value_span)) {
+        let value_raw = ctx.slice(value_span);
+        if !is_standard_syntax_value(value_raw) {
             return;
         }
 
-        let tokens = tokenize_value(ctx.source, value_span);
-        let mut keywords = Vec::new();
-        for token in &tokens {
-            if token.kind != ValueTokenKind::Ident || !is_standard_syntax_value(token.raw) {
-                return;
+        let mut tokens = tokenize_value(ctx.source, value_span);
+        if tokens.is_empty() || tokens.len() > 3 {
+            return;
+        }
+        if tokens.iter().any(|token| {
+            token.kind != ValueTokenKind::Ident || !is_standard_syntax_value(token.raw)
+        }) {
+            return;
+        }
+
+        let first_span = tokens[0].span;
+        let last_span = tokens[tokens.len() - 1].span;
+
+        tokens.sort_by_key(|token| keyword_order(token.raw));
+
+        let mut normalized = String::with_capacity(value_raw.len());
+        for (idx, token) in tokens.iter().enumerate() {
+            if idx > 0 {
+                normalized.push(' ');
             }
-            keywords.push(token);
+            for ch in token.raw.chars() {
+                normalized.push(ch.to_ascii_lowercase());
+            }
         }
-        if keywords.is_empty() {
-            return;
-        }
-
-        let mut ordered = keywords.clone();
-        ordered.sort_by_key(|token| keyword_order(token.raw));
-        let normalized = ordered
-            .iter()
-            .map(|token| token.raw)
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_ascii_lowercase();
 
         let table = match self.mode {
             DisplayMode::Short => LONG_TO_SHORT,
@@ -155,34 +195,29 @@ impl Rule for DisplayNotation {
             return;
         };
 
-        let first = keywords.first().unwrap();
-        let last = keywords.last().unwrap();
-        let span = oxc_css_parser::Span {
-            start: first.span.start,
-            end: last.span.end,
+        let span = Span {
+            start: first_span.start,
+            end: last_span.end,
         };
 
-        let mut fix_value = replacement.join(" ");
-        fix_value.push_str(&comments_between(
-            ctx.source,
-            first.span.end,
-            last.span.start,
-        ));
+        let mut fix_value = String::from(replacement);
+        append_comments_between(&mut fix_value, ctx.source, first_span.end, last_span.start);
 
         ctx.report_with_fix(
             self.name(),
             span,
-            expected_message(&normalized, &replacement.join(" ")),
+            expected_message(&normalized, replacement),
             Fix::single(span, fix_value),
         );
     }
 }
 
-fn comments_between(source: &str, start: u32, end: u32) -> String {
+/// Appends any block comments (`/* ... */`) found in `source[start..end]` to `out`.
+fn append_comments_between(out: &mut String, source: &str, start: u32, end: u32) {
     let bytes = source.as_bytes();
     let mut i = start as usize;
     let end = end as usize;
-    let mut out = String::new();
+
     while i + 1 < end {
         if bytes[i] == b'/' && bytes[i + 1] == b'*' {
             let comment_start = i;
@@ -196,7 +231,6 @@ fn comments_between(source: &str, start: u32, end: u32) -> String {
             i += 1;
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -218,38 +252,42 @@ mod tests {
             "a { display: inline-block; }",
             "a { display: list-item; }",
         ];
-
         let fail = vec![
             reject(
                 "a { display: block flow; }",
                 "a { display: block; }",
                 expected_message("block flow", "block"),
                 (1, 14, 1, 24),
-            ),
+            )
+            .with_edit_info(0, (18, 23, "")),
             reject(
                 "a { display: inline flow-root; }",
                 "a { display: inline-block; }",
                 expected_message("inline flow-root", "inline-block"),
                 (1, 14, 1, 30),
-            ),
+            )
+            .with_edit_info(0, (19, 29, "-block")),
             reject(
                 "a { display: block list-item; }",
                 "a { display: list-item; }",
                 expected_message("block list-item", "list-item"),
                 (1, 14, 1, 29),
-            ),
+            )
+            .with_edit_info(0, (13, 19, "")),
             reject(
                 "a { display: flow list-item; }",
                 "a { display: list-item; }",
                 expected_message("flow list-item", "list-item"),
                 (1, 14, 1, 28),
-            ),
+            )
+            .with_edit_info(0, (13, 18, "")),
             reject(
                 "a { display: /* foo */block/* bar */flow/* baz */; }",
                 "a { display: /* foo */block/* bar *//* baz */; }",
                 expected_message("block flow", "block"),
                 (1, 23, 1, 41),
-            ),
+            )
+            .with_edit_info(0, (36, 40, "")),
         ];
 
         Tester::new("display-notation", json!(["short"]), &pass, &fail)
@@ -267,38 +305,42 @@ mod tests {
             "a { display: inline flow root; }",
             "a { display: block flow list-item; }",
         ];
-
         let fail = vec![
             reject(
                 "a { display: block; }",
                 "a { display: block flow; }",
                 expected_message("block", "block flow"),
                 (1, 14, 1, 19),
-            ),
+            )
+            .with_edit_info(0, (17, 18, "k flow")),
             reject(
                 "a { display: inline-block; }",
                 "a { display: inline flow-root; }",
                 expected_message("inline-block", "inline flow-root"),
                 (1, 14, 1, 26),
-            ),
+            )
+            .with_edit_info(0, (19, 25, " flow-root")),
             reject(
                 "a { display: list-item; }",
                 "a { display: block flow list-item; }",
                 expected_message("list-item", "block flow list-item"),
                 (1, 14, 1, 23),
-            ),
+            )
+            .with_edit_info(0, (12, 13, " block flow ")),
             reject(
                 "a { display: flow list-item; }",
                 "a { display: block flow list-item; }",
                 expected_message("flow list-item", "block flow list-item"),
                 (1, 14, 1, 28),
-            ),
+            )
+            .with_edit_info(0, (12, 13, " block ")),
             reject(
                 "a { display: /* foo */block/* bar */; }",
                 "a { display: /* foo */block flow/* bar */; }",
                 expected_message("block", "block flow"),
                 (1, 23, 1, 28),
-            ),
+            )
+            .with_edit_info(0, (26, 27, "k flow")),
         ];
 
         Tester::new("display-notation", json!(["full"]), &pass, &fail)
@@ -312,6 +354,124 @@ mod tests {
             "display-notation",
             json!(["short"]),
             ["a { display: $block; }"],
+            [],
+        )
+        .with_custom_syntax("postcss-scss")
+        .test();
+    }
+
+    #[test]
+    fn extra_reordered_case_insensitive_and_all_mappings() {
+        let short_pass = vec![
+            "a { display: flex; }",
+            "a { display: grid; }",
+            "a { display: inline-list-item; }",
+            "a { color: block; }",
+        ];
+        let short_fail = vec![
+            // Reordered keywords (`flow block` -> normalized `block flow` -> `block`)
+            reject(
+                "a { display: flow block; }",
+                "a { display: block; }",
+                expected_message("block flow", "block"),
+                (1, 14, 1, 24),
+            ),
+            // Reordered 3 keywords (`list-item flow inline` -> `inline flow list-item` -> `inline list-item`)
+            reject(
+                "a { display: list-item flow inline; }",
+                "a { display: inline list-item; }",
+                expected_message("inline flow list-item", "inline list-item"),
+                (1, 14, 1, 35),
+            ),
+            // Case-insensitive property & keywords + `!important`
+            reject(
+                "a { DISPLAY: INLINE FLEX !important; }",
+                "a { DISPLAY: inline-flex !important; }",
+                expected_message("inline flex", "inline-flex"),
+                (1, 14, 1, 25),
+            ),
+            // Multiple UTF-8 comments between 3 keywords
+            reject(
+                "a { display: block /* привет */ flow /* 🎨 */ list-item; }",
+                "a { display: list-item/* привет *//* 🎨 */; }",
+                expected_message("block flow list-item", "list-item"),
+                (1, 14, 1, 56),
+            ),
+            // Remaining LONG_TO_SHORT mappings
+            reject(
+                "a { display: block flex; }",
+                "a { display: flex; }",
+                expected_message("block flex", "flex"),
+                (1, 14, 1, 24),
+            ),
+            reject(
+                "a { display: block grid; }",
+                "a { display: grid; }",
+                expected_message("block grid", "grid"),
+                (1, 14, 1, 24),
+            ),
+            reject(
+                "a { display: inline ruby; }",
+                "a { display: ruby; }",
+                expected_message("inline ruby", "ruby"),
+                (1, 14, 1, 25),
+            ),
+            reject(
+                "a { display: run-in flow; }",
+                "a { display: run-in; }",
+                expected_message("run-in flow", "run-in"),
+                (1, 14, 1, 25),
+            ),
+        ];
+
+        Tester::new(
+            "display-notation",
+            json!(["short"]),
+            &short_pass,
+            &short_fail,
+        )
+        .with_fix(true)
+        .test();
+
+        let full_fail = vec![
+            reject(
+                "a { display: inline-flex; }",
+                "a { display: inline flex; }",
+                expected_message("inline-flex", "inline flex"),
+                (1, 14, 1, 25),
+            ),
+            reject(
+                "a { display: inline-grid; }",
+                "a { display: inline grid; }",
+                expected_message("inline-grid", "inline grid"),
+                (1, 14, 1, 25),
+            ),
+            reject(
+                "a { display: inline-table; }",
+                "a { display: inline table; }",
+                expected_message("inline-table", "inline table"),
+                (1, 14, 1, 26),
+            ),
+            reject(
+                "a { display: list-item inline; }",
+                "a { display: inline flow list-item; }",
+                expected_message("inline list-item", "inline flow list-item"),
+                (1, 14, 1, 30),
+            ),
+        ];
+
+        Tester::new("display-notation", json!(["full"]), [], &full_fail)
+            .with_fix(true)
+            .test();
+
+        // Preprocessor interpolations should be ignored
+        Tester::new(
+            "display-notation",
+            json!(["full"]),
+            [
+                "a { display: #{$display}; }",
+                "a { display: block #{$flow}; }",
+            ],
             [],
         )
         .with_custom_syntax("postcss-scss")

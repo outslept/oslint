@@ -1,3 +1,19 @@
+//! Specifies a pattern for keyframe names (`keyframes-name-pattern`).
+//!
+
+//!
+//! # Checked Constructs
+//! 1. **`@keyframes` preludes**: Inspects the animation name parameter of
+//!    `@keyframes` at-rules, including case variations (`@KeyFrames`,
+//!    `@KEYFRAMES`) and vendor-prefixed variants (`@-webkit-keyframes`,
+//!    `@-moz-keyframes`, `@-o-keyframes`, matching Stylelint's
+//!    `atRuleRegexes.keyframesName`).
+//! 2. **Source spelling**: Matches the raw prelude spelling as written in the
+//!    stylesheet (including surrounding quotes when written as a string literal).
+//! 3. **Ignored constructs**: Keyframe names containing preprocessor
+//!    interpolations (`#{...}`, `@{...}`, `${...}`, `$(...)`, via
+//!    `isStandardSyntaxKeyframesName`) and non-keyframe at-rules.
+
 use super::keyframe_block_no_duplicate_selectors::is_keyframes;
 use crate::{
     context::LintContext,
@@ -21,11 +37,19 @@ crate::define_stx_lint! {
     /// @keyframes foo-bar { from { opacity: 0; } } /* passes */
     /// @keyframes FOO-bar { from { opacity: 0; } } /* reported */
     /// ```
-    "keyframes-name-pattern", style;
+    "keyframes-name-pattern", style, short_description = "Specify a pattern for keyframe names";
     #[derive(Default)]
     pub struct KeyframesNamePattern {
+        /// Compiled regular expression matcher for keyframe names.
         pub matcher: PatternMatcher,
     }
+}
+
+/// Formats the diagnostic message when a keyframe name does not match the configured pattern.
+#[inline]
+#[must_use]
+fn expected_message(keyframe_name: &str, pattern: &str) -> String {
+    format!("Expected \"{keyframe_name}\" to match pattern \"{pattern}\"")
 }
 
 impl Rule for KeyframesNamePattern {
@@ -52,12 +76,9 @@ impl Rule for KeyframesNamePattern {
         let name = ctx.slice(span);
         if is_standard_syntax_keyframes_name(name) && !self.matcher.is_match(name) {
             ctx.report(
-                self.name(),
+                Self::NAME,
                 span,
-                format!(
-                    "Expected \"{name}\" to match pattern \"{}\"",
-                    self.matcher.raw_pattern
-                ),
+                expected_message(name, &self.matcher.raw_pattern),
             );
         }
     }
@@ -65,14 +86,77 @@ impl Rule for KeyframesNamePattern {
 
 #[cfg(test)]
 mod tests {
+    use super::expected_message;
     use crate::tester::{Tester, reject};
     use serde_json::json;
 
     const RULE_NAME: &str = "keyframes-name-pattern";
     const PATTERN: &str = "/^foo-bar$/";
 
-    fn expected(name: &str) -> String {
-        format!("Expected \"{name}\" to match pattern \"{PATTERN}\"")
+    #[test]
+    fn stylelint_string_pattern() {
+        let pattern = "foo-.+";
+        let pass = [
+            "@keyframes foo-bar {}",
+            " @keyframes   foo-bar   {}",
+            " @KeyFrames foo-bar {}",
+            "@-webkit-keyframes foo-bar {}",
+        ];
+        let fail = [
+            reject(
+                "@keyframes foo {}",
+                None,
+                expected_message("foo", pattern),
+                (1, 12, 1, 15),
+            ),
+            reject(
+                "@keyframes bar {}",
+                None,
+                expected_message("bar", pattern),
+                (1, 12, 1, 15),
+            ),
+            reject(
+                "@keyframes FOO-bar {}",
+                None,
+                expected_message("FOO-bar", pattern),
+                (1, 12, 1, 19),
+            ),
+            reject(
+                "@-webkit-keyframes bar {}",
+                None,
+                expected_message("bar", pattern),
+                (1, 20, 1, 23),
+            ),
+        ];
+
+        Tester::new(RULE_NAME, json!(pattern), pass, fail).test();
+    }
+
+    #[test]
+    fn stylelint_regexp_pattern() {
+        let pass = ["@keyframes foo-bar {}"];
+        let fail = [reject(
+            "@keyframes foo-baz {}",
+            None,
+            expected_message("foo-baz", PATTERN),
+            (1, 12, 1, 19),
+        )];
+
+        Tester::new(RULE_NAME, json!(PATTERN), pass, fail).test();
+    }
+
+    #[test]
+    fn stylelint_scss_interpolation() {
+        let pass = ["@keyframes foo-#{$bar} {}"];
+
+        Tester::new(
+            RULE_NAME,
+            json!("^([a-z][a-z0-9]*)(-[a-z0-9]+)*$"),
+            pass,
+            [],
+        )
+        .with_custom_syntax("postcss-scss")
+        .test();
     }
 
     #[test]
@@ -82,19 +166,19 @@ mod tests {
             reject(
                 "@-webkit-keyframes FOO-bar {}",
                 None,
-                expected("FOO-bar"),
+                expected_message("FOO-bar", PATTERN),
                 (1, 20, 1, 27),
             ),
             reject(
                 "@keyframes /* before */\n  \"foo-bar\" /* after */ {}",
                 None,
-                expected("\"foo-bar\""),
+                expected_message("\"foo-bar\"", PATTERN),
                 (2, 3, 2, 12),
             ),
             reject(
                 "@keyframes foo-bar extra {}",
                 None,
-                expected("foo-bar extra"),
+                expected_message("foo-bar extra", PATTERN),
                 (1, 12, 1, 25),
             ),
         ];
@@ -102,14 +186,26 @@ mod tests {
     }
 
     #[test]
-    fn scss_interpolated_names() {
-        let pass = ["@keyframes foo-#{$bar} {}"];
-        let fail = [reject(
-            "@keyframes Foo-bar {}",
-            None,
-            expected("Foo-bar"),
-            (1, 12, 1, 19),
-        )];
+    fn scss_and_extra_edge_cases() {
+        let pass = [
+            "@keyframes foo-#{$bar} {}",
+            "@keyframes foo-@{bar} {}",
+            "@non-keyframes FOO {}",
+        ];
+        let fail = [
+            reject(
+                "@keyframes Foo-bar {}",
+                None,
+                expected_message("Foo-bar", PATTERN),
+                (1, 12, 1, 19),
+            ),
+            reject(
+                "/* кириллица 🚀 */ @keyframes Foo-bar {}",
+                None,
+                expected_message("Foo-bar", PATTERN),
+                (1, 30, 1, 37),
+            ),
+        ];
         Tester::new(RULE_NAME, json!(PATTERN), pass, fail)
             .with_custom_syntax("postcss-scss")
             .test();

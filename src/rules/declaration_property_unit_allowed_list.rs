@@ -1,11 +1,25 @@
+//! Specifies a list of allowed units for a declaration property
+//! (`declaration-property-unit-allowed-list`).
+//!
+
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declaration values**: For each declaration whose property name matches a
+//!    configured string or `/regex/` key (using first-match precedence), inspects
+//!    all dimension and percentage tokens in the declaration value.
+//! 2. **Ignored constructs**: Ignores unitless numbers, strings, comments,
+//!    `url(...)` arguments, preprocessor variables/interpolations, and (when
+//!    `ignore: ["inside-function"]` is configured) units inside any CSS function.
+
 use oxc_css_parser::ast::Declaration;
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, ValueTokenKind, decl_value_span, ident_name, secondary_has_flag,
-        tokenize_value,
+        OptionMatcher, ValueTokenKind, decl_value_span, ident_name, is_standard_syntax_value,
+        secondary_has_flag, tokenize_value,
     },
 };
 
@@ -24,15 +38,20 @@ crate::define_stx_lint! {
     /// a { font-size: 12px; } /* passes */
     /// a { font-size: 1.2rem; } /* reported */
     /// ```
-    "declaration-property-unit-allowed-list", restriction;
-    #[derive(Debug, Default)]
+    "declaration-property-unit-allowed-list", restriction,
+    short_description = "Specify a list of allowed units for a declaration property";
+    #[derive(Debug, Default, Clone)]
     pub struct DeclarationPropertyUnitAllowedList {
+        /// Ordered list of property matchers and their lowercase allowed units.
         entries: Vec<(OptionMatcher, Vec<String>)>,
+        /// Whether units inside function calls should be ignored.
         ignore_inside_function: bool,
     }
 }
 
 impl DeclarationPropertyUnitAllowedList {
+    /// Creates a rule instance from the primary and optional secondary configuration options.
+    #[must_use]
     pub fn from_config(
         primary: &serde_json::Value,
         secondary: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -45,12 +64,11 @@ impl DeclarationPropertyUnitAllowedList {
                 serde_json::Value::String(s) => units.push(s.to_ascii_lowercase()),
                 serde_json::Value::Array(items) => {
                     for item in items {
-                        if let Some(s) = item.as_str() {
-                            units.push(s.to_ascii_lowercase());
-                        }
+                        let s = item.as_str()?;
+                        units.push(s.to_ascii_lowercase());
                     }
                 }
-                _ => {}
+                _ => return None,
             }
             entries.push((OptionMatcher::parse(key), units));
         }
@@ -61,8 +79,24 @@ impl DeclarationPropertyUnitAllowedList {
     }
 }
 
+/// Formats the diagnostic message when a disallowed unit is used for a property.
+#[must_use]
 pub fn rejected_message(property: &str, unit: &str) -> String {
     format!("Disallowed unit \"{unit}\" for property \"{property}\"")
+}
+
+/// Strips a trailing IE CSS hack suffix (`\0`, `\9`, etc.) from a unit slice,
+/// matching Stylelint's `getDimension` helper.
+#[inline]
+#[must_use]
+fn strip_hack_unit(unit: &str) -> &str {
+    if let Some(backslash_pos) = unit.rfind('\\') {
+        let suffix = &unit[backslash_pos + 1..];
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            return &unit[..backslash_pos];
+        }
+    }
+    unit
 }
 
 impl Rule for DeclarationPropertyUnitAllowedList {
@@ -74,18 +108,14 @@ impl Rule for DeclarationPropertyUnitAllowedList {
         let Some(prop) = ident_name(&decl.name) else {
             return;
         };
-        let Some(value_span) = decl_value_span(ctx.source, decl) else {
+        let Some(allowed) = self
+            .entries
+            .iter()
+            .find_map(|(matcher, units)| matcher.is_match(prop).then_some(units))
+        else {
             return;
         };
-
-        let mut allowed = None;
-        for (matcher, units) in &self.entries {
-            if matcher.is_match(prop) {
-                allowed = Some(units);
-                break;
-            }
-        }
-        let Some(allowed) = allowed else {
+        let Some(value_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
 
@@ -104,6 +134,12 @@ impl Rule for DeclarationPropertyUnitAllowedList {
                         }
                     }
                 }
+                _ if token.raw == "(" => {
+                    depth += 1;
+                    if skip_from.is_none() && self.ignore_inside_function {
+                        skip_from = Some(depth);
+                    }
+                }
                 ValueTokenKind::CloseParen => {
                     depth = depth.saturating_sub(1);
                     if skip_from.is_some_and(|from| depth < from) {
@@ -112,7 +148,13 @@ impl Rule for DeclarationPropertyUnitAllowedList {
                 }
                 _ if skip_from.is_some() => {}
                 ValueTokenKind::Dimension { num_len } => {
-                    let unit = &token.raw[num_len..];
+                    if !is_standard_syntax_value(token.raw) {
+                        continue;
+                    }
+                    let unit = strip_hack_unit(&token.raw[num_len..]);
+                    if unit.is_empty() {
+                        continue;
+                    }
                     if !allowed.iter().any(|u| u.eq_ignore_ascii_case(unit)) {
                         ctx.report(self.name(), token.span, rejected_message(prop, unit));
                     }
@@ -128,14 +170,11 @@ impl Rule for DeclarationPropertyUnitAllowedList {
 
 #[cfg(test)]
 mod tests {
+    use super::rejected_message as rejected;
     use crate::tester::{Tester, reject, reject_message};
     use serde_json::json;
 
     const RULE_NAME: &str = "declaration-property-unit-allowed-list";
-
-    fn rejected(property: &str, unit: &str) -> String {
-        format!("Disallowed unit \"{unit}\" for property \"{property}\"")
-    }
 
     #[test]
     fn default_config() {
@@ -219,7 +258,6 @@ mod tests {
                 (1, 18, 1, 23),
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([{
@@ -266,7 +304,6 @@ mod tests {
                 rejected("-webkit-animation-duration", "s"),
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([{
@@ -305,7 +342,6 @@ mod tests {
                 rejected("background", "px"),
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([
@@ -315,6 +351,45 @@ mod tests {
                 },
                 {
                     "ignore": ["inside-function"],
+                },
+            ]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn nested_parens_urls_and_edge_cases() {
+        let pass = [
+            "a { width: calc((10rem + 20rem) * 2 + 5rem); }",
+            "a { background: url(https://example.com/100px/20rem.png) 50% 50%; }",
+            "a { border: 1e2px solid #000; }",
+            "a { border: 10px\\9 solid #000; }",
+        ];
+        let fail = [
+            reject(
+                "a { width: calc((10rem + 20rem) * 2) 50px; }",
+                None,
+                rejected("width", "px"),
+                (1, 38, 1, 42),
+            ),
+            reject(
+                "a { border: 10rem\\9 solid #000; }",
+                None,
+                rejected("border", "rem"),
+                (1, 13, 1, 20),
+            ),
+        ];
+        Tester::new(
+            RULE_NAME,
+            json!([
+                {
+                    "width": ["%"],
+                    "border": ["px"],
+                },
+                {
+                    "ignore": "inside-function",
                 },
             ]),
             pass,

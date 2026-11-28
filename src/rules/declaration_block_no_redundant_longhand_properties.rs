@@ -1,9 +1,7 @@
 //! Disallows longhand properties that can be combined into one shorthand property
 //! (`declaration-block-no-redundant-longhand-properties`).
 //!
-//! This rule is a 1:1 behavioral port of Stylelint's official
-//! [`declaration-block-no-redundant-longhand-properties`](https://stylelint.io/user-guide/rules/declaration-block-no-redundant-longhand-properties/)
-//! rule.
+
 //!
 //! # Checked Constructs
 //!
@@ -21,14 +19,6 @@
 //!    `@font-face`) and when a shorthand value cannot be safely constructed
 //!    (such as `background` with `background-size` or `grid-template` with
 //!    `repeat()`).
-//!
-//! # Configuration
-//!
-//! - **Primary option**: `true` (enables the rule).
-//! - **Secondary option `ignoreShorthands`**: string, `/regex/`, or array of
-//!   either specifying unprefixed shorthand properties to ignore.
-//! - **Secondary option `ignoreLonghands`**: string or array of strings
-//!   specifying unprefixed longhand properties to ignore.
 
 use std::{collections::HashMap, sync::OnceLock};
 

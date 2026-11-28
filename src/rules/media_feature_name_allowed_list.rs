@@ -1,3 +1,19 @@
+//! Specifies a list of allowed media feature names (`media-feature-name-allowed-list`).
+//!
+
+//! # Checked Constructs
+//! 1. **`@media` preludes**:
+//!    Inspects all media feature names inside `@media` (case-insensitive) at-rule
+//!    preludes, including standard `(feature: value)` expressions, boolean `(feature)`
+//!    contexts, and Media Queries Level 4 range syntax (`(feature <= 50em)`,
+//!    `(10em < feature <= 50em)`).
+//! 2. **Ignored constructs**:
+//!    - Custom media queries starting with `--` (e.g., `@media (--wide-viewport)`).
+//!    - CSS comments inside `@media` preludes.
+//!    - Function tokens such as `and(min-width: 640px)` (missing whitespace after `and`).
+//!    - Non-standard preprocessor media feature expressions using SCSS/Less variables,
+//!      string concatenation, or interpolations (`$feature`, `#{$feature}`, `@feature`).
+
 use oxc_css_parser::{Span, ast::AtRule};
 
 use crate::{
@@ -22,11 +38,14 @@ crate::define_stx_lint! {
     "media-feature-name-allowed-list", restriction;
     #[derive(Debug, Default)]
     pub struct MediaFeatureNameAllowedList {
+        /// Configured matchers for allowed media feature names.
         allowed: Vec<OptionMatcher>,
     }
 }
 
 impl MediaFeatureNameAllowedList {
+    /// Creates a new rule instance from the primary configuration option.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Self {
         Self {
             allowed: parse_primary_option_matchers(primary),
@@ -34,6 +53,9 @@ impl MediaFeatureNameAllowedList {
     }
 }
 
+/// Formats the diagnostic message for a disallowed media feature name.
+#[inline]
+#[must_use]
 pub fn rejected_message(name: &str) -> String {
     format!("Disallowed media feature name \"{name}\"")
 }
@@ -71,7 +93,7 @@ impl Rule for MediaFeatureNameAllowedList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tester::{Tester, reject};
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     #[test]
@@ -88,7 +110,6 @@ mod tests {
             "@media (color) { }",
             "@media only screen and(min-width: 640px) { }",
         ];
-
         let fail = vec![
             reject(
                 "@media (MaX-wIdTh: 50em) { }",
@@ -157,7 +178,6 @@ mod tests {
                 (1, 40, 1, 49),
             ),
         ];
-
         Tester::new(
             "media-feature-name-allowed-list",
             json!(["max-width", "/^my-/", "color"]),
@@ -186,6 +206,106 @@ mod tests {
             json!("/^my-/"),
             &pass,
             &fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn less_syntax() {
+        let pass = vec![
+            "@media @feature-name and (orientation: landscape) { }",
+            "@media @feature-name { }",
+        ];
+        Tester::new(
+            "media-feature-name-allowed-list",
+            json!(["max-width", "orientation"]),
+            &pass,
+            &[],
+        )
+        .test();
+    }
+
+    #[test]
+    fn scss_syntax() {
+        let pass = vec![
+            "@media not all and ($feature-name) { }",
+            "@media not all and ($FEATURE-NAME) { }",
+            "@media not all and (#{feature-name}) { }",
+            "@media not all and (#{FEATURE-NAME}) { }",
+            "@media ($feature-name: $value) { }",
+            "@media ($FEATURE-NAME: $value) { }",
+            "@media (#{$feature-name}: $value) { }",
+            "@media (#{$FEATURE-NAME}: $value) { }",
+            "@media ('min-' + $width: $value) { }",
+            "@media ('MIN-' + $WIDTH: $value) { }",
+            "@media ($value + 'width': $value) { }",
+            "@media ($VALUE + 'WIDTH': $value) { }",
+            "@media (#{$width}: $value) { }",
+            "@media (#{$WIDTH}: $value) { }",
+            "@media #{$feature-name} { }",
+        ];
+        Tester::new(
+            "media-feature-name-allowed-list",
+            json!(["max-width"]),
+            &pass,
+            &[],
+        )
+        .test();
+    }
+
+    #[test]
+    fn edge_cases() {
+        let pass = vec![
+            // Non-@media at-rules are ignored.
+            "@supports (display: grid) { }",
+            "@container (min-width: 50em) { }",
+            // Nested parentheses with allowed features.
+            "@media ((max-width: 100em) and (max-width: 50em)) { }",
+        ];
+        let fail = vec![
+            // Uppercase `@MEDIA`.
+            reject(
+                "@MEDIA (min-width: 50em) { }",
+                None,
+                rejected_message("min-width"),
+                (1, 9, 1, 18),
+            ),
+            // Nested parentheses with a disallowed feature.
+            reject(
+                "@media ((min-width: 50em) and (max-width: 100em)) { }",
+                None,
+                rejected_message("min-width"),
+                (1, 10, 1, 19),
+            ),
+            // Multiple disallowed features in a single `@media` prelude.
+            reject_warnings(
+                "@media (min-width: 10em) and (height: 20em) { }",
+                None,
+                vec![
+                    (rejected_message("min-width"), (1, 9, 1, 18)),
+                    (rejected_message("height"), (1, 31, 1, 37)),
+                ],
+            ),
+        ];
+        Tester::new(
+            "media-feature-name-allowed-list",
+            json!("max-width"),
+            &pass,
+            &fail,
+        )
+        .test();
+
+        // Case-insensitive regex flag `/i`.
+        Tester::new(
+            "media-feature-name-allowed-list",
+            json!("/^max-width$/i"),
+            &["@media (MaX-wIdTh: 50em) { }"],
+            &[reject(
+                "@media (min-width: 50em) { }",
+                None,
+                rejected_message("min-width"),
+                (1, 9, 1, 18),
+            )],
         )
         .test();
     }

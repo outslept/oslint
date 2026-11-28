@@ -1,9 +1,7 @@
 //! Specifies a list of allowed custom properties for a declaration property
 //! (`declaration-property-custom-property-allowed-list`).
 //!
-//! This rule is a 1:1 behavioral port of Stylelint's official
-//! [`declaration-property-custom-property-allowed-list`](https://stylelint.io/user-guide/rules/declaration-property-custom-property-allowed-list/)
-//! rule.
+
 //!
 //! # Checked Constructs
 //!
@@ -20,11 +18,6 @@
 //!      values (`$var`, `@var`, `--#{$foo}`).
 //!    - Empty `var()` calls or `var()` calls whose first token is not a custom
 //!      property (`--*`).
-//!
-//! # Configuration
-//!
-//! - **Primary option**: an object mapping property names or `/regex/` strings
-//!   to a custom property name, `/regex/` string, or array of either.
 
 use oxc_css_parser::ast::Declaration;
 
@@ -163,10 +156,7 @@ impl Rule for DeclarationPropertyCustomPropertyAllowedList {
 #[cfg(test)]
 mod tests {
     use super::{DeclarationPropertyCustomPropertyAllowedList, rejected_message};
-    use crate::{
-        rules::RuleMeta,
-        tester::{Tester, reject, reject_warnings},
-    };
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     const RULE_NAME: &str = DeclarationPropertyCustomPropertyAllowedList::NAME;

@@ -1,13 +1,30 @@
+//! Disallows duplicate selectors within keyframe blocks (`keyframe-block-no-duplicate-selectors`).
+//!
+
+//! # Checked Constructs
+//!
+//! 1. **`@keyframes` and vendor-prefixed `@-*-keyframes` at-rules**: Walks all keyframe rules
+//!    within each `@keyframes` block (matching `/^(?:-\w+-)?keyframes$/i`), resetting the seen
+//!    selector set for each separate `@keyframes` rule.
+//! 2. **Case-insensitive selector comparison**: Normalizes each keyframe selector (`from`, `to`,
+//!    `0%`, `100%`, etc.) to lowercase before checking for duplicates across both selector lists
+//!    (`0%, 0% {}`) and separate keyframe blocks (`from {} FROM {}`). Keyword selectors (`from`,
+//!    `to`) and percentage selectors (`0%`, `100%`) are treated as distinct.
+//! 3. **Non-standard syntax exclusions**: Keyframe blocks whose selector prelude contains
+//!    preprocessor interpolations (such as `#{$bar}`) fail [`is_standard_syntax_selector`] and are
+//!    skipped.
+
 use std::collections::HashSet;
+
+use oxc_css_parser::{
+    Span,
+    ast::{AtRule, KeyframeBlock, KeyframeSelector, SimpleBlock, Statement},
+};
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{ident_span, is_standard_syntax_selector, strip_comments},
-};
-use oxc_css_parser::{
-    Span,
-    ast::{AtRule, KeyframeBlock, KeyframeSelector, SimpleBlock, Statement},
 };
 
 crate::define_stx_lint! {
@@ -20,22 +37,45 @@ crate::define_stx_lint! {
     /// ```css
     /// @keyframes fade { from, FROM { opacity: 0; } } /* reports FROM */
     /// ```
-    "keyframe-block-no-duplicate-selectors", suspicious, recommended = true;
+    "keyframe-block-no-duplicate-selectors", suspicious,
+    recommended = true,
+    short_description = "Disallow duplicate selectors within keyframe blocks";
+
+    #[derive(Debug, Default, Clone, Copy)]
     pub struct KeyframeBlockNoDuplicateSelectors;
 }
 
-pub(super) fn is_keyframes(at_rule: &AtRule<'_>) -> bool {
-    [
-        "keyframes",
-        "-webkit-keyframes",
-        "-moz-keyframes",
-        "-ms-keyframes",
-        "-o-keyframes",
-    ]
-    .iter()
-    .any(|name| at_rule.name.raw.eq_ignore_ascii_case(name))
+/// Formats the diagnostic message for a duplicate keyframe selector.
+#[inline]
+#[must_use]
+pub fn rejected_message(selector: &str) -> String {
+    format!("Duplicate keyframe selector \"{selector}\"")
 }
 
+/// Returns `true` if `at_rule` is `@keyframes` or a vendor-prefixed `@-*-keyframes` at-rule
+/// (`/^(?:-\w+-)?keyframes$/i`).
+#[must_use]
+pub(super) fn is_keyframes(at_rule: &AtRule<'_>) -> bool {
+    let raw = at_rule.name.raw;
+    if raw.eq_ignore_ascii_case("keyframes") {
+        return true;
+    }
+    if raw.len() > "-keyframes".len() + 1 && raw.starts_with('-') {
+        let prefix_and_rest = &raw[1..];
+        if let Some(dash_pos) = prefix_and_rest.find('-') {
+            let vendor = &prefix_and_rest[..dash_pos];
+            let suffix = &prefix_and_rest[dash_pos + 1..];
+            return !vendor.is_empty()
+                && vendor
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && suffix.eq_ignore_ascii_case("keyframes");
+        }
+    }
+    false
+}
+
+/// Recursively walks all [`KeyframeBlock`] statements nested inside `block`.
 pub(super) fn walk_keyframe_blocks<'a>(
     block: &'a SimpleBlock<'a>,
     visit: &mut impl FnMut(&'a KeyframeBlock<'a>),
@@ -66,6 +106,9 @@ pub(super) fn walk_keyframe_blocks<'a>(
     }
 }
 
+/// Returns the source [`Span`] of a single [`KeyframeSelector`].
+#[inline]
+#[must_use]
 pub(super) fn selector_span(selector: &KeyframeSelector<'_>) -> Span {
     match selector {
         KeyframeSelector::Ident(name) => ident_span(name),
@@ -105,11 +148,7 @@ impl Rule for KeyframeBlockNoDuplicateSelectors {
                 let span = selector_span(selector);
                 let raw = ctx.slice(span);
                 if !seen.insert(raw.to_lowercase()) {
-                    ctx.report(
-                        self.name(),
-                        span,
-                        format!("Duplicate keyframe selector \"{raw}\""),
-                    );
+                    ctx.report(Self::NAME, span, rejected_message(raw));
                 }
             }
         });
@@ -118,13 +157,81 @@ impl Rule for KeyframeBlockNoDuplicateSelectors {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     const RULE_NAME: &str = "keyframe-block-no-duplicate-selectors";
 
-    fn duplicate(selector: &str) -> String {
-        format!("Duplicate keyframe selector \"{selector}\"")
+    #[test]
+    fn stylelint_suite() {
+        let pass = [
+            "@keyframes foo { 0% {} 100% {} }",
+            "@keyframes foo { from {} to {} }",
+            "@keyframes foo {\n\tfrom {}\n\t/* stylelint-disable-next-line keyframe-block-no-duplicate-selectors */\n\tfrom, /* stylelint-disable-next-line keyframe-block-no-duplicate-selectors */\n\tfrom,\n\t/* stylelint-disable-next-line keyframe-block-no-duplicate-selectors */\n\tfrom\n\t{}\n}",
+        ];
+
+        let fail = [
+            reject(
+                "@keyframes foo { from {} from {} }",
+                None,
+                rejected_message("from"),
+                (1, 26, 1, 30),
+            ),
+            reject(
+                "@keyframes foo { 0% {} 0% {} }",
+                None,
+                rejected_message("0%"),
+                (1, 24, 1, 26),
+            ),
+            reject(
+                "@keyframes foo { from {} FROM {} }",
+                None,
+                rejected_message("FROM"),
+                (1, 26, 1, 30),
+            ),
+            reject(
+                "@keyframes foo { from {} to {} to {} }",
+                None,
+                rejected_message("to"),
+                (1, 32, 1, 34),
+            ),
+            reject(
+                "@keyframes foo { 0% {} 0% {} 100% {} }",
+                None,
+                rejected_message("0%"),
+                (1, 24, 1, 26),
+            ),
+            reject(
+                "@-webkit-keyframes foo { 0% {} 0% {} 100% {} }",
+                None,
+                rejected_message("0%"),
+                (1, 32, 1, 34),
+            ),
+            reject(
+                "@-moz-keyframes foo { 0% {} 0% {} 100% {} }",
+                None,
+                rejected_message("0%"),
+                (1, 29, 1, 31),
+            ),
+            reject(
+                "@keyframes foo { 0% {} 0%, 100% {} }",
+                None,
+                rejected_message("0%"),
+                (1, 24, 1, 26),
+            ),
+            reject_warnings(
+                "@keyframes foo {\n\tfrom {}\n\t/* a comment */\n\tfrom, /* a comment */\n\tfrom,\n\t/* a comment */\n\tfrom\n\t{}\n}",
+                None,
+                vec![
+                    (rejected_message("from"), (4, 2, 4, 6)),
+                    (rejected_message("from"), (5, 2, 5, 6)),
+                    (rejected_message("from"), (7, 2, 7, 6)),
+                ],
+            ),
+        ];
+
+        Tester::new(RULE_NAME, json!(true), pass, fail).test();
     }
 
     #[test]
@@ -133,23 +240,31 @@ mod tests {
             "@keyframes foo { from {} 0% {} to {} 100% {} }",
             "@keyframes one { from {} } @keyframes two { FROM {} }",
         ];
+
         let fail = [
             reject_warnings(
                 "@keyframes foo {\n  from {}\n  /* before, { */\n  FROM /* after, } */, /* between, */\n  50%, from,\n  /* before */\n  from {}\n}",
                 None,
                 vec![
-                    (duplicate("FROM"), (4, 3, 4, 7)),
-                    (duplicate("from"), (5, 8, 5, 12)),
-                    (duplicate("from"), (7, 3, 7, 7)),
+                    (rejected_message("FROM"), (4, 3, 4, 7)),
+                    (rejected_message("from"), (5, 8, 5, 12)),
+                    (rejected_message("from"), (7, 3, 7, 7)),
                 ],
             ),
             reject(
                 "@-MS-KEYFRAMES foo {\n  0%, 0% {}\n}",
                 None,
-                duplicate("0%"),
+                rejected_message("0%"),
                 (2, 7, 2, 9),
             ),
+            reject(
+                "@-o-keyframes foo {\n  50% {}\n  50% {}\n}",
+                None,
+                rejected_message("50%"),
+                (3, 3, 3, 6),
+            ),
         ];
+
         Tester::new(RULE_NAME, json!(true), pass, fail).test();
     }
 
@@ -159,12 +274,14 @@ mod tests {
             "@keyframes foo { #{$bar} {} #{$bar} {} }",
             "@keyframes foo { from, #{$bar} {} from {} }",
         ];
+
         let fail = [reject(
             "@keyframes foo {\n  #{$bar} {}\n  @if $ok { from {} }\n  FROM {}\n}",
             None,
-            duplicate("FROM"),
+            rejected_message("FROM"),
             (4, 3, 4, 7),
         )];
+
         Tester::new(RULE_NAME, json!(true), pass, fail)
             .with_custom_syntax("postcss-scss")
             .test();

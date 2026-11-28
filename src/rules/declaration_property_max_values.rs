@@ -1,9 +1,7 @@
 //! Limits the number of values for a list of properties within declarations
 //! (`declaration-property-max-values`).
 //!
-//! This rule is a 1:1 behavioral port of Stylelint's official
-//! [`declaration-property-max-values`](https://stylelint.io/user-guide/rules/declaration-property-max-values/)
-//! rule.
+
 //!
 //! # Checked Constructs
 //!
@@ -14,11 +12,6 @@
 //!    and `string` nodes in the declaration value (matching `postcss-value-parser`).
 //!    Whitespace, comments (`/* ... */`), and dividers (`,`, `:`, `/`) are not
 //!    counted.
-//!
-//! # Configuration
-//!
-//! - **Primary option**: An object mapping property names or `/regex/` strings to
-//!   non-negative integer maximums (e.g., `{"border": 2, "/^margin/": 1}`).
 
 use oxc_css_parser::{Span, ast::Declaration};
 
