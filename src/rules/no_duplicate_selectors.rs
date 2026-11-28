@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use crate::{
     context::LintContext,
     rules::Rule,
@@ -16,6 +14,8 @@ use oxc_css_parser::{
     },
 };
 use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::fmt::Write as _;
 
 crate::define_stx_lint! {
     /// Report duplicate selectors within the same at-rule context.
@@ -87,7 +87,7 @@ fn normalize_raw(raw: &str) -> String {
                 && !matches!(ch, '_' | '-')
                 && (quote == 0 || ch == quote as char || ch == '\\')
             {
-                out.push_str(&format!("\\{:06x}", u32::from(ch)));
+                let _ = write!(out, "\\{:06x}", u32::from(ch));
             } else {
                 out.push(ch);
             }

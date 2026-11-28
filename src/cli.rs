@@ -460,7 +460,10 @@ fn lint(cli: Cli) -> CliResult<u8> {
     } else if let Some(max) = cli.max_warnings
         && warnings > max
     {
-        eprintln!("Max warnings exceeded: {warnings} found. {max} allowed");
+        let _ = writeln!(
+            std::io::stderr(),
+            "Max warnings exceeded: {warnings} found. {max} allowed"
+        );
         Ok(2)
     } else {
         Ok(0)
@@ -472,7 +475,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
         Ok(cli) => match lint(cli) {
             Ok(code) => code,
             Err((code, message)) => {
-                eprintln!("{message}");
+                let _ = writeln!(std::io::stderr(), "{message}");
                 code
             }
         },

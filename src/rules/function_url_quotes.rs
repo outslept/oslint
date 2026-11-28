@@ -187,11 +187,10 @@ impl Rule for FunctionUrlQuotes {
 
     fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
         let raw = ctx.slice(at_rule.span);
-        if let Some((offset, params)) = at_rule_params_slice(raw) {
-            if contains_ascii_case_insensitive(params, b"url(") {
+        if let Some((offset, params)) = at_rule_params_slice(raw)
+            && contains_ascii_case_insensitive(params, b"url(") {
                 self.check_source(params, at_rule.span.start + offset as u32, ctx);
             }
-        }
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {

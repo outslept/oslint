@@ -435,7 +435,7 @@ mod tests {
         Tester::new(
             AtRuleAllowedList::NAME,
             json!(["keyframes", "import"]),
-            &[
+            [
                 "/* @media screen {} */",
                 "a { content: \"@media screen {}\"; }",
                 "/* 日本語コメント */ @keyframes fade { from { opacity: 0; } to { opacity: 1; } }",
@@ -466,7 +466,7 @@ mod tests {
         Tester::new(
             AtRuleAllowedList::NAME,
             json!(["keyframes"]),
-            &[
+            [
                 "@#{$var} {}",
                 "@prefix-#{$var} {}",
                 "@#{$var}-suffix {}",
@@ -493,7 +493,7 @@ mod tests {
         Tester::new(
             AtRuleAllowedList::NAME,
             json!(["keyframes"]),
-            &[
+            [
                 "@var: 10px;\na { width: @var; }",
                 "@detached-ruleset: { background: red; };\n.top { @detached-ruleset(); }",
                 "@{var} {}",

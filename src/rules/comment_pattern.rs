@@ -66,8 +66,7 @@ fn compile_pattern(s: &str) -> Option<Regex> {
         if flags
             .bytes()
             .all(|b| matches!(b, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
-        {
-            if let Ok(re) = RegexBuilder::new(pattern)
+            && let Ok(re) = RegexBuilder::new(pattern)
                 .case_insensitive(flags.contains('i'))
                 .multi_line(flags.contains('m'))
                 .dot_matches_new_line(flags.contains('s'))
@@ -75,7 +74,6 @@ fn compile_pattern(s: &str) -> Option<Regex> {
             {
                 return Some(re);
             }
-        }
     }
     Regex::new(s).ok()
 }

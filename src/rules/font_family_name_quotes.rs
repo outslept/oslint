@@ -488,7 +488,7 @@ mod tests {
         Tester::new(
             "font-family-name-quotes",
             json!("always-unless-keyword"),
-            &pass,
+            pass,
             &fail,
         )
         .test();
@@ -625,7 +625,7 @@ mod tests {
         Tester::new(
             "font-family-name-quotes",
             json!("always-where-recommended"),
-            &pass,
+            pass,
             &fail,
         )
         .test();
@@ -732,7 +732,7 @@ mod tests {
         Tester::new(
             "font-family-name-quotes",
             json!("always-where-required"),
-            &pass,
+            pass,
             &fail,
         )
         .test();
@@ -1134,7 +1134,7 @@ mod tests {
         Tester::new(
             "font-family-name-quotes",
             json!("always-where-required"),
-            &required_pass,
+            required_pass,
             &required_fail[..1],
         )
         .with_fix(true)
@@ -1149,7 +1149,7 @@ mod tests {
         Tester::new(
             "font-family-name-quotes",
             json!("always-where-required"),
-            &required_keep_quotes,
+            required_keep_quotes,
             [],
         )
         .test();
@@ -1175,7 +1175,7 @@ mod tests {
         Tester::new(
             "font-family-name-quotes",
             json!("always-where-recommended"),
-            &rec_pass,
+            rec_pass,
             &rec_fail,
         )
         .with_fix(true)

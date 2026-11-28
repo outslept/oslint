@@ -285,7 +285,7 @@ mod tests {
                 ],
             ),
         ];
-        Tester::new(RULE, json!(true), &[], &fail)
+        Tester::new(RULE, json!(true), [], &fail)
             .with_fix(true)
             .test();
     }

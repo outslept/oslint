@@ -271,7 +271,7 @@ mod tests {
         Tester::new(
             "media-feature-name-unit-allowed-list",
             json!({"min-width": "em", "/width/": "px"}),
-            &["@media (min-width: 50em) {}", "@media (max-width: 50px) {}"],
+            ["@media (min-width: 50em) {}", "@media (max-width: 50px) {}"],
             &[reject(
                 "@media (min-width: 50px) {}",
                 None,

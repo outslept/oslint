@@ -299,7 +299,7 @@ mod tests {
         Tester::new(
             "media-feature-name-allowed-list",
             json!("/^max-width$/i"),
-            &["@media (MaX-wIdTh: 50em) { }"],
+            ["@media (MaX-wIdTh: 50em) { }"],
             &[reject(
                 "@media (min-width: 50em) { }",
                 None,

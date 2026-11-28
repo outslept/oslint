@@ -49,7 +49,7 @@ impl CustomMediaPattern {
     pub fn from_config(primary: &Value, _secondary: Option<&Map<String, Value>>) -> Option<Self> {
         let raw_pattern = primary.as_str()?.to_string();
         let regex = compile_pattern(&raw_pattern)?;
-        let param_regex = Regex::new(r"(?-u:^--(\S+)\b)").ok()?;
+        let param_regex = Regex::new(r"^--(\S+)(?-u:\b)").ok()?;
         Some(Self {
             regex,
             raw_pattern,

@@ -329,9 +329,10 @@ fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
             let args = if func_name.eq_ignore_ascii_case("url") {
                 let inner = &s[open_paren + 1..inner_end];
                 let trimmed_inner = trim_whitespace_and_comments(inner);
-                if trimmed_inner.starts_with('"') || trimmed_inner.starts_with('\'') {
-                    Vec::new()
-                } else if trimmed_inner.is_empty() {
+                if trimmed_inner.is_empty()
+                    || trimmed_inner.starts_with('"')
+                    || trimmed_inner.starts_with('\'')
+                {
                     Vec::new()
                 } else {
                     let offset_in_inner = trimmed_inner.as_ptr() as usize - inner.as_ptr() as usize;

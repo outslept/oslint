@@ -604,7 +604,7 @@ mod tests {
         Tester::new(
             AtRuleDescriptorNoUnknown::NAME,
             json!(true),
-            &[
+            [
                 "@font-face {\n  $family: 'Inter';\n  // unknown: 0;\n  font-family: $family;\n}",
                 "@font-face { #{$prop}: normal; }",
             ],

@@ -494,17 +494,17 @@ mod tests {
             reject_message(
                 "@media (min-width: 10foo) {}",
                 None,
-                &rejected_message("min-width", "10foo"),
+                rejected_message("min-width", "10foo"),
             ),
             reject_message(
                 "@media (prefers-color-scheme: foo) {}",
                 None,
-                &rejected_message("prefers-color-scheme", "foo"),
+                rejected_message("prefers-color-scheme", "foo"),
             ),
             reject_message(
                 "@media (orientation: sideways) {}",
                 None,
-                &rejected_message("orientation", "sideways"),
+                rejected_message("orientation", "sideways"),
             ),
         ];
 

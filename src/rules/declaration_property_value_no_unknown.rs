@@ -76,12 +76,14 @@ pub fn rejected_message(
     var_functions: &[&str],
     syntax: Option<&str>,
 ) -> String {
-    let mut message = format!("Unknown value \"{value}\" for property \"{property}\"");
-    if let Some(syntax) = syntax.filter(|s| !s.is_empty()) {
-        message.push_str(&format!(", registered as \"{syntax}\""));
+    use std::fmt::Write as _;
+
+    let mut message = format!("Unexpected unknown value \"{value}\" for property \"{property}\"");
+    if let Some(syntax) = syntax {
+        let _ = write!(message, ", registered as \"{syntax}\"");
     }
     if !var_functions.is_empty() {
-        message.push_str(&format!(", via \"{}\"", var_functions.join(", ")));
+        let _ = write!(message, ", via \"{}\"", var_functions.join(", "));
     }
     message
 }
@@ -1518,11 +1520,7 @@ fn check_var_substitutions<'a>(
                 .filter(|s| s.start >= start && s.end <= end)
                 .cloned()
                 .collect();
-            let rep_map = if is_custom_property(prop) && subs_in_range.len() == 1 {
-                Some(&custom_props.represented_syntaxes)
-            } else {
-                Some(&custom_props.represented_syntaxes)
-            };
+            let rep_map = Some(&custom_props.represented_syntaxes);
             let unknown_val = get_substituted_value(value, &subs_in_range, start, end, rep_map);
             let var_fns: Vec<&'a str> = subs_in_range
                 .iter()

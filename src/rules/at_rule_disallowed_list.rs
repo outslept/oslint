@@ -280,11 +280,7 @@ fn is_standard_at_rule_after_name(bytes: &[u8], name_end: usize) -> bool {
     // 1. `if (!atRule.nodes && atRule.params === '') return false;` (e.g. `@content;`)
     // 2. `if (!atRule.nodes && atRule.raws.afterName === '' && atRule.params[0] === '(') return false;`
     //    (e.g. Less detached ruleset call `@detached-ruleset();`)
-    if !has_block && (!has_params || has_immediate_paren) {
-        return false;
-    }
-
-    true
+    !(!has_block && (!has_params || has_immediate_paren))
 }
 
 /// Skips past the closing `}` of an SCSS `#{...}` interpolation block.

@@ -320,8 +320,8 @@ fn parse_plain_or_range_feature<'a>(tokens: &'a [ValueToken<'a>]) -> Option<Pars
         });
     }
 
-    match ops.as_slice() {
-        &[(op_start, op_end, op)] => {
+    match *ops.as_slice() {
+        [(op_start, op_end, op)] => {
             let left = &tokens[..op_start];
             let right = &tokens[op_end..];
             let exact_operator = op == "=";
@@ -345,7 +345,7 @@ fn parse_plain_or_range_feature<'a>(tokens: &'a [ValueToken<'a>]) -> Option<Pars
             }
             None
         }
-        &[(op1_start, op1_end, op1), (op2_start, op2_end, op2)] => {
+        [(op1_start, op1_end, op1), (op2_start, op2_end, op2)] => {
             let same_dir = (matches!(op1, "<" | "<=") && matches!(op2, "<" | "<="))
                 || (matches!(op1, ">" | ">=") && matches!(op2, ">" | ">="));
             if !same_dir {
@@ -579,8 +579,8 @@ mod tests {
         ];
 
         let fail = vec![
-            reject_message("@media (width = 1px) {}", None, &expected_message("prefix")),
-            reject_message("@media (1px = width) {}", None, &expected_message("prefix")),
+            reject_message("@media (width = 1px) {}", None, expected_message("prefix")),
+            reject_message("@media (1px = width) {}", None, expected_message("prefix")),
             reject(
                 "@media (min-width: 1px) {}",
                 "@media (width >= 1px) {}",
@@ -722,7 +722,7 @@ mod tests {
             reject_message(
                 "@media (max-width:1px) {}",
                 "@media (width <=1px) {}",
-                &expected_message("context"),
+                expected_message("context"),
             ),
             // Function values (`calc(...)`) inside media features are checked and fixed
             reject(

@@ -267,29 +267,29 @@ mod tests {
             "a { b { @include foo; } }",
         ];
         let fail = vec![
-            reject("a { b { c { top: 0; }}}", None, &expected(1), (1, 9, 1, 22)),
+            reject("a { b { c { top: 0; }}}", None, expected(1), (1, 9, 1, 22)),
             reject(
                 "@media print { a { b { c { top: 0; }}}}",
                 None,
-                &expected(1),
+                expected(1),
                 (1, 24, 1, 37),
             ),
             reject(
                 "a { top: 0; b { top: 0; c { top: 0; }}}",
                 None,
-                &expected(1),
+                expected(1),
                 (1, 25, 1, 38),
             ),
             reject(
                 "a { b { top: 0; c { top: 0; }} top: 0; }",
                 None,
-                &expected(1),
+                expected(1),
                 (1, 17, 1, 30),
             ),
             reject(
                 "a { @nest b { c { top: 0; }}}",
                 None,
-                &expected(1),
+                expected(1),
                 (1, 15, 1, 28),
             ),
         ];
@@ -307,7 +307,7 @@ mod tests {
         let fail = vec![reject_message(
             "a { b { c { d { e { top: 0; }}}}}",
             None,
-            &expected(3),
+            expected(3),
         )];
         Tester::new("max-nesting-depth", json!([3]), &pass, &fail).test();
     }
@@ -320,16 +320,16 @@ mod tests {
             "a { @nest b { c { top: 0; }}}",
         ];
         let fail = vec![
-            reject_message("a { b { c { top: 0; }}}", None, &expected(1)),
+            reject_message("a { b { c { top: 0; }}}", None, expected(1)),
             reject_message(
                 "a { @media print { b { c { top: 0; }}}}",
                 None,
-                &expected(1),
+                expected(1),
             ),
             reject_message(
                 "a { @nest b { @nest c { top: 0; @nest d { bottom: 0; }}}}",
                 None,
-                &expected(1),
+                expected(1),
             ),
         ];
         Tester::new(
@@ -354,19 +354,19 @@ mod tests {
             "a { b { &:hover, &:focus { top: 0; }}}",
         ];
         let fail = vec![
-            reject_message("a { b { c { top: 0; }}}", None, &expected(1)),
-            reject_message("a { &:hover { b { c { top: 0; }}}}", None, &expected(1)),
+            reject_message("a { b { c { top: 0; }}}", None, expected(1)),
+            reject_message("a { &:hover { b { c { top: 0; }}}}", None, expected(1)),
             reject_message(
                 "a { b { &:hover { &:focus { &:otherone { c { top: 0; }}}}}}",
                 None,
-                &expected(1),
+                expected(1),
             ),
             reject_message(
                 "a { b { &::selection { color: #64FFDA; }}}",
                 None,
-                &expected(1),
+                expected(1),
             ),
-            reject_message("a { b { &:hover, c { top: 0; }}}", None, &expected(1)),
+            reject_message("a { b { &:hover, c { top: 0; }}}", None, expected(1)),
         ];
         Tester::new(
             "max-nesting-depth",
@@ -384,13 +384,13 @@ mod tests {
             "a { &:hover, &:--custom-pseudo { b { top: 0; } } }",
         ];
         let fail = vec![
-            reject_message("a { &:visited { b { top: 0; } } }", None, &expected(1)),
+            reject_message("a { &:visited { b { top: 0; } } }", None, expected(1)),
             reject_message(
                 "a { &:--custom-pseudo, &:visited { b { top: 0; } } }",
                 None,
-                &expected(1),
+                expected(1),
             ),
-            reject_message("a { &:hover, b { c { top: 0; } } }", None, &expected(1)),
+            reject_message("a { &:hover, b { c { top: 0; } } }", None, expected(1)),
         ];
         Tester::new(
             "max-nesting-depth",
@@ -410,13 +410,13 @@ mod tests {
             "a { @my-other-at-rule print { b { c { top: 0; }}}}",
         ];
         let fail = vec![
-            reject_message("a { @import print { b { top: 0; }}}", None, &expected(1)),
+            reject_message("a { @import print { b { top: 0; }}}", None, expected(1)),
             reject_message(
                 "a { @my_at_rule print { b { top: 0; }}}",
                 None,
-                &expected(1),
+                expected(1),
             ),
-            reject_message("a { b { c { top: 0; }}}", None, &expected(1)),
+            reject_message("a { b { c { top: 0; }}}", None, expected(1)),
         ];
         Tester::new(
             "max-nesting-depth",
@@ -433,7 +433,7 @@ mod tests {
         let fail = vec![reject_message(
             "a { @my_at_rule print { b { top: 0; }}}",
             None,
-            &expected(1),
+            expected(1),
         )];
         Tester::new(
             "max-nesting-depth",
@@ -456,28 +456,28 @@ mod tests {
             "a { b { .my-selector, .some-sel { top: 0; }}}",
         ];
         let fail = vec![
-            reject_message("a { b { .my-selector c { top: 0; }}}", None, &expected(1)),
-            reject_message("a { b { c { top: 0; }}}", None, &expected(1)),
+            reject_message("a { b { .my-selector c { top: 0; }}}", None, expected(1)),
+            reject_message("a { b { c { top: 0; }}}", None, expected(1)),
             reject_message(
                 "a { .my-selector { b { c { top: 0; }}}}",
                 None,
-                &expected(1),
+                expected(1),
             ),
             reject_message(
                 "a { b { .some-sel { .my-selector { .some-selector { c { top: 0; }}}}}}",
                 None,
-                &expected(1),
+                expected(1),
             ),
             reject_message(
                 "a { b { .not-ignore-selector { color: #64FFDA; }}}",
                 None,
-                &expected(1),
+                expected(1),
             ),
-            reject_message("a { b { .my-selector, c { top: 0; }}}", None, &expected(1)),
+            reject_message("a { b { .my-selector, c { top: 0; }}}", None, expected(1)),
             reject(
                 ".foo {\n\t.baz {\n\t\t.my-selector {\n\t\t\topacity: 0.4;\n\t\t}\n\t\t.bar {\n\t\t\tcolor: red;\n\t\t}\n\t}\n}",
                 None,
-                &expected(1),
+                expected(1),
                 (6, 3, 8, 4),
             ),
         ];
@@ -509,13 +509,13 @@ mod tests {
         let fail = vec![reject(
             "a {\n\tcolor: red;\n\t& { color: blue; }\n\tb {\n\t\tcolor: gray;\n\t\t& { color: white; }\n\t\t&, &:hover { color: purple; }\n\t}\n}",
             None,
-            &expected(1),
+            expected(1),
             (7, 3, 7, 32),
         )];
         Tester::new(
             "max-nesting-depth",
             json!([1, { "ignoreRules": ["&"] }]),
-            &[],
+            [],
             &fail,
         )
         .test();
@@ -551,17 +551,17 @@ mod tests {
         Tester::new(
             "max-nesting-depth",
             json!([1, { "ignorePseudoClasses": ["hover"] }]),
-            &[],
+            [],
             &[
-                reject_message("a { &:hover { b { c {} } } }", None, &expected(1)),
+                reject_message("a { &:hover { b { c {} } } }", None, expected(1)),
                 // Non-`&:` pseudo-classes and compound/complex selectors are not exempt.
-                reject_message("a { :hover { b { top: 0; } } }", None, &expected(1)),
-                reject_message("a { b:hover { c { top: 0; } } }", None, &expected(1)),
-                reject_message("a { &:hover c { b { top: 0; } } }", None, &expected(1)),
+                reject_message("a { :hover { b { top: 0; } } }", None, expected(1)),
+                reject_message("a { b:hover { c { top: 0; } } }", None, expected(1)),
+                reject_message("a { &:hover c { b { top: 0; } } }", None, expected(1)),
                 reject_message(
                     "a { &:visited:hover { b { top: 0; } } }",
                     None,
-                    &expected(1),
+                    expected(1),
                 ),
             ],
         )
@@ -571,11 +571,11 @@ mod tests {
         Tester::new(
             "max-nesting-depth",
             json!([1, { "ignore": ["blockless-at-rules"] }]),
-            &["@media print { a { b { top: 0; } } }"],
+            ["@media print { a { b { top: 0; } } }"],
             &[reject_message(
                 "@media print { a { b { c { top: 0; } } } }",
                 None,
-                &expected(1),
+                expected(1),
             )],
         )
         .test();
@@ -584,11 +584,11 @@ mod tests {
         Tester::new(
             "max-nesting-depth",
             json!([1, { "ignoreRules": [".my-selector"] }]),
-            &[".my-selector { a { top: 0; } }"],
+            [".my-selector { a { top: 0; } }"],
             &[reject_message(
                 ".my-selector { a { b { top: 0; } } }",
                 None,
-                &expected(1),
+                expected(1),
             )],
         )
         .test();

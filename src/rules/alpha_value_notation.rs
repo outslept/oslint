@@ -912,7 +912,7 @@ mod tests {
         Tester::new(
             AlphaValueNotation::NAME,
             json!("number"),
-            &[],
+            [],
             [
                 reject_edit(
                     "a { opacity: 10% }",
@@ -960,7 +960,7 @@ mod tests {
         Tester::new(
             AlphaValueNotation::NAME,
             json!("percentage"),
-            &[],
+            [],
             [
                 reject_edit(
                     "a { opacity: 0.1 }",

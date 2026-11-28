@@ -447,15 +447,14 @@ impl Rule for HueDegreeNotation {
 
                             // Skip `url(...)` arguments completely so `//` inside unquoted URLs
                             // is never mistaken for a single-line comment.
-                            if lower == "url" {
-                                if let Some(close_paren) = find_matching_paren(source, open_paren) {
+                            if lower == "url"
+                                && let Some(close_paren) = find_matching_paren(source, open_paren) {
                                     i = close_paren + 1;
                                     continue;
                                 }
-                            }
 
-                            if matches!(lower.as_str(), "hsl" | "hsla" | "hwb" | "lch" | "oklch") {
-                                if let Some(close_paren) = find_matching_paren(source, open_paren) {
+                            if matches!(lower.as_str(), "hsl" | "hsla" | "hwb" | "lch" | "oklch")
+                                && let Some(close_paren) = find_matching_paren(source, open_paren) {
                                     self.check_color_function(
                                         &lower,
                                         source,
@@ -464,7 +463,6 @@ impl Rule for HueDegreeNotation {
                                         ctx,
                                     );
                                 }
-                            }
                         }
 
                         // Advance just past `(` so nested color functions are visited in pre-order.

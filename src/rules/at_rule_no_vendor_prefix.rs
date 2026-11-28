@@ -261,11 +261,7 @@ fn is_standard_at_rule_after_name(bytes: &[u8], name_end: usize) -> bool {
     // In Stylelint's `isStandardSyntaxAtRule`:
     // 1. `if (!atRule.nodes && atRule.params === '') return false;`
     // 2. `if (!atRule.nodes && atRule.raws.afterName === '' && atRule.params[0] === '(') return false;`
-    if !has_block && (!has_params || has_immediate_paren) {
-        return false;
-    }
-
-    true
+    !(!has_block && (!has_params || has_immediate_paren))
 }
 
 /// Returns the length in bytes of the vendor prefix if `name` is an autoprefixable

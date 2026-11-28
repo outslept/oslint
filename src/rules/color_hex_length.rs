@@ -575,7 +575,7 @@ mod tests {
         Tester::new(
             NAME,
             json!(["short"]),
-            &["a { border-#$side: 0; }", "a { box-sizing: #$type-box; }"],
+            ["a { border-#$side: 0; }", "a { box-sizing: #$type-box; }"],
             &[],
         )
         .with_custom_syntax("postcss-scss")
@@ -660,7 +660,7 @@ mod tests {
         Tester::new(
             NAME,
             json!(["long"]),
-            &["a { border-#$side: 0; }", "a { box-sizing: #$type-box; }"],
+            ["a { border-#$side: 0; }", "a { box-sizing: #$type-box; }"],
             &[],
         )
         .with_custom_syntax("postcss-scss")
