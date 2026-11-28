@@ -189,12 +189,6 @@ pub fn build_rules(config: &Config) -> Vec<ConfiguredRule> {
             "declaration-block-no-shorthand-property-overrides" => Some(Box::new(
                 declaration_block_no_shorthand_property_overrides::DeclarationBlockNoShorthandPropertyOverrides,
             )),
-            "declaration-block-single-line-max-declarations" => {
-                let max = setting.primary.as_u64().unwrap_or(1) as usize;
-                Some(Box::new(
-                    declaration_block_single_line_max_declarations::DeclarationBlockSingleLineMaxDeclarations { max },
-                ))
-            }
             "declaration-empty-line-before" => Some(Box::new(
                 declaration_empty_line_before::DeclarationEmptyLineBefore::from_setting(setting),
             )),

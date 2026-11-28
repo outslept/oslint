@@ -1,3 +1,17 @@
+//! Disallows duplicate properties within declaration blocks (`declaration-block-no-duplicate-properties`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declaration blocks (`eachDeclarationBlock`)**: Checks all direct child
+//!    declarations of each declaration block in pre-order.
+//! 2. **Case-insensitive standard properties**: Compares standard CSS property
+//!    names case-insensitively while skipping custom properties (`--*`),
+//!    non-standard preprocessor properties (`$scss`, `@less`, interpolations),
+//!    and `src` (commonly duplicated in `@font-face`).
+//! 3. **Autofix & `!important` precedence**: Removes the overridden duplicate
+//!    declaration, keeping the later declaration unless an earlier declaration
+//!    has `!important` and the later one does not.
+
 use oxc_css_parser::Span;
 use oxc_css_parser::ast::Stylesheet;
 use regex::{Regex, RegexBuilder};
@@ -6,34 +20,45 @@ use serde_json::{Map, Value};
 use crate::context::{Fix, LintContext};
 use crate::rules::Rule;
 
+/// Matcher for the `ignoreProperties` secondary option.
 #[derive(Debug)]
 enum IgnoreMatcher {
+    /// Case-insensitive property name match.
     Exact(String),
+    /// Regular expression match.
     Regex(Regex),
 }
 
 impl IgnoreMatcher {
+    /// Parses a string or `/pattern/flags` literal into an [`IgnoreMatcher`].
+    #[must_use]
     fn from_str(s: &str) -> Option<Self> {
-        if s.starts_with('/')
-            && s.len() >= 2
-            && let Some(last_slash) = s.rfind('/')
-            && last_slash > 0
+        if let Some(rest) = s.strip_prefix('/')
+            && let Some(rel_last_slash) = rest.rfind('/')
         {
-            let pattern = &s[1..last_slash];
-            let flags = &s[last_slash + 1..];
-            let mut builder = RegexBuilder::new(pattern);
-            if flags.contains('i') {
-                builder.case_insensitive(true);
+            let pattern = &rest[..rel_last_slash];
+            let flags = &rest[rel_last_slash + 1..];
+            if flags
+                .bytes()
+                .all(|b| matches!(b, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
+            {
+                let mut builder = RegexBuilder::new(pattern);
+                builder.case_insensitive(flags.contains('i'));
+                builder.multi_line(flags.contains('m'));
+                builder.dot_matches_new_line(flags.contains('s'));
+                return builder.build().ok().map(Self::Regex);
             }
-            return builder.build().ok().map(IgnoreMatcher::Regex);
         }
-        Some(IgnoreMatcher::Exact(s.to_string()))
+        Some(Self::Exact(s.to_string()))
     }
 
+    /// Returns `true` if `prop` matches this ignore pattern.
+    #[inline]
+    #[must_use]
     fn matches(&self, prop: &str) -> bool {
         match self {
-            IgnoreMatcher::Exact(s) => s.eq_ignore_ascii_case(prop),
-            IgnoreMatcher::Regex(re) => re.is_match(prop),
+            Self::Exact(s) => s.eq_ignore_ascii_case(prop),
+            Self::Regex(re) => re.is_match(prop),
         }
     }
 }
@@ -61,7 +86,7 @@ crate::define_stx_lint! {
     /// ```css
     /// a { color: red; color: blue; } /* fixes to color: blue */
     /// ```
-    "declaration-block-no-duplicate-properties", suspicious, fix = fix, recommended = true;
+    "declaration-block-no-duplicate-properties", suspicious, fix = fix, recommended = true, short_description = "Disallow duplicate properties within declaration blocks";
     #[derive(Debug, Default)]
     pub struct DeclarationBlockNoDuplicateProperties {
         ignore_duplicates: bool,
@@ -73,11 +98,12 @@ crate::define_stx_lint! {
 }
 
 impl DeclarationBlockNoDuplicateProperties {
+    /// Constructs the rule from the primary and secondary configuration options.
+    #[must_use]
     pub fn from_config(primary: &Value, secondary: Option<&Map<String, Value>>) -> Option<Self> {
-        if primary.as_bool() == Some(false) {
+        if primary.as_bool() != Some(true) {
             return None;
         }
-
         let mut rule = Self::default();
         if let Some(sec) = secondary {
             rule.ignore_duplicates = has_option(sec, "ignore", "consecutive-duplicates");
@@ -96,7 +122,6 @@ impl DeclarationBlockNoDuplicateProperties {
                 "ignore",
                 "consecutive-duplicates-with-same-prefixless-values",
             );
-
             if let Some(ig) = sec.get("ignoreProperties") {
                 match ig {
                     Value::String(s) => {
@@ -117,15 +142,19 @@ impl DeclarationBlockNoDuplicateProperties {
                 }
             }
         }
-
         Some(rule)
     }
 
+    /// Returns `true` if `prop` matches any pattern in `ignoreProperties`.
+    #[inline]
+    #[must_use]
     fn is_ignored_property(&self, prop: &str) -> bool {
         self.ignore_properties.iter().any(|m| m.matches(prop))
     }
 }
 
+/// Checks whether a secondary option `key` contains `needle`.
+#[must_use]
 fn has_option(sec: &Map<String, Value>, key: &str, needle: &str) -> bool {
     match sec.get(key) {
         Some(Value::String(s)) => s == needle,
@@ -134,18 +163,29 @@ fn has_option(sec: &Map<String, Value>, key: &str, needle: &str) -> bool {
     }
 }
 
+/// Formats the diagnostic message when a duplicate property is found.
+#[must_use]
 pub fn rejected_message(property: &str) -> String {
     format!("Duplicate property \"{property}\"")
 }
 
+/// Mirrors Stylelint's `isStandardSyntaxProperty`.
+#[inline]
+#[must_use]
 fn is_standard_syntax_property(prop: &str) -> bool {
     !prop.starts_with('$')
         && !prop.starts_with('@')
+        && !prop.ends_with('+')
+        && !prop.ends_with("+_")
         && !prop.contains("#{")
         && !prop.contains("@{")
         && !prop.contains("$(")
+        && !prop.contains("${")
 }
 
+/// Mirrors Stylelint's `isStandardSyntaxValue`.
+#[inline]
+#[must_use]
 fn is_standard_syntax_value(val: &str) -> bool {
     !val.starts_with('$')
         && !val.starts_with('@')
@@ -154,6 +194,9 @@ fn is_standard_syntax_value(val: &str) -> bool {
         && !val.contains("@{")
 }
 
+/// Strips a leading vendor prefix (`-webkit-`, `-moz-`, etc.) from `s`, if present.
+#[inline]
+#[must_use]
 fn vendor_unprefixed(s: &str) -> &str {
     let bytes = s.as_bytes();
     if bytes.first() == Some(&b'-') {
@@ -168,6 +211,19 @@ fn vendor_unprefixed(s: &str) -> &str {
     s
 }
 
+/// Advances past a backslash escape sequence in `s` starting at byte index `i`,
+/// respecting UTF-8 character boundaries.
+#[inline]
+#[must_use]
+fn skip_escape(s: &str, i: usize) -> usize {
+    if i + 1 >= s.len() {
+        s.len()
+    } else {
+        i + 1 + s[i + 1..].chars().next().map_or(1, char::len_utf8)
+    }
+}
+
+/// Properties in Stylelint's `colorProperties` reference set.
 const COLOR_PROPERTIES: &[&str] = &[
     "color",
     "background-color",
@@ -196,12 +252,15 @@ const COLOR_PROPERTIES: &[&str] = &[
     "lighting-color",
 ];
 
+#[inline]
+#[must_use]
 fn is_color_property(prop: &str) -> bool {
     COLOR_PROPERTIES
         .iter()
         .any(|p| p.eq_ignore_ascii_case(prop))
 }
 
+/// Named color keywords in Stylelint's `namedColorsKeywords` reference set.
 const NAMED_COLORS: &[&str] = &[
     "aliceblue",
     "antiquewhite",
@@ -355,31 +414,39 @@ const NAMED_COLORS: &[&str] = &[
     "yellowgreen",
 ];
 
+#[inline]
+#[must_use]
 fn is_named_color(ident: &str) -> bool {
     NAMED_COLORS.iter().any(|c| c.eq_ignore_ascii_case(ident))
 }
 
+/// AST node representation of a CSS value for syntax comparison (`css-tree` `context: 'value'`).
 #[derive(Debug, Clone)]
-enum CssValNode {
-    Identifier(String),
-    Dimension(String),
+enum CssValNode<'a> {
+    Identifier(&'a str),
+    Dimension(&'a str),
     Percentage,
     Number,
     StringLit,
     Hash,
     Url,
     Operator(char),
-    Function(String, Vec<CssValNode>),
-    Parentheses(Vec<CssValNode>),
+    Function(&'a str, Vec<CssValNode<'a>>),
+    Parentheses(Vec<CssValNode<'a>>),
 }
 
-fn skip_parens(bytes: &[u8], mut i: usize) -> usize {
+/// Advances from an opening `(` at `i` to the byte index immediately following
+/// its matching `)`, skipping escapes, strings, and comments.
+#[must_use]
+fn skip_parens(s: &str, mut i: usize) -> usize {
+    let bytes = s.as_bytes();
     let len = bytes.len();
     let mut depth = 0usize;
+
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
-            i += 2;
+            i = skip_escape(s, i);
             continue;
         }
         if b == b'"' || b == b'\'' {
@@ -387,7 +454,7 @@ fn skip_parens(bytes: &[u8], mut i: usize) -> usize {
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' {
-                    i += 2;
+                    i = skip_escape(s, i);
                     continue;
                 }
                 if bytes[i] == quote {
@@ -417,10 +484,13 @@ fn skip_parens(bytes: &[u8], mut i: usize) -> usize {
         }
         i += 1;
     }
+
     i.min(len)
 }
 
-fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
+/// Parses a CSS value string into [`CssValNode`]s, returning `None` if invalid.
+#[must_use]
+fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode<'_>>> {
     let bytes = s.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -428,12 +498,10 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
 
     while i < len {
         let b = bytes[i];
-
         if b.is_ascii_whitespace() {
             i += 1;
             continue;
         }
-
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             i += 2;
             while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
@@ -442,13 +510,12 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
             i = (i + 2).min(len);
             continue;
         }
-
         if b == b'"' || b == b'\'' {
             let quote = b;
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' {
-                    i += 2;
+                    i = skip_escape(s, i);
                     continue;
                 }
                 if bytes[i] == quote {
@@ -460,7 +527,6 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
             out.push(CssValNode::StringLit);
             continue;
         }
-
         if b == b'#' {
             i += 1;
             while i < len
@@ -471,9 +537,8 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
             out.push(CssValNode::Hash);
             continue;
         }
-
         if b == b'(' {
-            let close = skip_parens(bytes, i);
+            let close = skip_parens(s, i);
             let inner_end = if close > i + 1 && bytes[close - 1] == b')' {
                 close - 1
             } else {
@@ -484,13 +549,11 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
             i = close;
             continue;
         }
-
         if b == b'+' || b == b'*' || b == b'/' || b == b',' {
             out.push(CssValNode::Operator(b as char));
             i += 1;
             continue;
         }
-
         // Number, Dimension, or Percentage
         if b.is_ascii_digit()
             || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit())
@@ -519,19 +582,17 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
                 while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
                     i += 1;
                 }
-                out.push(CssValNode::Dimension(s[unit_start..i].to_string()));
+                out.push(CssValNode::Dimension(&s[unit_start..i]));
             } else {
                 out.push(CssValNode::Number);
             }
             continue;
         }
-
         if b == b'-' && (i + 1 >= len || bytes[i + 1].is_ascii_whitespace()) {
             out.push(CssValNode::Operator('-'));
             i += 1;
             continue;
         }
-
         // Identifier or Function
         let start = i;
         while i < len {
@@ -542,14 +603,12 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
                 break;
             }
         }
-
         if i == start {
             return None;
         }
-
         let name = &s[start..i];
         if i < len && bytes[i] == b'(' {
-            let close = skip_parens(bytes, i);
+            let close = skip_parens(s, i);
             let inner_end = if close > i + 1 && bytes[close - 1] == b')' {
                 close - 1
             } else {
@@ -559,23 +618,28 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode>> {
                 out.push(CssValNode::Url);
             } else {
                 let children = parse_css_value_nodes(&s[i + 1..inner_end])?;
-                out.push(CssValNode::Function(name.to_string(), children));
+                out.push(CssValNode::Function(name, children));
             }
             i = close;
         } else {
-            out.push(CssValNode::Identifier(name.to_string()));
+            out.push(CssValNode::Identifier(name));
         }
     }
 
     Some(out)
 }
 
-fn is_equal_value_nodes(nodes1: &[CssValNode], nodes2: &[CssValNode], property: &str) -> bool {
+/// Compares two parsed CSS value node lists for syntactic equivalence (`isEqualValueNodes`).
+#[must_use]
+fn is_equal_value_nodes(
+    nodes1: &[CssValNode<'_>],
+    nodes2: &[CssValNode<'_>],
+    property: &str,
+) -> bool {
     if nodes1.len() != nodes2.len() {
         return false;
     }
     let is_color_prop = is_color_property(property);
-
     for (n1, n2) in nodes1.iter().zip(nodes2.iter()) {
         match (n1, n2) {
             (CssValNode::Identifier(name1), CssValNode::Identifier(name2)) => {
@@ -617,10 +681,11 @@ fn is_equal_value_nodes(nodes1: &[CssValNode], nodes2: &[CssValNode], property: 
             _ => return false,
         }
     }
-
     true
 }
 
+/// Mirrors Stylelint's `isEqualValueSyntaxes`.
+#[must_use]
 fn is_equal_value_syntaxes(value1: &str, value2: &str, property: &str) -> bool {
     if value1 == value2 {
         return true;
@@ -636,10 +701,10 @@ fn is_equal_value_syntaxes(value1: &str, value2: &str, property: &str) -> bool {
     is_equal_value_nodes(&nodes1, &nodes2, property)
 }
 
-#[derive(Debug, Clone)]
+/// Information about a single declaration inside a block.
+#[derive(Debug, Clone, Copy)]
 struct DeclInfo<'a> {
     prop: &'a str,
-    lower_prop: String,
     value: &'a str,
     important: bool,
     prop_start: usize,
@@ -647,30 +712,35 @@ struct DeclInfo<'a> {
     stmt_end: usize,
 }
 
-#[derive(Debug)]
+/// A duplicate declaration queued for reporting and autofix removal.
+#[derive(Debug, Clone, Copy)]
 struct PendingReport<'a> {
     decl: DeclInfo<'a>,
 }
 
+/// Per-block state tracking active declarations and duplicate reports.
 #[derive(Debug)]
 struct BlockState<'a> {
     last_token_end: usize,
     active_decls: Vec<DeclInfo<'a>>,
-    previous_considered_prop: String,
+    previous_considered_prop: Option<&'a str>,
     reports: Vec<PendingReport<'a>>,
 }
 
-impl<'a> BlockState<'a> {
+impl BlockState<'_> {
+    #[must_use]
     fn new(open_brace_pos: usize) -> Self {
         Self {
             last_token_end: open_brace_pos + 1,
             active_decls: Vec::new(),
-            previous_considered_prop: String::new(),
+            previous_considered_prop: None,
             reports: Vec::new(),
         }
     }
 }
 
+/// Splits a raw declaration value into `(trimmed_value, is_important)`.
+#[must_use]
 fn split_value_and_important(raw_val: &str) -> (&str, bool) {
     let trimmed = raw_val.trim();
     if let Some(bang_pos) = trimmed.rfind('!') {
@@ -682,13 +752,42 @@ fn split_value_and_important(raw_val: &str) -> (&str, bool) {
     (trimmed, false)
 }
 
-fn skip_braces(bytes: &[u8], mut i: usize) -> usize {
+/// Advances from an opening `{` at `i` to the byte index immediately following
+/// its matching `}`, skipping escapes, strings, and comments.
+#[must_use]
+fn skip_braces(s: &str, mut i: usize) -> usize {
+    let bytes = s.as_bytes();
     let len = bytes.len();
     let mut depth = 0usize;
+
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
+            i = skip_escape(s, i);
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i = skip_escape(s, i);
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(len);
             continue;
         }
         if b == b'{' {
@@ -702,10 +801,12 @@ fn skip_braces(bytes: &[u8], mut i: usize) -> usize {
         }
         i += 1;
     }
+
     i.min(len)
 }
 
 impl DeclarationBlockNoDuplicateProperties {
+    /// Evaluates a single declaration against the active declarations in `block`.
     fn process_declaration<'a>(&self, block: &mut BlockState<'a>, decl: DeclInfo<'a>) {
         let prop = decl.prop;
         if !is_standard_syntax_property(prop) {
@@ -717,33 +818,35 @@ impl DeclarationBlockNoDuplicateProperties {
         if self.is_ignored_property(prop) {
             return;
         }
-        if decl.lower_prop == "src" {
+        if prop.eq_ignore_ascii_case("src") {
             return;
         }
 
         let index_duplicate = block
             .active_decls
             .iter()
-            .position(|d| d.lower_prop == decl.lower_prop);
-        let duplicates_are_consecutive = block.previous_considered_prop == decl.lower_prop;
-        block.previous_considered_prop = decl.lower_prop.clone();
+            .position(|d| d.prop.eq_ignore_ascii_case(prop));
+        let duplicates_are_consecutive = block
+            .previous_considered_prop
+            .is_some_and(|prev| prev.eq_ignore_ascii_case(prop));
+        block.previous_considered_prop = Some(prop);
 
         let Some(idx) = index_duplicate else {
             block.active_decls.push(decl);
             return;
         };
 
-        let duplicate_decl = block.active_decls[idx].clone();
+        let duplicate_decl = block.active_decls[idx];
         let duplicate_is_more_important = !decl.important && duplicate_decl.important;
         let unprefixed_duplicates_are_equal =
             vendor_unprefixed(decl.value) == vendor_unprefixed(duplicate_decl.value);
 
         let fix_or_report = |block: &mut BlockState<'a>| {
             let target = if duplicate_is_more_important {
-                decl.clone()
+                decl
             } else {
-                block.active_decls[idx] = decl.clone();
-                duplicate_decl.clone()
+                block.active_decls[idx] = decl;
+                duplicate_decl
             };
             block.reports.push(PendingReport { decl: target });
         };
@@ -781,7 +884,8 @@ impl DeclarationBlockNoDuplicateProperties {
         fix_or_report(block);
     }
 
-    fn flush_block_reports<'a>(&self, block: BlockState<'a>, ctx: &mut LintContext<'a>) {
+    /// Emits all queued duplicate reports and autofix edits for a single block.
+    fn flush_block_reports<'a>(&self, block: &BlockState<'a>, ctx: &mut LintContext<'a>) {
         if block.reports.is_empty() {
             return;
         }
@@ -793,7 +897,6 @@ impl DeclarationBlockNoDuplicateProperties {
             let d = &report.decl;
             let mut del_start = d.raw_before_start.max(prev_del_end);
             let mut del_end = d.stmt_end + (del_start - d.raw_before_start);
-
             let max_end = if idx + 1 < n {
                 let next_d = &block.reports[idx + 1].decl;
                 if next_d.raw_before_start >= d.stmt_end {
@@ -804,14 +907,11 @@ impl DeclarationBlockNoDuplicateProperties {
             } else {
                 bytes.len()
             };
-
             while del_end < max_end && del_end < bytes.len() && bytes[del_start] == bytes[del_end] {
                 del_start += 1;
                 del_end += 1;
             }
-
             prev_del_end = del_end;
-
             let prop_span = Span {
                 start: d.prop_start as u32,
                 end: (d.prop_start + d.prop.len()) as u32,
@@ -823,7 +923,6 @@ impl DeclarationBlockNoDuplicateProperties {
                 },
                 String::new(),
             );
-
             ctx.report_with_fix(self.name(), prop_span, rejected_message(d.prop), Some(fix));
         }
     }
@@ -839,42 +938,51 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
         let bytes = source.as_bytes();
         let len = bytes.len();
 
-        let mut stack: Vec<BlockState<'a>> = Vec::new();
+        let mut blocks: Vec<BlockState<'a>> = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
         let mut i = 0;
 
         while i < len {
             let b = bytes[i];
-
             if b.is_ascii_whitespace() {
                 i += 1;
                 continue;
             }
-
             if b == b'{' {
-                stack.push(BlockState::new(i));
+                let idx = blocks.len();
+                blocks.push(BlockState::new(i));
+                stack.push(idx);
                 i += 1;
                 continue;
             }
-
             if b == b'}' {
-                if let Some(popped) = stack.pop() {
-                    self.flush_block_reports(popped, ctx);
-                }
-                if let Some(parent) = stack.last_mut() {
-                    parent.last_token_end = i + 1;
+                stack.pop();
+                if let Some(&parent_idx) = stack.last() {
+                    blocks[parent_idx].last_token_end = i + 1;
                 }
                 i += 1;
                 continue;
             }
-
+            // Block comment `/* ... */`
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
                 i += 2;
                 while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                     i += 1;
                 }
                 i = (i + 2).min(len);
-                if let Some(current) = stack.last_mut() {
-                    current.last_token_end = i;
+                if let Some(&current_idx) = stack.last() {
+                    blocks[current_idx].last_token_end = i;
+                }
+                continue;
+            }
+            // Single-line comment `// ...` (SCSS / Less)
+            if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                if let Some(&current_idx) = stack.last() {
+                    blocks[current_idx].last_token_end = i;
                 }
                 continue;
             }
@@ -886,7 +994,7 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
             while i < len {
                 let c = bytes[i];
                 if c == b'\\' {
-                    i += 2;
+                    i = skip_escape(source, i);
                     continue;
                 }
                 if c == b'"' || c == b'\'' {
@@ -894,7 +1002,7 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
                     i += 1;
                     while i < len {
                         if bytes[i] == b'\\' {
-                            i += 2;
+                            i = skip_escape(source, i);
                             continue;
                         }
                         if bytes[i] == quote {
@@ -913,8 +1021,19 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
                     i = (i + 2).min(len);
                     continue;
                 }
+                if c == b'/'
+                    && i + 1 < len
+                    && bytes[i + 1] == b'/'
+                    && paren_depth == 0
+                    && (i == 0 || bytes[i - 1] != b':')
+                {
+                    while i < len && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
                 if c == b'{' && i > stmt_start && (bytes[i - 1] == b'#' || bytes[i - 1] == b'@') {
-                    i = skip_braces(bytes, i);
+                    i = skip_braces(source, i);
                     continue;
                 }
                 if c == b'(' {
@@ -932,7 +1051,9 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
             }
 
             if i < len && bytes[i] == b'{' {
-                stack.push(BlockState::new(i));
+                let idx = blocks.len();
+                blocks.push(BlockState::new(i));
+                stack.push(idx);
                 i += 1;
             } else {
                 let stmt_end = if i < len && bytes[i] == b';' {
@@ -942,18 +1063,16 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
                 };
                 let stmt_slice = &source[stmt_start..i];
                 let is_less_at_var = stmt_slice.starts_with('@') && first_colon.is_some();
-
                 if (!stmt_slice.starts_with('@') || is_less_at_var)
                     && let Some(colon_pos) = first_colon
                 {
                     let prop = source[stmt_start..colon_pos].trim();
                     let raw_val = &source[colon_pos + 1..i];
                     let (value, important) = split_value_and_important(raw_val);
-
-                    if let Some(current) = stack.last_mut() {
+                    if let Some(&current_idx) = stack.last() {
+                        let current = &mut blocks[current_idx];
                         let decl_info = DeclInfo {
                             prop,
-                            lower_prop: prop.to_ascii_lowercase(),
                             value,
                             important,
                             prop_start: stmt_start,
@@ -963,31 +1082,32 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
                         self.process_declaration(current, decl_info);
                     }
                 }
-
-                if let Some(current) = stack.last_mut() {
-                    current.last_token_end = stmt_end;
+                if let Some(&current_idx) = stack.last() {
+                    blocks[current_idx].last_token_end = stmt_end;
                 }
                 i = stmt_end;
             }
         }
 
-        while let Some(popped) = stack.pop() {
-            self.flush_block_reports(popped, ctx);
+        for block in &blocks {
+            self.flush_block_reports(block, ctx);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    use super::rejected_message;
     use crate::tester::{
         Tester, reject, reject_edit, reject_edit_warnings, reject_message, reject_warnings,
     };
-    use serde_json::json;
 
     const RULE_NAME: &str = "declaration-block-no-duplicate-properties";
 
     fn rejected(property: &str) -> String {
-        format!("Duplicate property \"{property}\"")
+        rejected_message(property)
     }
 
     #[test]
@@ -1161,7 +1281,6 @@ mod tests {
                 (1, 5, 1, 17),
             ),
         ];
-
         Tester::new(RULE_NAME, json!([true]), pass, fail)
             .with_fix(true)
             .test();
@@ -1196,7 +1315,6 @@ mod tests {
                 (29, 49, ""),
             ),
         ];
-
         Tester::new(RULE_NAME, json!([true]), [], fail)
             .with_compute_edit_info(true)
             .test();
@@ -1245,7 +1363,6 @@ mod tests {
                 ],
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([true, { "ignore": ["consecutive-duplicates"] }]),
@@ -1272,7 +1389,6 @@ mod tests {
             )
             .with_edit_info(0, (50, 67, "")),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([true, { "ignore": ["consecutive-duplicates"] }]),
@@ -1313,7 +1429,6 @@ mod tests {
                 (1, 5, 1, 14),
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([true, { "ignore": ["consecutive-duplicates-with-different-values"] }]),
@@ -1440,7 +1555,6 @@ mod tests {
                 rejected("border-color"),
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([true, { "ignore": ["consecutive-duplicates-with-different-syntaxes"] }]),
@@ -1488,7 +1602,6 @@ mod tests {
                 (1, 29, 1, 34),
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([true, { "ignore": ["consecutive-duplicates-with-same-prefixless-values"] }]),
@@ -1507,7 +1620,6 @@ mod tests {
             (1, 5, 1, 14),
             (19, 36, ""),
         )];
-
         Tester::new(
             RULE_NAME,
             json!([true, { "ignore": ["consecutive-duplicates-with-different-values"] }]),
@@ -1543,7 +1655,6 @@ mod tests {
                 rejected("background"),
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([true, { "ignoreProperties": ["color"] }]),
@@ -1573,7 +1684,6 @@ mod tests {
                 rejected("background"),
             ),
         ];
-
         Tester::new(
             RULE_NAME,
             json!([true, { "ignoreProperties": ["/background-/", "/padding-/"] }]),
@@ -1587,22 +1697,84 @@ mod tests {
     #[test]
     #[ignore = "postcss-html not supported"]
     fn declaration_block_no_duplicate_properties_html() {
-        Tester::new(
-            RULE_NAME,
-            json!([true]),
-            ["<style>a { color: pink; }</style>"],
-            [],
-        )
-        .with_custom_syntax("postcss-html")
-        .with_fix(true)
-        .test();
+        let pass = [
+            "<style>a { color: pink; }</style>",
+            "<a style=\"color: pink;\"></a>",
+            "<style>a { color: pink; }</style><style>a { color: pink; }</style>",
+            "<a style=\"color: pink;\"></a><a style=\"color: pink;\"></a>",
+        ];
+        let fail = [
+            reject_message(
+                "<a style=\"color: pink; color: orange\"></a>",
+                "<a style=\"color: orange\"></a>",
+                rejected("color"),
+            ),
+            reject_message(
+                "<style>p { color: pink; background: orange; background: white; }</style>",
+                "<style>p { color: pink; background: white; }</style>",
+                rejected("background"),
+            ),
+            reject_message(
+                "<a style=\"background: orange; color: pink; background: white;\"></a>",
+                "<a style=\"color: pink; background: white;\"></a>",
+                rejected("background"),
+            ),
+        ];
+        Tester::new(RULE_NAME, json!([true]), pass, fail)
+            .with_custom_syntax("postcss-html")
+            .with_fix(true)
+            .test();
     }
 
     #[test]
     #[ignore = "naive-css-in-js not supported"]
     fn declaration_block_no_duplicate_properties_css_in_js() {
-        Tester::new(RULE_NAME, json!([true]), ["css` color: pink; `;"], [])
+        let pass = ["css` color: pink; `;"];
+        let fail = [
+            reject_message(
+                "css` color: pink; color: orange; `;",
+                None,
+                rejected("color"),
+            ),
+            reject_message(
+                "css` color: pink; color: orange; `;",
+                None,
+                rejected("color"),
+            ),
+        ];
+        Tester::new(RULE_NAME, json!([true]), pass, fail)
             .with_custom_syntax("naive-css-in-js")
+            .test();
+    }
+
+    #[test]
+    fn declaration_block_no_duplicate_properties_edge_cases() {
+        let pass = [
+            // Multi-byte UTF-8 escapes in selectors and string values
+            "a.\\ä { content: \"\\🎨\"; color: red; }",
+        ];
+        let fail = [
+            // `eachDeclarationBlock` reports outer block duplicates before nested block duplicates
+            reject_warnings(
+                "a {\n  color: pink;\n  .nested {\n    width: 10px;\n    width: 20px;\n  }\n  color: orange;\n}",
+                "a {\n  .nested {\n    width: 20px;\n  }\n  color: orange;\n}",
+                vec![
+                    (rejected("color"), (2, 3, 2, 8)),
+                    (rejected("width"), (4, 5, 4, 10)),
+                ],
+            ),
+        ];
+        Tester::new(RULE_NAME, json!([true]), pass, fail)
+            .with_fix(true)
+            .test();
+
+        // SCSS interpolation and single-line `//` comments
+        let scss_pass = [
+            "a { #{$prop}: 1; #{$prop}: 2; }",
+            "a {\n  color: red;\n  // color: blue;\n}",
+        ];
+        Tester::new(RULE_NAME, json!([true]), scss_pass, [])
+            .with_custom_syntax("postcss-scss")
             .test();
     }
 }

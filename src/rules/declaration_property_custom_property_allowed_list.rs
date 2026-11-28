@@ -1,3 +1,31 @@
+//! Specifies a list of allowed custom properties for a declaration property
+//! (`declaration-property-custom-property-allowed-list`).
+//!
+//! This rule is a 1:1 behavioral port of Stylelint's official
+//! [`declaration-property-custom-property-allowed-list`](https://stylelint.io/user-guide/rules/declaration-property-custom-property-allowed-list/)
+//! rule.
+//!
+//! # Checked Constructs
+//!
+//! 1. **`var()` custom property references**: inspects the first argument of
+//!    every `var(...)` call (case-insensitive, including nested fallbacks and
+//!    calls inside other functions such as `calc()`) within standard CSS
+//!    declarations whose property name matches one or more configured keys.
+//! 2. **Combined allow-lists**: if multiple property keys (literal strings or
+//!    `/regex/` patterns) match a declaration's property name, their allowed
+//!    custom property lists are combined.
+//! 3. **Ignored constructs**:
+//!    - Declarations whose property does not match any configured key.
+//!    - Non-standard declarations, properties, or interpolated custom property
+//!      values (`$var`, `@var`, `--#{$foo}`).
+//!    - Empty `var()` calls or `var()` calls whose first token is not a custom
+//!      property (`--*`).
+//!
+//! # Configuration
+//!
+//! - **Primary option**: an object mapping property names or `/regex/` strings
+//!   to a custom property name, `/regex/` string, or array of either.
+
 use oxc_css_parser::ast::Declaration;
 
 use crate::{
@@ -23,14 +51,17 @@ crate::define_stx_lint! {
     /// a { color: var(--accent); } /* passes */
     /// a { color: var(--other); } /* reported */
     /// ```
-    "declaration-property-custom-property-allowed-list", restriction;
+    "declaration-property-custom-property-allowed-list", restriction, short_description = "Specify a list of allowed custom properties for a declaration property";
     #[derive(Debug, Default)]
     pub struct DeclarationPropertyCustomPropertyAllowedList {
+        /// Configured `(property_matcher, allowed_custom_property_matchers)` pairs.
         entries: Vec<(OptionMatcher, Vec<OptionMatcher>)>,
     }
 }
 
 impl DeclarationPropertyCustomPropertyAllowedList {
+    /// Parses the primary configuration object mapping property patterns to allowed custom properties.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
         let object = primary.as_object()?;
         let mut entries = Vec::with_capacity(object.len());
@@ -53,8 +84,18 @@ impl DeclarationPropertyCustomPropertyAllowedList {
     }
 }
 
+/// Formats the diagnostic message for a disallowed custom property reference.
+#[must_use]
 pub fn rejected_message(property: &str, custom_property: &str) -> String {
     format!("Disallowed custom property \"{custom_property}\" for property \"{property}\"")
+}
+
+/// Fast zero-allocation pre-check equivalent to Stylelint's `mayIncludeRegexes.varFunction`.
+#[inline]
+fn contains_var_function(s: &str) -> bool {
+    s.as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"var("))
 }
 
 impl Rule for DeclarationPropertyCustomPropertyAllowedList {
@@ -66,13 +107,15 @@ impl Rule for DeclarationPropertyCustomPropertyAllowedList {
         let Some(prop) = ident_name(&decl.name) else {
             return;
         };
-        if !ctx.is_standard_declaration(decl) || !is_standard_syntax_property(prop) {
-            return;
-        }
-
         let Some(value_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
+        if !contains_var_function(ctx.slice(value_span)) {
+            return;
+        }
+        if !ctx.is_standard_declaration(decl) || !is_standard_syntax_property(prop) {
+            return;
+        }
 
         let mut any_match = false;
         let mut allowed: Vec<&OptionMatcher> = Vec::new();
@@ -119,15 +162,17 @@ impl Rule for DeclarationPropertyCustomPropertyAllowedList {
 
 #[cfg(test)]
 mod tests {
-    use crate::tester::{Tester, reject, reject_warnings};
+    use super::{DeclarationPropertyCustomPropertyAllowedList, rejected_message};
+    use crate::{
+        rules::RuleMeta,
+        tester::{Tester, reject, reject_warnings},
+    };
     use serde_json::json;
 
-    fn rejected(property: &str, custom_property: &str) -> String {
-        format!("Disallowed custom property \"{custom_property}\" for property \"{property}\"")
-    }
+    const RULE_NAME: &str = DeclarationPropertyCustomPropertyAllowedList::NAME;
 
     #[test]
-    fn default_config() {
+    fn stylelint_default_config() {
         let pass = [
             "a { color: red; }",
             "a { color: var(); }",
@@ -140,45 +185,44 @@ mod tests {
             reject(
                 "a { color: var(--bar); }",
                 None,
-                rejected("color", "--bar"),
+                rejected_message("color", "--bar"),
                 (1, 16, 1, 21),
             ),
             reject(
                 "a { background-color: var(--bar); }",
                 None,
-                rejected("background-color", "--bar"),
+                rejected_message("background-color", "--bar"),
                 (1, 27, 1, 32),
             ),
             reject_warnings(
                 "a { border: var(--baz) solid var(--qux); }",
                 None,
                 vec![
-                    (rejected("border", "--baz"), (1, 17, 1, 22)),
-                    (rejected("border", "--qux"), (1, 34, 1, 39)),
+                    (rejected_message("border", "--baz"), (1, 17, 1, 22)),
+                    (rejected_message("border", "--qux"), (1, 34, 1, 39)),
                 ],
             ),
             reject(
                 "a { border: calc(var(--baz) * 2) solid; }",
                 None,
-                rejected("border", "--baz"),
+                rejected_message("border", "--baz"),
                 (1, 22, 1, 27),
             ),
             reject(
                 "a { background-color: var(--foo-baz, var(--qux)); }",
                 None,
-                rejected("background-color", "--qux"),
+                rejected_message("background-color", "--qux"),
                 (1, 42, 1, 47),
             ),
             reject(
                 "a { color: VAR(--baz); }",
                 None,
-                rejected("color", "--baz"),
+                rejected_message("color", "--baz"),
                 (1, 16, 1, 21),
             ),
         ];
-
         Tester::new(
-            "declaration-property-custom-property-allowed-list",
+            RULE_NAME,
             json!([{
                 "/color/": ["/^--foo-/"],
                 "border": ["/^--foo-/", "--bar"],
@@ -186,6 +230,60 @@ mod tests {
             pass,
             fail,
         )
+        .test();
+    }
+
+    #[test]
+    fn additional_edge_cases() {
+        // Overlapping property patterns combine their allowed lists; scalar string values work; empty array disallows all
+        let pass = [
+            "a { background-color: var(--color-primary); }",
+            "a { background-color: var(--bg-surface); }",
+            "a { content: \"var(--disallowed)\"; }",
+            "a { color: red /* var(--disallowed) */; }",
+        ];
+        let fail = [
+            reject(
+                "a { background-color: var(--other); }",
+                None,
+                rejected_message("background-color", "--other"),
+                (1, 27, 1, 34),
+            ),
+            reject(
+                "a { display: var(--any); }",
+                None,
+                rejected_message("display", "--any"),
+                (1, 18, 1, 23),
+            ),
+        ];
+        Tester::new(
+            RULE_NAME,
+            json!([{
+                "/color/": "--color-primary",
+                "background-color": ["--bg-surface"],
+                "display": [],
+            }]),
+            pass,
+            fail,
+        )
+        .test();
+
+        // Non-standard SCSS syntax is ignored
+        Tester::new(
+            RULE_NAME,
+            json!([{ "color": ["--allowed"] }]),
+            [
+                "a { $color: var(--disallowed); }",
+                "a { color: var(--#{$interpolated}); }",
+            ],
+            [reject(
+                "a { color: var(--disallowed); }",
+                None,
+                rejected_message("color", "--disallowed"),
+                (1, 16, 1, 28),
+            )],
+        )
+        .with_custom_syntax("postcss-scss")
         .test();
     }
 }

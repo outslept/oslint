@@ -1,3 +1,16 @@
+//! Disallows duplicate custom properties within declaration blocks (`declaration-block-no-duplicate-custom-properties`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declaration blocks (`eachDeclarationBlock`)**: Checks all direct child
+//!    declarations of each declaration block (root, style rules, nested rules,
+//!    and at-rules) before recursing into child blocks.
+//! 2. **Case sensitivity**: Custom property names (`--*`) are compared
+//!    case-sensitively (`--custom-property` and `--cUstOm-prOpErtY` are distinct).
+//! 3. **Preprocessor interpolations**: Skips non-standard properties containing
+//!    SCSS (`#{...}`), Less (`@{...}`), or PostCSS/JS (`$(...)`, `${...}`)
+//!    interpolation (`isStandardSyntaxProperty`).
+
 use std::collections::HashSet;
 
 use oxc_css_parser::Span;
@@ -8,34 +21,45 @@ use serde_json::{Map, Value};
 use crate::context::LintContext;
 use crate::rules::Rule;
 
+/// Matcher for the `ignoreProperties` secondary option.
 #[derive(Debug)]
 enum IgnoreMatcher {
+    /// Exact, case-sensitive custom property name match.
     Exact(String),
+    /// Regular expression match.
     Regex(Regex),
 }
 
 impl IgnoreMatcher {
+    /// Parses a string or `/pattern/flags` literal into an [`IgnoreMatcher`].
+    #[must_use]
     fn from_str(s: &str) -> Option<Self> {
-        if s.starts_with('/')
-            && s.len() >= 2
-            && let Some(last_slash) = s.rfind('/')
-            && last_slash > 0
+        if let Some(rest) = s.strip_prefix('/')
+            && let Some(rel_last_slash) = rest.rfind('/')
         {
-            let pattern = &s[1..last_slash];
-            let flags = &s[last_slash + 1..];
-            let mut builder = RegexBuilder::new(pattern);
-            if flags.contains('i') {
-                builder.case_insensitive(true);
+            let pattern = &rest[..rel_last_slash];
+            let flags = &rest[rel_last_slash + 1..];
+            if flags
+                .bytes()
+                .all(|b| matches!(b, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
+            {
+                let mut builder = RegexBuilder::new(pattern);
+                builder.case_insensitive(flags.contains('i'));
+                builder.multi_line(flags.contains('m'));
+                builder.dot_matches_new_line(flags.contains('s'));
+                return builder.build().ok().map(Self::Regex);
             }
-            return builder.build().ok().map(IgnoreMatcher::Regex);
         }
-        Some(IgnoreMatcher::Exact(s.to_string()))
+        Some(Self::Exact(s.to_string()))
     }
 
+    /// Returns `true` if `prop` matches this ignore pattern.
+    #[inline]
+    #[must_use]
     fn matches(&self, prop: &str) -> bool {
         match self {
-            IgnoreMatcher::Exact(s) => s == prop,
-            IgnoreMatcher::Regex(re) => re.is_match(prop),
+            Self::Exact(s) => s == prop,
+            Self::Regex(re) => re.is_match(prop),
         }
     }
 }
@@ -50,19 +74,21 @@ crate::define_stx_lint! {
     /// ```css
     /// a { --accent: red; --accent: blue; } /* reported */
     /// ```
-    "declaration-block-no-duplicate-custom-properties", suspicious, recommended = true;
+    "declaration-block-no-duplicate-custom-properties", suspicious, recommended = true, short_description = "Disallow duplicate custom properties within declaration blocks";
     #[derive(Debug, Default)]
     pub struct DeclarationBlockNoDuplicateCustomProperties {
+        /// Patterns configured via `ignoreProperties`.
         ignore_properties: Vec<IgnoreMatcher>,
     }
 }
 
 impl DeclarationBlockNoDuplicateCustomProperties {
+    /// Constructs the rule from the primary and secondary configuration options.
+    #[must_use]
     pub fn from_config(primary: &Value, secondary: Option<&Map<String, Value>>) -> Option<Self> {
-        if primary.as_bool() == Some(false) {
+        if primary.as_bool() != Some(true) {
             return None;
         }
-
         let mut ignore_properties = Vec::new();
         if let Some(sec) = secondary
             && let Some(ig) = sec.get("ignoreProperties")
@@ -85,34 +111,147 @@ impl DeclarationBlockNoDuplicateCustomProperties {
                 _ => {}
             }
         }
-
         Some(Self { ignore_properties })
     }
 
+    /// Returns `true` if `prop` matches any entry in `ignoreProperties`.
+    #[inline]
+    #[must_use]
     fn is_ignored(&self, prop: &str) -> bool {
         self.ignore_properties.iter().any(|m| m.matches(prop))
     }
+
+    /// Recursively checks each declaration block in `eachDeclarationBlock` order.
+    fn check_block<'a>(
+        &self,
+        block_idx: usize,
+        blocks: &[BlockNode<'a>],
+        source: &'a str,
+        seen: &mut HashSet<&'a str>,
+        ctx: &mut LintContext<'a>,
+    ) {
+        let block = &blocks[block_idx];
+        if !block.decls.is_empty() {
+            seen.clear();
+            for &prop in &block.decls {
+                if !is_standard_syntax_property(prop) {
+                    continue;
+                }
+                if !prop.starts_with("--") || prop.len() <= 2 {
+                    continue;
+                }
+                if self.is_ignored(prop) {
+                    continue;
+                }
+                if !seen.insert(prop) {
+                    let start = (prop.as_ptr() as usize - source.as_ptr() as usize) as u32;
+                    let end = start + prop.len() as u32;
+                    ctx.report(self.name(), Span { start, end }, rejected_message(prop));
+                }
+            }
+        }
+
+        for &child_idx in &block.children {
+            self.check_block(child_idx, blocks, source, seen, ctx);
+        }
+    }
 }
 
+/// Formats the diagnostic message when a duplicate custom property is found.
+#[must_use]
 pub fn rejected_message(property: &str) -> String {
     format!("Duplicate custom property \"{property}\"")
 }
 
+/// Mirrors Stylelint's `isStandardSyntaxProperty`.
+#[inline]
+#[must_use]
 fn is_standard_syntax_property(prop: &str) -> bool {
     !prop.starts_with('$')
         && !prop.starts_with('@')
+        && !prop.ends_with('+')
+        && !prop.ends_with("+_")
         && !prop.contains("#{")
         && !prop.contains("@{")
         && !prop.contains("$(")
+        && !prop.contains("${")
 }
 
-fn skip_braces(bytes: &[u8], mut i: usize) -> usize {
+/// Advances past a backslash escape sequence in `s` starting at byte index `i`,
+/// respecting UTF-8 character boundaries.
+#[inline]
+#[must_use]
+fn skip_escape(s: &str, i: usize) -> usize {
+    if i + 1 >= s.len() {
+        s.len()
+    } else {
+        i + 1 + s[i + 1..].chars().next().map_or(1, char::len_utf8)
+    }
+}
+
+/// Trims leading and trailing ASCII whitespace and `/* ... */` block comments from `s`.
+#[must_use]
+fn trim_whitespace_and_comments(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(rest) = s.strip_prefix("/*") {
+            if let Some(end) = rest.find("*/") {
+                s = &rest[end + 2..];
+                continue;
+            }
+            return "";
+        }
+        break;
+    }
+    loop {
+        s = s.trim_end();
+        if s.ends_with("*/")
+            && let Some(start) = s.rfind("/*")
+        {
+            s = &s[..start];
+            continue;
+        }
+        break;
+    }
+    s
+}
+
+/// Advances from an opening `{` at `i` to the byte index immediately following
+/// its matching `}`, skipping escapes, strings, and comments.
+#[must_use]
+fn skip_braces(s: &str, mut i: usize) -> usize {
+    let bytes = s.as_bytes();
     let len = bytes.len();
     let mut depth = 0usize;
+
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
+            i = skip_escape(s, i);
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i = skip_escape(s, i);
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(len);
             continue;
         }
         if b == b'{' {
@@ -126,7 +265,17 @@ fn skip_braces(bytes: &[u8], mut i: usize) -> usize {
         }
         i += 1;
     }
+
     i.min(len)
+}
+
+/// Represents a declaration block and its nested child blocks.
+#[derive(Default)]
+struct BlockNode<'a> {
+    /// Direct child declaration property slices within this block.
+    decls: Vec<&'a str>,
+    /// Indices of nested child blocks in the arena.
+    children: Vec<usize>,
 }
 
 impl Rule for DeclarationBlockNoDuplicateCustomProperties {
@@ -139,35 +288,48 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
         let bytes = source.as_bytes();
         let len = bytes.len();
 
-        let mut stack: Vec<HashSet<String>> = Vec::new();
+        let mut blocks: Vec<BlockNode<'a>> = vec![BlockNode::default()];
+        let mut stack: Vec<usize> = vec![0];
         let mut i = 0;
 
         while i < len {
             let b = bytes[i];
-
             if b.is_ascii_whitespace() {
                 i += 1;
                 continue;
             }
-
             if b == b'{' {
-                stack.push(HashSet::new());
+                let new_idx = blocks.len();
+                blocks.push(BlockNode::default());
+                if let Some(&parent_idx) = stack.last() {
+                    blocks[parent_idx].children.push(new_idx);
+                }
+                stack.push(new_idx);
                 i += 1;
                 continue;
             }
-
             if b == b'}' {
-                stack.pop();
+                if stack.len() > 1 {
+                    stack.pop();
+                }
                 i += 1;
                 continue;
             }
-
+            // Block comment `/* ... */`
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
                 i += 2;
                 while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                     i += 1;
                 }
                 i = (i + 2).min(len);
+                continue;
+            }
+            // Single-line comment `// ...` (SCSS / Less)
+            if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
                 continue;
             }
 
@@ -178,7 +340,7 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
             while i < len {
                 let c = bytes[i];
                 if c == b'\\' {
-                    i += 2;
+                    i = skip_escape(source, i);
                     continue;
                 }
                 if c == b'"' || c == b'\'' {
@@ -186,7 +348,7 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
                     i += 1;
                     while i < len {
                         if bytes[i] == b'\\' {
-                            i += 2;
+                            i = skip_escape(source, i);
                             continue;
                         }
                         if bytes[i] == quote {
@@ -205,8 +367,19 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
                     i = (i + 2).min(len);
                     continue;
                 }
+                if c == b'/'
+                    && i + 1 < len
+                    && bytes[i + 1] == b'/'
+                    && paren_depth == 0
+                    && (i == 0 || bytes[i - 1] != b':')
+                {
+                    while i < len && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
                 if c == b'{' && i > stmt_start && (bytes[i - 1] == b'#' || bytes[i - 1] == b'@') {
-                    i = skip_braces(bytes, i);
+                    i = skip_braces(source, i);
                     continue;
                 }
                 if c == b'(' {
@@ -224,24 +397,43 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
             }
 
             if i < len && bytes[i] == b'{' {
-                stack.push(HashSet::new());
+                // Check if this is a custom property declaration with a block value (`--foo: { ... };`)
+                if let Some(colon_pos) = first_colon {
+                    let prop = trim_whitespace_and_comments(&source[stmt_start..colon_pos]);
+                    let after_colon = trim_whitespace_and_comments(&source[colon_pos + 1..i]);
+                    if prop.starts_with("--")
+                        && !prop.contains(char::is_whitespace)
+                        && after_colon.is_empty()
+                    {
+                        if let Some(&current_idx) = stack.last() {
+                            blocks[current_idx].decls.push(prop);
+                        }
+                        i = skip_braces(source, i);
+                        while i < len && bytes[i].is_ascii_whitespace() {
+                            i += 1;
+                        }
+                        if i < len && bytes[i] == b';' {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                }
+
+                let new_idx = blocks.len();
+                blocks.push(BlockNode::default());
+                if let Some(&parent_idx) = stack.last() {
+                    blocks[parent_idx].children.push(new_idx);
+                }
+                stack.push(new_idx);
                 i += 1;
             } else {
-                let stmt_slice = &source[stmt_start..i];
+                let stmt_slice = trim_whitespace_and_comments(&source[stmt_start..i]);
                 if !stmt_slice.starts_with('@')
                     && let Some(colon_pos) = first_colon
                 {
-                    let prop = source[stmt_start..colon_pos].trim();
-                    if prop.starts_with("--")
-                        && prop.len() > 2
-                        && is_standard_syntax_property(prop)
-                        && !self.is_ignored(prop)
-                        && let Some(current_set) = stack.last_mut()
-                        && !current_set.insert(prop.to_string())
-                    {
-                        let start = stmt_start as u32;
-                        let end = start + prop.len() as u32;
-                        ctx.report(self.name(), Span { start, end }, rejected_message(prop));
+                    let prop = trim_whitespace_and_comments(&source[stmt_start..colon_pos]);
+                    if let Some(&current_idx) = stack.last() {
+                        blocks[current_idx].decls.push(prop);
                     }
                 }
                 if i < len && bytes[i] == b';' {
@@ -249,6 +441,9 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
                 }
             }
         }
+
+        let mut seen: HashSet<&'a str> = HashSet::new();
+        self.check_block(0, &blocks, source, &mut seen, ctx);
     }
 }
 
@@ -256,12 +451,13 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{Tester, reject, reject_message};
+    use super::rejected_message;
+    use crate::tester::{Tester, reject, reject_warnings};
 
     const NAME: &str = "declaration-block-no-duplicate-custom-properties";
 
     fn rejected(property: &str) -> String {
-        format!("Duplicate custom property \"{property}\"")
+        rejected_message(property)
     }
 
     #[test]
@@ -332,8 +528,27 @@ mod tests {
     #[test]
     #[ignore = "postcss-html syntax is not supported"]
     fn declaration_block_no_duplicate_custom_properties_html() {
-        let pass = ["<style>a { --custom-property: pink; }</style>"];
-        Tester::new(NAME, json!([true]), pass, [])
+        let pass = [
+            "<style>a { --custom-property: pink; }</style>",
+            "<a style=\"--custom-property: pink;\"></a>",
+            "<style>a { --custom-property: pink; }</style><style>a { --custom-property: pink; }</style>",
+            "<a style=\"--custom-property: pink;\"></a><a style=\"--custom-property: pink;\"></a>",
+        ];
+        let fail = [
+            reject(
+                "<a style=\"--custom-property: pink; --custom-property: orange\"></a>",
+                None,
+                rejected("--custom-property"),
+                (1, 36, 1, 53),
+            ),
+            reject(
+                "<style>p { color: pink; --custom-property: orange; --custom-property: white; }</style>",
+                None,
+                rejected("--custom-property"),
+                (1, 52, 1, 69),
+            ),
+        ];
+        Tester::new(NAME, json!([true]), pass, fail)
             .with_custom_syntax("postcss-html")
             .test();
     }
@@ -341,8 +556,25 @@ mod tests {
     #[test]
     #[ignore = "naive-css-in-js syntax is not supported"]
     fn declaration_block_no_duplicate_custom_properties_css_in_js() {
-        let pass = ["css` --custom-property: pink; `;"];
-        Tester::new(NAME, json!([true]), pass, [])
+        let pass = [
+            "css` --custom-property: pink; `;",
+            "css` --custom-property: pink; --cUstOm-prOpErtY: orange; `;",
+        ];
+        let fail = [
+            reject(
+                "css` --custom-property: pink; --custom-property: orange; `;",
+                None,
+                rejected("--custom-property"),
+                (1, 31, 1, 48),
+            ),
+            reject(
+                "css` --custom-property: pink;\n--custom-property: orange; `;",
+                None,
+                rejected("--custom-property"),
+                (2, 1, 2, 18),
+            ),
+        ];
+        Tester::new(NAME, json!([true]), pass, fail)
             .with_custom_syntax("naive-css-in-js")
             .test();
     }
@@ -353,10 +585,11 @@ mod tests {
             "a { --custom-property: 1; --custom-property: 1; }",
             "a { --custom-ignored-property: 1; --custom-ignored-property: 1; }",
         ];
-        let fail = [reject_message(
+        let fail = [reject(
             "a { --another-custom-property: 1; --another-custom-property: 1; }",
             None,
             rejected("--another-custom-property"),
+            (1, 35, 1, 60),
         )];
         Tester::new(
             NAME,
@@ -365,5 +598,72 @@ mod tests {
             fail,
         )
         .test();
+    }
+
+    #[test]
+    fn declaration_block_no_duplicate_custom_properties_edge_cases() {
+        let pass = [
+            // Multi-byte UTF-8 escapes in selectors and strings
+            "a.\\ä { content: \"\\🎨\"; --цвет: 1; --ЦВЕТ: 2; }",
+        ];
+        let fail = [
+            // `eachDeclarationBlock` reports outer block duplicates before nested block duplicates
+            reject_warnings(
+                "a {\n  --outer: 1;\n  .nested {\n    --inner: 1;\n    --inner: 2;\n  }\n  --outer: 2;\n}",
+                None,
+                vec![
+                    (rejected("--outer"), (7, 3, 7, 10)),
+                    (rejected("--inner"), (5, 5, 5, 12)),
+                ],
+            ),
+            // Comments around custom property names
+            reject(
+                "a { /* c */ --foo /* c */: 1; /* c */ --foo /* c */: 2; }",
+                None,
+                rejected("--foo"),
+                (1, 39, 1, 44),
+            ),
+            // Multi-byte UTF-8 custom property name
+            reject(
+                "a { --цвет: 1; --цвет: 2; }",
+                None,
+                rejected("--цвет"),
+                (1, 16, 1, 22),
+            ),
+        ];
+        Tester::new(NAME, json!([true]), pass, fail).test();
+
+        // Case-insensitive regex in `ignoreProperties`
+        Tester::new(
+            NAME,
+            json!([true, { "ignoreProperties": "/^--ignored-/i" }]),
+            ["a { --IGNORED-PROP: 1; --IGNORED-PROP: 2; }"],
+            [],
+        )
+        .test();
+
+        // SCSS custom property block values, interpolation, and single-line `//` comments
+        let scss_pass = [
+            "a { --#{$var}: 1; --#{$var}: 2; }",
+            "a {\n  --foo: 1;\n  // --foo: 2;\n}",
+        ];
+        let scss_fail = [reject(
+            "a { --foo: { color: red; }; --foo: 2; }",
+            None,
+            rejected("--foo"),
+            (1, 29, 1, 34),
+        )];
+        Tester::new(NAME, json!([true]), scss_pass, scss_fail)
+            .with_custom_syntax("postcss-scss")
+            .test();
+
+        // Less interpolation and single-line `//` comments
+        let less_pass = [
+            "a { --@{var}: 1; --@{var}: 2; }",
+            "a {\n  --foo: 1;\n  // --foo: 2;\n}",
+        ];
+        Tester::new(NAME, json!([true]), less_pass, [])
+            .with_custom_syntax("postcss-less")
+            .test();
     }
 }

@@ -1,3 +1,29 @@
+//! Disallows missing `var` function for custom properties (`custom-property-no-missing-var-function`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Known custom property collection (`getDeclaredCustomPropertyNames`)**:
+//!    Collects all custom property names (`--*`) declared as declaration
+//!    properties or registered via `@property` at-rules within the same
+//!    stylesheet.
+//! 2. **Skipped properties (`isPropertyAcceptingDashedIdent`)**:
+//!    Skips declarations whose property grammar natively accepts a
+//!    `<dashed-ident>` or `<custom-ident>` (such as `transition`,
+//!    `animation-name`, `container-name`, `scroll-timeline-name`,
+//!    `view-transition-name`, `position-try`, `anchor-name`, `grid-area`, etc.).
+//! 3. **Special function argument positions**:
+//!    - `var(--foo, <fallback>)`: Skips the first argument (`--foo`) and
+//!      recursively checks fallback arguments.
+//!    - `running(...)`: Skips `<custom-ident>` arguments such as
+//!      `running(--foo)`, only drilling into fallback arguments when the first
+//!      argument is `var(...)` (`running(var(--foo, --bar))`).
+//!    - `anchor(...)` and `anchor-size(...)`: Skips `<anchor-name>` dashed
+//!      identifiers appearing before the fallback comma, while still checking
+//!      expressions (e.g. `calc(50% + --foo)`) and fallback arguments after
+//!      the comma.
+//!    - `style(...)`: Skips the custom property name before `:` in container
+//!      style queries (`style(--foo: ...)`), while checking the value after `:`.
+
 use std::collections::HashSet;
 
 use oxc_css_parser::Span;
@@ -19,22 +45,39 @@ crate::define_stx_lint! {
     /// a { color: --accent; }      /* reported */
     /// a { color: var(--accent); } /* accepted */
     /// ```
-    "custom-property-no-missing-var-function", correctness, recommended = true;
+    "custom-property-no-missing-var-function", correctness, recommended = true, short_description = "Disallow missing var function for custom properties";
     #[derive(Debug, Default)]
     pub struct CustomPropertyNoMissingVarFunction;
 }
 
+/// Formats the diagnostic message when a known custom property is used without `var()`.
+#[must_use]
 pub fn rejected_message(custom_property: &str) -> String {
     format!("Missing var function for \"{custom_property}\"")
 }
 
+/// CSS properties whose grammar accepts `<dashed-ident>` or `<custom-ident>`
+/// when matched against `--test` by `css-tree`.
 const PROPERTIES_ACCEPTING_DASHED_IDENT: &[&str] = &[
     "transition",
     "transition-property",
+    "-webkit-transition",
+    "-webkit-transition-property",
+    "-moz-transition",
+    "-moz-transition-property",
+    "-o-transition",
+    "-o-transition-property",
     "animation",
     "animation-name",
+    "-webkit-animation",
+    "-webkit-animation-name",
+    "-moz-animation",
+    "-moz-animation-name",
+    "-o-animation",
+    "-o-animation-name",
     "animation-timeline",
     "view-transition-name",
+    "view-transition-class",
     "container",
     "container-name",
     "scroll-timeline",
@@ -52,6 +95,7 @@ const PROPERTIES_ACCEPTING_DASHED_IDENT: &[&str] = &[
     "counter-set",
     "list-style",
     "list-style-type",
+    "grid",
     "grid-row",
     "grid-row-start",
     "grid-row-end",
@@ -65,47 +109,75 @@ const PROPERTIES_ACCEPTING_DASHED_IDENT: &[&str] = &[
     "grid-template-columns",
     "will-change",
     "font-palette",
+    "font-family",
+    "color-profile",
+    "voice-family",
     "page",
 ];
 
+/// Returns `true` if `prop` natively accepts a `<dashed-ident>` or `<custom-ident>`.
+#[inline]
+#[must_use]
 fn is_property_accepting_dashed_ident(prop: &str) -> bool {
     PROPERTIES_ACCEPTING_DASHED_IDENT
         .iter()
         .any(|p| p.eq_ignore_ascii_case(prop))
 }
 
+/// Advances past a backslash escape sequence in `s` starting at byte index `i`,
+/// respecting UTF-8 character boundaries.
+#[inline]
+#[must_use]
+fn skip_escape(s: &str, i: usize) -> usize {
+    if i + 1 >= s.len() {
+        s.len()
+    } else {
+        i + 1 + s[i + 1..].chars().next().map_or(1, char::len_utf8)
+    }
+}
+
+/// A parsed declaration value node modeled after `postcss-value-parser`.
 #[derive(Debug)]
 enum ValNode<'a> {
-    Word {
-        value: &'a str,
-        offset: usize,
-    },
-    Div {
-        value: &'a str,
-    },
+    /// A word token and its byte offset relative to the start of the declaration value.
+    Word { value: &'a str, offset: usize },
+    /// A divider token (`,`, `/`, or `:`).
+    Div { value: &'a str },
+    /// A function call or parenthesized group and its child nodes.
     Function {
         name: &'a str,
         args: Vec<ValNode<'a>>,
     },
 }
 
-impl<'a> ValNode<'a> {
+impl ValNode<'_> {
+    /// Returns `true` if this node is a word starting with `--`.
+    #[inline]
+    #[must_use]
     fn is_dashed_ident(&self) -> bool {
-        matches!(self, ValNode::Word { value, .. } if value.starts_with("--"))
+        matches!(self, Self::Word { value, .. } if value.starts_with("--"))
     }
 
+    /// Returns `true` if this node is a comma divider (`,`).
+    #[inline]
+    #[must_use]
     fn is_comma(&self) -> bool {
-        matches!(self, ValNode::Div { value: "," })
+        matches!(self, Self::Div { value: "," })
     }
 }
 
-fn skip_parens(bytes: &[u8], mut i: usize) -> usize {
+/// Advances from an opening `(` at `i` to the byte index immediately following
+/// its matching `)` (or `s.len()` if unclosed), skipping escapes, strings, and comments.
+#[must_use]
+fn skip_parens(s: &str, mut i: usize) -> usize {
+    let bytes = s.as_bytes();
     let len = bytes.len();
     let mut depth = 0usize;
+
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
-            i += 2;
+            i = skip_escape(s, i);
             continue;
         }
         if b == b'"' || b == b'\'' {
@@ -113,7 +185,7 @@ fn skip_parens(bytes: &[u8], mut i: usize) -> usize {
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' {
-                    i += 2;
+                    i = skip_escape(s, i);
                     continue;
                 }
                 if bytes[i] == quote {
@@ -143,9 +215,12 @@ fn skip_parens(bytes: &[u8], mut i: usize) -> usize {
         }
         i += 1;
     }
+
     i.min(len)
 }
 
+/// Parses a CSS value string into a tree of [`ValNode`]s with byte offsets relative to `base_offset`.
+#[must_use]
 fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
     let bytes = s.as_bytes();
     let len = bytes.len();
@@ -154,13 +229,12 @@ fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
 
     while i < len {
         let b = bytes[i];
-
         if b.is_ascii_whitespace() {
             i += 1;
             continue;
         }
 
-        // Comment
+        // Block comment `/* ... */`
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             i += 2;
             while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
@@ -170,13 +244,13 @@ fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
             continue;
         }
 
-        // String
+        // Quoted string
         if b == b'"' || b == b'\'' {
             let quote = b;
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' {
-                    i += 2;
+                    i = skip_escape(s, i);
                     continue;
                 }
                 if bytes[i] == quote {
@@ -188,7 +262,7 @@ fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
             continue;
         }
 
-        // Divs: `,`, `/`, `:`
+        // Dividers: `,`, `/`, `:`
         if b == b',' || b == b'/' || b == b':' {
             nodes.push(ValNode::Div {
                 value: &s[i..i + 1],
@@ -197,10 +271,10 @@ fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
             continue;
         }
 
-        // Standalone `(`
+        // Standalone parenthesized group `(...)`
         if b == b'(' {
             let open_paren = i;
-            let close_paren = skip_parens(bytes, open_paren);
+            let close_paren = skip_parens(s, open_paren);
             let inner_end = if close_paren > open_paren + 1 && bytes[close_paren - 1] == b')' {
                 close_paren - 1
             } else {
@@ -222,8 +296,8 @@ fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
         let start = i;
         while i < len {
             let c = bytes[i];
-            if c == b'\\' && i + 1 < len {
-                i += 2;
+            if c == b'\\' {
+                i = skip_escape(s, i);
                 continue;
             }
             if c.is_ascii_whitespace()
@@ -243,14 +317,33 @@ fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
         if i < len && bytes[i] == b'(' {
             let func_name = &s[start..i];
             let open_paren = i;
-            let close_paren = skip_parens(bytes, open_paren);
+            let close_paren = skip_parens(s, open_paren);
             let inner_end = if close_paren > open_paren + 1 && bytes[close_paren - 1] == b')' {
                 close_paren - 1
             } else {
                 close_paren
             };
-            let args =
-                parse_value_nodes(&s[open_paren + 1..inner_end], base_offset + open_paren + 1);
+
+            // In `postcss-value-parser`, `url(...)` with an unquoted URL keeps the
+            // entire URL as a single word token rather than splitting on `:` or `/`.
+            let args = if func_name.eq_ignore_ascii_case("url") {
+                let inner = &s[open_paren + 1..inner_end];
+                let trimmed_inner = trim_whitespace_and_comments(inner);
+                if trimmed_inner.starts_with('"') || trimmed_inner.starts_with('\'') {
+                    Vec::new()
+                } else if trimmed_inner.is_empty() {
+                    Vec::new()
+                } else {
+                    let offset_in_inner = trimmed_inner.as_ptr() as usize - inner.as_ptr() as usize;
+                    vec![ValNode::Word {
+                        value: trimmed_inner,
+                        offset: base_offset + open_paren + 1 + offset_in_inner,
+                    }]
+                }
+            } else {
+                parse_value_nodes(&s[open_paren + 1..inner_end], base_offset + open_paren + 1)
+            };
+
             nodes.push(ValNode::Function {
                 name: func_name,
                 args,
@@ -267,16 +360,61 @@ fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
     nodes
 }
 
+/// Trims leading and trailing ASCII whitespace and `/* ... */` block comments from `s`.
+#[must_use]
+fn trim_whitespace_and_comments(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(rest) = s.strip_prefix("/*") {
+            if let Some(end) = rest.find("*/") {
+                s = &rest[end + 2..];
+                continue;
+            }
+            return "";
+        }
+        break;
+    }
+    loop {
+        s = s.trim_end();
+        if s.ends_with("*/")
+            && let Some(start) = s.rfind("/*")
+        {
+            s = &s[..start];
+            continue;
+        }
+        break;
+    }
+    s
+}
+
+/// Strips a trailing `!important` annotation (and any surrounding whitespace) from a raw value slice.
+#[must_use]
+fn strip_trailing_important(s: &str) -> &str {
+    let trimmed = s.trim_end();
+    if trimmed.len() >= 9 {
+        let (head, tail) = trimmed.split_at(trimmed.len() - 9);
+        if tail.eq_ignore_ascii_case("important") {
+            let head_trimmed = head.trim_end();
+            if let Some(before_bang) = head_trimmed.strip_suffix('!') {
+                return before_bang.trim_end();
+            }
+        }
+    }
+    trimmed
+}
+
+/// A scanned declaration record within the stylesheet.
 struct DeclRecord<'a> {
     prop: &'a str,
     value: &'a str,
     value_start: usize,
 }
 
+/// Recursively checks a parsed value node for known custom properties missing `var()`.
 fn check_node<'a>(
     node: &ValNode<'a>,
     value_start: usize,
-    known: &HashSet<String>,
+    known: &HashSet<&'a str>,
     rule_name: &'static str,
     ctx: &mut LintContext<'a>,
 ) {
@@ -288,7 +426,6 @@ fn check_node<'a>(
                 }
                 return;
             }
-
             if name.eq_ignore_ascii_case("running") {
                 if let Some(ValNode::Function {
                     name: child_name,
@@ -302,9 +439,8 @@ fn check_node<'a>(
                 }
                 return;
             }
-
             if name.eq_ignore_ascii_case("anchor") || name.eq_ignore_ascii_case("anchor-size") {
-                let comma_index = args.iter().position(|n| n.is_comma());
+                let comma_index = args.iter().position(ValNode::is_comma);
                 for (idx, arg) in args.iter().enumerate() {
                     let is_anchor_name =
                         arg.is_dashed_ident() && comma_index.is_none_or(|c| idx < c);
@@ -314,21 +450,19 @@ fn check_node<'a>(
                 }
                 return;
             }
-
             if name.eq_ignore_ascii_case("style") {
                 let mut found_colon = false;
                 for arg in args {
                     if let ValNode::Div { value: ":" } = arg {
                         found_colon = true;
                     } else if !found_colon && arg.is_dashed_ident() {
-                        // Skip the custom property name before `:` in style() query
+                        // Skip the custom property name before `:` in a `style()` query.
                     } else if found_colon {
                         check_node(arg, value_start, known, rule_name, ctx);
                     }
                 }
                 return;
             }
-
             for arg in args {
                 check_node(arg, value_start, known, rule_name, ctx);
             }
@@ -337,6 +471,7 @@ fn check_node<'a>(
             if !value.starts_with("--") {
                 return;
             }
+            // `postcss-value-parser` includes trailing semicolons in word tokens (e.g. inside `if(...)`).
             let clean_value = value.trim_end_matches(';');
             if !known.contains(clean_value) {
                 return;
@@ -353,6 +488,27 @@ fn check_node<'a>(
     }
 }
 
+/// Extracts custom property names (`--*`) from an `@property` statement slice.
+fn collect_at_property_names<'a>(stmt_slice: &'a str, known: &mut HashSet<&'a str>) {
+    if let Some(rest) = stmt_slice.strip_prefix('@') {
+        let name_len = rest
+            .bytes()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_')
+            .count();
+        let at_name = &rest[..name_len];
+        if at_name.eq_ignore_ascii_case("property") {
+            let params = &rest[name_len..];
+            for node in parse_value_nodes(params, 0) {
+                if let ValNode::Word { value, .. } = node
+                    && value.starts_with("--")
+                {
+                    known.insert(value);
+                }
+            }
+        }
+    }
+}
+
 impl Rule for CustomPropertyNoMissingVarFunction {
     fn name(&self) -> &'static str {
         Self::NAME
@@ -363,32 +519,37 @@ impl Rule for CustomPropertyNoMissingVarFunction {
         let bytes = source.as_bytes();
         let len = bytes.len();
 
-        let mut known_custom_properties: HashSet<String> = HashSet::new();
+        let mut known_custom_properties: HashSet<&'a str> = HashSet::new();
         let mut decls: Vec<DeclRecord<'a>> = Vec::new();
         let mut block_depth = 0usize;
         let mut i = 0;
 
         while i < len {
             let b = bytes[i];
-
             if b.is_ascii_whitespace() {
                 i += 1;
                 continue;
             }
-
             if b == b'}' {
                 block_depth = block_depth.saturating_sub(1);
                 i += 1;
                 continue;
             }
-
-            // Comment
+            // Block comment `/* ... */`
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
                 i += 2;
                 while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                     i += 1;
                 }
                 i = (i + 2).min(len);
+                continue;
+            }
+            // Single-line comment `// ...` (SCSS / Less)
+            if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
                 continue;
             }
 
@@ -399,7 +560,7 @@ impl Rule for CustomPropertyNoMissingVarFunction {
             while i < len {
                 let c = bytes[i];
                 if c == b'\\' {
-                    i += 2;
+                    i = skip_escape(source, i);
                     continue;
                 }
                 if c == b'"' || c == b'\'' {
@@ -407,7 +568,7 @@ impl Rule for CustomPropertyNoMissingVarFunction {
                     i += 1;
                     while i < len {
                         if bytes[i] == b'\\' {
-                            i += 2;
+                            i = skip_escape(source, i);
                             continue;
                         }
                         if bytes[i] == quote {
@@ -426,6 +587,17 @@ impl Rule for CustomPropertyNoMissingVarFunction {
                     i = (i + 2).min(len);
                     continue;
                 }
+                if c == b'/'
+                    && i + 1 < len
+                    && bytes[i + 1] == b'/'
+                    && paren_depth == 0
+                    && (i == 0 || bytes[i - 1] != b':')
+                {
+                    while i < len && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
                 if c == b'(' {
                     paren_depth += 1;
                 } else if c == b')' {
@@ -441,40 +613,26 @@ impl Rule for CustomPropertyNoMissingVarFunction {
             }
 
             let stmt_slice = &source[stmt_start..i];
+            if stmt_slice.starts_with('@') {
+                collect_at_property_names(stmt_slice, &mut known_custom_properties);
+            }
 
             if i < len && bytes[i] == b'{' {
-                // Check if this is `@property --foo, --bar {}`
-                if let Some(rest) = stmt_slice.strip_prefix('@') {
-                    let name_len = rest
-                        .bytes()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_')
-                        .count();
-                    let at_name = &rest[..name_len];
-                    if at_name.eq_ignore_ascii_case("property") {
-                        let params = rest[name_len..].trim();
-                        for part in params.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
-                            let part = part.trim();
-                            if part.starts_with("--") && part.len() > 2 {
-                                known_custom_properties.insert(part.to_string());
-                            }
-                        }
-                    }
-                }
                 block_depth += 1;
                 i += 1;
             } else {
-                // Declaration or statement ending in `;` or before `}`
+                // Declaration ending in `;` or before `}`
                 if block_depth > 0
                     && !stmt_slice.starts_with('@')
                     && let Some(colon_pos) = first_colon
                 {
-                    let prop = source[stmt_start..colon_pos].trim();
-                    if prop.starts_with("--") && prop.len() > 2 {
-                        known_custom_properties.insert(prop.to_string());
+                    let prop = trim_whitespace_and_comments(&source[stmt_start..colon_pos]);
+                    if prop.starts_with("--") {
+                        known_custom_properties.insert(prop);
                     }
                     let raw_val = &source[colon_pos + 1..i];
                     let trimmed_start = raw_val.len() - raw_val.trim_start().len();
-                    let val_trimmed = raw_val.trim();
+                    let val_trimmed = strip_trailing_important(raw_val.trim_start());
                     let val_start = colon_pos + 1 + trimmed_start;
                     decls.push(DeclRecord {
                         prop,
@@ -517,12 +675,13 @@ impl Rule for CustomPropertyNoMissingVarFunction {
 mod tests {
     use serde_json::json;
 
+    use super::rejected_message;
     use crate::tester::{Tester, reject, reject_warnings};
 
     const NAME: &str = "custom-property-no-missing-var-function";
 
     fn rejected(custom_property: &str) -> String {
-        format!("Missing var function for \"{custom_property}\"")
+        rejected_message(custom_property)
     }
 
     #[test]
@@ -561,6 +720,7 @@ mod tests {
             "@property --foo {} a { position-try: most-width --foo; }",
             "@property --foo {} a { top: anchor(--foo bottom); }",
         ];
+
         let fail = [
             reject(
                 "a { --foo: red; color: --foo; }",
@@ -669,6 +829,7 @@ mod tests {
                 (1, 57, 1, 62),
             ),
         ];
+
         Tester::new(NAME, json!([true]), pass, fail).test();
     }
 
@@ -677,5 +838,61 @@ mod tests {
     fn custom_property_no_missing_var_function_language_options() {
         let pass = [":root { --foo: red; } a { color: --foo; }"];
         Tester::new(NAME, json!([true]), pass, []).test();
+    }
+
+    #[test]
+    fn custom_property_no_missing_var_function_edge_cases() {
+        let pass = [
+            // Unquoted and quoted `url(...)` containing `--foo` must not be treated as a bare custom property
+            ":root { --foo: red; } a { background: url(http://example.com/--foo); }",
+            ":root { --foo: red; } a { background: url(\"--foo\"); }",
+            // Vendor-prefixed and additional properties accepting `<dashed-ident>` / `<custom-ident>`
+            "@property --foo {} a { -webkit-animation-name: --foo; }",
+            "@property --foo {} a { -webkit-transition-property: --foo; }",
+            "@property --foo {} a { font-family: --foo; }",
+            // Case-insensitive special functions (`VAR`, `RUNNING`, `ANCHOR`, `ANCHOR-SIZE`, `STYLE`)
+            ":root { --foo: red; } a { color: VAR(--foo); }",
+            "@property --foo {} a { position: RUNNING(--foo); }",
+            "@property --foo {} a { top: ANCHOR(--foo bottom); }",
+            "@property --foo {} a { width: ANCHOR-SIZE(--foo width); }",
+            ":root { --theme: dark; } a { color: if(STYLE(--theme: light): black; else: white;); }",
+            // Multi-byte UTF-8 escapes in selectors, strings, and values
+            ":root { --цвет: red; } a.\\ä { content: \"\\🎨 --цвет\"; color: var(--цвет); }",
+        ];
+
+        let fail = [
+            // Trailing `!important` without whitespace before `!`
+            reject(
+                ":root { --foo: red; } a { color: --foo!important; }",
+                None,
+                rejected("--foo"),
+                (1, 34, 1, 39),
+            ),
+            // Comments inside `@property` prelude and between property name and `:`
+            reject(
+                "@property /* c */ --foo {} a { --bar /* c */: 1; color: --foo; }",
+                None,
+                rejected("--foo"),
+                (1, 57, 1, 62),
+            ),
+            // Multi-byte UTF-8 custom property name
+            reject(
+                ":root { --цвет: red; } a { color: --цвет; }",
+                None,
+                rejected("--цвет"),
+                (1, 35, 1, 41),
+            ),
+        ];
+
+        Tester::new(NAME, json!([true]), pass, fail).test();
+
+        // SCSS single-line `//` comments should neither declare custom properties nor be checked
+        let scss_pass = [
+            "// :root { --foo: red; }\na { color: --foo; }",
+            ":root { --foo: red; }\na {\n  // color: --foo;\n  color: var(--foo);\n}",
+        ];
+        Tester::new(NAME, json!([true]), scss_pass, [])
+            .with_custom_syntax("postcss-scss")
+            .test();
     }
 }

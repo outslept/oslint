@@ -1,12 +1,31 @@
+//! Limits the number of values for a list of properties within declarations
+//! (`declaration-property-max-values`).
+//!
+//! This rule is a 1:1 behavioral port of Stylelint's official
+//! [`declaration-property-max-values`](https://stylelint.io/user-guide/rules/declaration-property-max-values/)
+//! rule.
+//!
+//! # Checked Constructs
+//!
+//! 1. **Standard declaration values**: Inspects each declaration whose property
+//!    matches a configured string or `/regex/` key (using first-match precedence)
+//!    and whose value passes [`is_standard_syntax_value`].
+//! 2. **Top-level value node counting**: Counts top-level `word`, `function`,
+//!    and `string` nodes in the declaration value (matching `postcss-value-parser`).
+//!    Whitespace, comments (`/* ... */`), and dividers (`,`, `:`, `/`) are not
+//!    counted.
+//!
+//! # Configuration
+//!
+//! - **Primary option**: An object mapping property names or `/regex/` strings to
+//!   non-negative integer maximums (e.g., `{"border": 2, "/^margin/": 1}`).
+
 use oxc_css_parser::{Span, ast::Declaration};
 
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{
-        OptionMatcher, ValueTokenKind, decl_value_span, ident_name, is_standard_syntax_value,
-        tokenize_value,
-    },
+    utils::{OptionMatcher, decl_value_span, ident_name, is_standard_syntax_value},
 };
 
 crate::define_stx_lint! {
@@ -22,26 +41,31 @@ crate::define_stx_lint! {
     /// a { margin: var(--space); } /* passes */
     /// a { margin: 0 1px; } /* reported */
     /// ```
-    "declaration-property-max-values", restriction;
-    #[derive(Debug, Default)]
+    "declaration-property-max-values", restriction,
+    short_description = "Limit the number of values for a list of properties within declarations";
+    #[derive(Debug, Default, Clone)]
     pub struct DeclarationPropertyMaxValues {
+        /// Ordered list of property matchers and their maximum allowed value counts.
         entries: Vec<(OptionMatcher, u64)>,
     }
 }
 
 impl DeclarationPropertyMaxValues {
+    /// Creates a rule instance from the primary configuration option.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
         let object = primary.as_object()?;
         let mut entries = Vec::with_capacity(object.len());
         for (key, value) in object {
-            if let Some(max) = value.as_u64() {
-                entries.push((OptionMatcher::parse(key), max));
-            }
+            let max = value.as_u64()?;
+            entries.push((OptionMatcher::parse(key), max));
         }
         Some(Self { entries })
     }
 }
 
+/// Formats the diagnostic message when a declaration exceeds the maximum number of values.
+#[must_use]
 pub fn expected_message(property: &str, max: u64) -> String {
     format!("Too many values for property \"{property}\", maximum {max}")
 }
@@ -55,25 +79,21 @@ impl Rule for DeclarationPropertyMaxValues {
         let Some(prop) = ident_name(&decl.name) else {
             return;
         };
+        let Some(max) = self
+            .entries
+            .iter()
+            .find_map(|(matcher, max)| matcher.is_match(prop).then_some(*max))
+        else {
+            return;
+        };
         let Some(value_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
-        if !is_standard_syntax_value(ctx.slice(value_span)) {
+        let value = ctx.slice(value_span);
+        if !is_standard_syntax_value(value) {
             return;
         }
-
-        let mut max = None;
-        for (matcher, value) in &self.entries {
-            if matcher.is_match(prop) {
-                max = Some(*value);
-                break;
-            }
-        }
-        let Some(max) = max else {
-            return;
-        };
-
-        if count_value_nodes(ctx.source, value_span) as u64 <= max {
+        if (count_value_nodes(value) as u64) <= max {
             return;
         }
 
@@ -93,56 +113,153 @@ impl Rule for DeclarationPropertyMaxValues {
     }
 }
 
-fn count_value_nodes(source: &str, span: Span) -> usize {
-    let tokens = tokenize_value(source, span);
-    let mut depth = 0usize;
-    let mut count = 0usize;
-    let mut i = 0;
-    while i < tokens.len() {
-        match tokens[i].kind {
-            ValueTokenKind::Function => {
-                if depth == 0 {
-                    count += 1;
-                }
-                depth += 1;
-            }
-            ValueTokenKind::CloseParen => {
-                depth = depth.saturating_sub(1);
-            }
-            ValueTokenKind::Comma | ValueTokenKind::Slash => {}
-            _ => {
-                if depth == 0 {
-                    count += 1;
-                    if tokens[i].raw == "#" {
-                        while i + 1 < tokens.len()
-                            && tokens[i + 1].span.start == tokens[i].span.end
-                            && !matches!(
-                                tokens[i + 1].kind,
-                                ValueTokenKind::Comma
-                                    | ValueTokenKind::Slash
-                                    | ValueTokenKind::Function
-                                    | ValueTokenKind::CloseParen
-                            )
-                        {
-                            i += 1;
-                        }
-                    }
-                }
-            }
+/// Advances past a backslash escape sequence starting at `backslash_idx`,
+/// respecting UTF-8 character boundaries.
+#[inline]
+fn skip_escape(s: &str, backslash_idx: usize) -> usize {
+    let next = backslash_idx + 1;
+    if next >= s.len() {
+        return s.len();
+    }
+    match s[next..].chars().next() {
+        Some(ch) => next + ch.len_utf8(),
+        None => s.len(),
+    }
+}
+
+/// Advances past a quoted string starting at `quote_idx`.
+#[inline]
+fn skip_quoted(s: &str, quote_idx: usize) -> usize {
+    let bytes = s.as_bytes();
+    let quote = bytes[quote_idx];
+    let mut i = quote_idx + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i = skip_escape(s, i),
+            b if b == quote => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// Advances past a `/* ... */` block comment starting at `start_idx`.
+#[inline]
+fn skip_block_comment(bytes: &[u8], start_idx: usize) -> usize {
+    let mut i = start_idx + 2;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            return i + 2;
         }
         i += 1;
     }
+    bytes.len()
+}
+
+/// Advances past a parenthesized group `(...)` starting at `open_paren_idx`.
+#[inline]
+fn skip_parenthesized(s: &str, open_paren_idx: usize, is_url: bool) -> usize {
+    let bytes = s.as_bytes();
+    let mut i = open_paren_idx + 1;
+
+    if is_url {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < bytes.len() && !matches!(bytes[i], b'"' | b'\'') {
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'\\' => i = skip_escape(s, i),
+                    b')' => return i + 1,
+                    _ => i += 1,
+                }
+            }
+            return bytes.len();
+        }
+    }
+
+    let mut depth = 1usize;
+    while i < bytes.len() && depth > 0 {
+        match bytes[i] {
+            b'\\' => i = skip_escape(s, i),
+            b'"' | b'\'' => i = skip_quoted(s, i),
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                i = skip_block_comment(bytes, i);
+            }
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+/// Counts top-level value nodes (`word`, `function`, and `string`) in a CSS
+/// declaration value, matching `postcss-value-parser`.
+#[must_use]
+fn count_value_nodes(value: &str) -> usize {
+    let bytes = value.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut count = 0;
+
+    while i < len {
+        match bytes[i] {
+            b' ' | b'\t' | b'\n' | b'\r' | 0x0c => {
+                i += 1;
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i = skip_block_comment(bytes, i);
+            }
+            b',' | b':' | b'/' => {
+                i += 1;
+            }
+            b'"' | b'\'' => {
+                count += 1;
+                i = skip_quoted(value, i);
+            }
+            b'(' => {
+                count += 1;
+                i = skip_parenthesized(value, i, false);
+            }
+            b')' => {
+                count += 1;
+                i += 1;
+            }
+            _ => {
+                let word_start = i;
+                count += 1;
+                while i < len {
+                    match bytes[i] {
+                        b'\\' => i = skip_escape(value, i),
+                        b' ' | b'\t' | b'\n' | b'\r' | 0x0c | b'"' | b'\'' | b',' | b':' | b'/'
+                        | b'(' | b')' => break,
+                        _ => i += 1,
+                    }
+                }
+                let word = &value[word_start..i];
+                if i < len && bytes[i] == b'(' {
+                    let is_url = word.eq_ignore_ascii_case("url");
+                    i = skip_parenthesized(value, i, is_url);
+                }
+            }
+        }
+    }
+
     count
 }
 
 #[cfg(test)]
 mod tests {
+    use super::expected_message as expected;
     use crate::tester::{Tester, reject};
     use serde_json::json;
-
-    fn expected(property: &str, max: u64) -> String {
-        format!("Too many values for property \"{property}\", maximum {max}")
-    }
 
     #[test]
     fn default_config() {
@@ -210,6 +327,68 @@ mod tests {
                 "border": 2,
                 "/^margin/": 1,
                 "/(-webkit-)?transform$/": 1,
+            }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn nested_parentheses_strings_dividers_and_edge_cases() {
+        let pass = [
+            "a { margin: calc((1px + 2px) + 3px); }",
+            "a { margin: calc((1px + (2px * 3)) / 2); }",
+            "a { margin: 1px !important; }",
+            "a { border: 1px solid #ff00aa; }",
+            "a { font-family: \"Open Sans\", sans-serif; }",
+            "a { grid-row: 1 / 2; }",
+            "a { background: url(http://example.com/a/b.png); }",
+            "a { content: attr(data-label \") extra\"); }",
+            "a { content: \"hello\\ world\"; }",
+        ];
+        let fail = [
+            reject(
+                "a { margin: calc((1px + 2px) + 3px) 4px; }",
+                None,
+                expected("margin", 1),
+                (1, 5, 1, 41),
+            ),
+            reject(
+                "a { margin: 1px 2px !important; }",
+                None,
+                expected("margin", 1),
+                (1, 5, 1, 32),
+            ),
+            reject(
+                "a { margin: 1px 2px }",
+                None,
+                expected("margin", 1),
+                (1, 5, 1, 20),
+            ),
+            reject(
+                "a { font-family: \"Open Sans\", Arial, sans-serif; }",
+                None,
+                expected("font-family", 2),
+                (1, 5, 1, 49),
+            ),
+            reject(
+                "a { grid-row: 1 / 2 / 3; }",
+                None,
+                expected("grid-row", 2),
+                (1, 5, 1, 25),
+            ),
+        ];
+
+        Tester::new(
+            "declaration-property-max-values",
+            json!([{
+                "margin": 1,
+                "border": 3,
+                "font-family": 2,
+                "grid-row": 2,
+                "background": 1,
+                "content": 1,
             }]),
             pass,
             fail,

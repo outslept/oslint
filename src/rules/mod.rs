@@ -47,7 +47,6 @@ pub mod declaration_block_no_duplicate_custom_properties;
 pub mod declaration_block_no_duplicate_properties;
 pub mod declaration_block_no_redundant_longhand_properties;
 pub mod declaration_block_no_shorthand_property_overrides;
-pub mod declaration_block_single_line_max_declarations;
 pub mod declaration_empty_line_before;
 pub mod declaration_no_important;
 pub mod declaration_property_custom_property_allowed_list;
