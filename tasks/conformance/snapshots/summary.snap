@@ -1,0 +1,188 @@
+# oslint stylelint conformance — `cargo run --release -p oslint-conformance`
+# upstream: https://github.com/stylelint/stylelint.git
+# stylelint_sha: b42fb68828fb4badf5fb8f17c100cd92f98f46c9
+# status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
+
+rules_100_pct_strict: 99/153 (64.71%)
+strict_pass_rate:     8324/8675 (95.95%)
+lenient_pass_rate:    8385/8675 (96.66%)
+accounting_balance:   extracted=8790 = strict(8324) + perr(61) + failed(290) + panic(0) + skip_syntax(111) + skip_flag(4)
+
+# by syntax
+syntax          extract     eval   strict   perr  failed  panic    skip  strict%
+--------------------------------------------------------------------------------
+css                8009     8005     7665     61     279      0       4   95.75%
+scss                465      465      459      0       6      0       0   98.71%
+sass                  4        4        2      0       2      0       0   50.00%
+less                201      201      198      0       3      0       0   98.51%
+other (skip)        111        0        0      0       0      0     111    0.00%
+--------------------------------------------------------------------------------
+total              8790     8675     8324     61     290      0     115   95.95%
+
+# failures by category
+category                    count    share%
+-------------------------------------------
+ParseErrorOnAccept             74    25.52%
+ParseErrorOnReject              1     0.34%
+UnexpectedWarning               6     2.07%
+WarningCount                    2     0.69%
+Message                       148    51.03%
+Fix                             1     0.34%
+EditInfo                       58    20.00%
+
+# by rule
+status  rule                                           strict   eval  perr failed panic  skip  strict%
+------------------------------------------------------------------------------------------------------
+[PASS ] alpha-value-notation                               93     93     0      0     0     0   100.0%
+[FAIL ] annotation-no-unknown                               8      9     0      1     0     0    88.9%
+[PERR ] at-charset-rule-no-invalid                         27     32     5      0     0     0    84.4%
+[PASS ] at-rule-allowed-list                               16     16     0      0     0     0   100.0%
+[PASS ] at-rule-descriptor-no-unknown                      22     22     0      0     0     1   100.0%
+[PASS ] at-rule-descriptor-value-no-unknown                19     19     0      0     0     1   100.0%
+[PASS ] at-rule-disallowed-list                            15     15     0      0     0     0   100.0%
+[FAIL ] at-rule-empty-line-before                         357    360     1      2     0     0    99.2%
+[FAIL ] at-rule-no-deprecated                              13     14     0      1     0     0    92.9%
+[FAIL ] at-rule-no-unknown                                 44     46     0      2     0     0    95.7%
+[PASS ] at-rule-no-vendor-prefix                           12     12     0      0     0     0   100.0%
+[FAIL ] at-rule-prelude-no-invalid                          9     15     3      3     0     0    60.0%
+[PASS ] at-rule-property-required-list                     10     10     0      0     0     0   100.0%
+[FAIL ] block-no-empty                                     47     49     0      2     0     0    95.9%
+[PASS ] block-no-redundant-nested-style-rules              22     22     0      0     0     0   100.0%
+[PASS ] color-function-alias-notation                      16     16     0      0     0     0   100.0%
+[FAIL ] color-function-notation                            65     66     0      1     0     0    98.5%
+[PASS ] color-hex-alpha                                    13     13     0      0     0     0   100.0%
+[PASS ] color-hex-length                                   38     38     0      0     0    18   100.0%
+[PASS ] color-named                                        94     94     0      0     0     0   100.0%
+[PASS ] color-no-hex                                       19     19     0      0     0     8   100.0%
+[FAIL ] color-no-invalid-hex                               16     18     0      2     0     2    88.9%
+[PASS ] comment-empty-line-before                          84     84     0      0     0     0   100.0%
+[PASS ] comment-no-empty                                   11     11     0      0     0     0   100.0%
+[PASS ] comment-pattern                                    11     11     0      0     0     0   100.0%
+[PASS ] comment-whitespace-inside                          47     47     0      0     0     0   100.0%
+[PASS ] comment-word-disallowed-list                       61     61     0      0     0     0   100.0%
+[FAIL ] container-name-pattern                             29     32     0      3     0     0    90.6%
+[FAIL ] custom-media-pattern                               14     18     2      2     0     0    77.8%
+[PASS ] custom-property-empty-line-before                 115    115     0      0     0     1   100.0%
+[FAIL ] custom-property-no-missing-var-function            48     50     1      1     0     0    96.0%
+[FAIL ] custom-property-pattern                            26     30     3      1     0     0    86.7%
+[PASS ] declaration-block-no-duplicate-custom-properties     19     19     0      0     0    13   100.0%
+[FAIL ] declaration-block-no-duplicate-properties         113    114     0      1     0    10    99.1%
+[FAIL ] declaration-block-no-redundant-longhand-properties     91     98     0      7     0     9    92.9%
+[PASS ] declaration-block-no-shorthand-property-overrides     45     45     0      0     0     9   100.0%
+[FAIL ] declaration-empty-line-before                     150    152     0      2     0     6    98.7%
+[PASS ] declaration-no-important                            4      4     0      0     0     0   100.0%
+[PASS ] declaration-property-custom-property-allowed-list     12     12     0      0     0     0   100.0%
+[PASS ] declaration-property-max-values                    18     18     0      0     0     0   100.0%
+[PASS ] declaration-property-unit-allowed-list             44     44     0      0     0     0   100.0%
+[PASS ] declaration-property-unit-disallowed-list          34     34     0      0     0     0   100.0%
+[PASS ] declaration-property-value-allowed-list            12     12     0      0     0     0   100.0%
+[PASS ] declaration-property-value-disallowed-list         31     31     0      0     0     0   100.0%
+[PASS ] declaration-property-value-keyword-no-deprecated     22     22     0      0     0     0   100.0%
+[FAIL ] declaration-property-value-no-unknown             111    183     0     72     0     0    60.7%
+[PASS ] display-notation                                   26     26     0      0     0     0   100.0%
+[FAIL ] font-family-name-quotes                           148    152     0      4     0     0    97.4%
+[PASS ] font-family-no-duplicate-names                     20     20     0      0     0     0   100.0%
+[PASS ] font-family-no-missing-generic-family-keyword      66     66     0      0     0     0   100.0%
+[FAIL ] font-weight-notation                               85     86     0      1     0     0    98.8%
+[PASS ] function-allowed-list                              38     38     0      0     0     0   100.0%
+[FAIL ] function-calc-no-unspaced-operator                118    135     0     17     0     0    87.4%
+[PASS ] function-disallowed-list                           36     36     0      0     0     0   100.0%
+[PASS ] function-linear-gradient-no-nonstandard-direction     66     66     0      0     0     0   100.0%
+[PASS ] function-name-case                                 96     96     0      0     0     0   100.0%
+[FAIL ] function-no-unknown                                31     33     0      2     0     0    93.9%
+[PASS ] function-url-no-scheme-relative                    33     33     0      0     0     4   100.0%
+[FAIL ] function-url-quotes                               132    147     0     15     0     4    89.8%
+[PASS ] function-url-scheme-allowed-list                   62     62     0      0     0     0   100.0%
+[PASS ] function-url-scheme-disallowed-list                50     50     0      0     0     0   100.0%
+[PASS ] hue-degree-notation                                52     52     0      0     0     0   100.0%
+[PASS ] import-notation                                    30     30     0      0     0     0   100.0%
+[PASS ] keyframe-block-no-duplicate-selectors              13     13     0      0     0     0   100.0%
+[PASS ] keyframe-declaration-no-important                  13     13     0      0     0     0   100.0%
+[FAIL ] keyframe-selector-notation                         57     63     0      6     0     0    90.5%
+[PASS ] keyframes-name-pattern                             11     11     0      0     0     0   100.0%
+[PASS ] layer-name-pattern                                 19     19     0      0     0     0   100.0%
+[FAIL ] length-zero-no-unit                               115    124     1      8     0     0    92.7%
+[FAIL ] lightness-notation                                 56     58     0      2     0     0    96.6%
+[PERR ] max-nesting-depth                                  66     67     1      0     0     0    98.5%
+[PASS ] media-feature-name-allowed-list                    43     43     0      0     0     0   100.0%
+[PASS ] media-feature-name-disallowed-list                 40     40     0      0     0     0   100.0%
+[PASS ] media-feature-name-no-unknown                      83     83     0      0     0     0   100.0%
+[FAIL ] media-feature-name-no-vendor-prefix                20     21     0      1     0     0    95.2%
+[PASS ] media-feature-name-unit-allowed-list               23     23     0      0     0     0   100.0%
+[PERR ] media-feature-name-value-allowed-list              23     24     1      0     0     0    95.8%
+[PASS ] media-feature-name-value-no-unknown               116    116     0      0     0     0   100.0%
+[FAIL ] media-feature-range-notation                       43     46     0      3     0     0    93.5%
+[PERR ] media-query-no-invalid                             47     52     5      0     0     0    90.4%
+[PASS ] media-type-no-deprecated                           22     22     0      0     0     0   100.0%
+[PASS ] named-grid-areas-no-invalid                        27     27     0      0     0     0   100.0%
+[PASS ] nesting-selector-no-missing-scoping-root           34     34     0      0     0     3   100.0%
+[FAIL ] no-descending-specificity                          60     62     1      1     0     4    96.8%
+[PASS ] no-duplicate-at-import-rules                       33     33     0      0     0     0   100.0%
+[PASS ] no-duplicate-selectors                             67     67     0      0     0     3   100.0%
+[PASS ] no-empty-source                                    17     17     0      0     0     3   100.0%
+[FAIL ] no-invalid-double-slash-comments                    8     15     6      1     0     0    53.3%
+[PASS ] no-invalid-position-at-import-rule                 20     20     0      0     0     0   100.0%
+[PASS ] no-invalid-position-declaration                    42     42     0      0     0     4   100.0%
+[FAIL ] no-irregular-whitespace                            64     70     0      6     0     0    91.4%
+[PASS ] no-unknown-animations                              47     47     0      0     0     0   100.0%
+[PASS ] no-unknown-custom-media                            14     14     0      0     0     0   100.0%
+[FAIL ] no-unknown-custom-properties                        9     10     0      1     0     0    90.0%
+[PASS ] number-max-precision                               64     64     0      0     0     0   100.0%
+[PASS ] property-allowed-list                              46     46     0      0     0     0   100.0%
+[PASS ] property-disallowed-list                           38     38     0      0     0     0   100.0%
+[FAIL ] property-layout-mappings                           61    123     0     62     0     0    49.6%
+[PASS ] property-no-deprecated                             13     13     0      0     0     0   100.0%
+[PASS ] property-no-unknown                                57     57     0      0     0     6   100.0%
+[PASS ] property-no-vendor-prefix                          35     35     0      0     0     0   100.0%
+[FAIL ] relative-selector-nesting-notation                 27     36     0      9     0     0    75.0%
+[FAIL ] rule-empty-line-before                            133    135     0      2     0     0    98.5%
+[PASS ] rule-nesting-at-rule-required-list                  9      9     0      0     0     0   100.0%
+[PASS ] rule-selector-property-disallowed-list             25     25     0      0     0     0   100.0%
+[PASS ] selector-anb-no-unmatchable                        27     27     0      0     0     0   100.0%
+[PASS ] selector-attribute-name-disallowed-list            15     15     0      0     0     0   100.0%
+[PASS ] selector-attribute-operator-allowed-list           17     17     0      0     0     0   100.0%
+[PASS ] selector-attribute-operator-disallowed-list        17     17     0      0     0     0   100.0%
+[FAIL ] selector-attribute-quotes                          59     61     0      2     0     0    96.7%
+[PASS ] selector-class-pattern                             51     51     0      0     0     0   100.0%
+[PASS ] selector-combinator-allowed-list                   17     17     0      0     0     0   100.0%
+[PASS ] selector-combinator-disallowed-list                15     15     0      0     0     0   100.0%
+[PASS ] selector-disallowed-list                           42     42     0      0     0     0   100.0%
+[PASS ] selector-id-pattern                                32     32     0      0     0     0   100.0%
+[FAIL ] selector-max-attribute                             52     53     0      1     0     0    98.1%
+[PASS ] selector-max-class                                 33     33     0      0     0     0   100.0%
+[PASS ] selector-max-combinators                           54     54     0      0     0     0   100.0%
+[PASS ] selector-max-compound-selectors                    65     65     0      0     0     0   100.0%
+[PASS ] selector-max-id                                    76     76     0      0     0     0   100.0%
+[PASS ] selector-max-pseudo-class                          32     32     0      0     0     0   100.0%
+[FAIL ] selector-max-specificity                           77     79     0      2     0     0    97.5%
+[PASS ] selector-max-type                                 130    130     0      0     0     0   100.0%
+[PASS ] selector-max-universal                             64     64     0      0     0     0   100.0%
+[PASS ] selector-nested-pattern                            40     40     0      0     0     0   100.0%
+[PERR ] selector-no-deprecated                             31     32     1      0     0     0    96.9%
+[PERR ] selector-no-invalid                                45     54     9      0     0     0    83.3%
+[FAIL ] selector-no-qualifying-type                       576    577     0      1     0     0    99.8%
+[PASS ] selector-no-unmatchable                            53     53     0      0     0     0   100.0%
+[PASS ] selector-no-vendor-prefix                          23     23     0      0     0     0   100.0%
+[FAIL ] selector-not-notation                              24     31     4      3     0     0    77.4%
+[PASS ] selector-pseudo-class-allowed-list                 38     38     0      0     0     1   100.0%
+[PASS ] selector-pseudo-class-disallowed-list              45     45     0      0     0     0   100.0%
+[FAIL ] selector-pseudo-class-no-unknown                   88     90     1      1     0     0    97.8%
+[PASS ] selector-pseudo-element-allowed-list               25     25     0      0     0     0   100.0%
+[PASS ] selector-pseudo-element-colon-notation             42     42     0      0     0     0   100.0%
+[PASS ] selector-pseudo-element-disallowed-list            21     21     0      0     0     0   100.0%
+[PASS ] selector-pseudo-element-no-unknown                 57     57     0      0     0     0   100.0%
+[FAIL ] selector-type-case                                 77     78     0      1     0     0    98.7%
+[PASS ] selector-type-no-unknown                           93     93     0      0     0     2   100.0%
+[PASS ] shorthand-property-no-redundant-values            104    104     0      0     0     0   100.0%
+[FAIL ] string-no-newline                                  12     21     5      4     0     3    57.1%
+[FAIL ] syntax-string-no-invalid                            1     19     7     11     0     0     5.3%
+[PASS ] time-min-milliseconds                             104    104     0      0     0     0   100.0%
+[PASS ] unit-allowed-list                                  72     72     0      0     0     0   100.0%
+[PERR ] unit-disallowed-list                              109    110     1      0     0     0    99.1%
+[FAIL ] unit-layout-mappings                               21     30     0      9     0     0    70.0%
+[FAIL ] unit-no-unknown                                   126    127     0      1     0     0    99.2%
+[FAIL ] value-keyword-case                                500    502     0      2     0     0    99.6%
+[FAIL ] value-keyword-layout-mappings                      38     46     0      8     0     0    82.6%
+[PERR ] value-no-invalid                                   32     35     3      0     0     0    91.4%
+[PASS ] value-no-vendor-prefix                             42     42     0      0     0     0   100.0%
+[PASS ] value-type-custom-property-required-list           34     34     0      0     0     0   100.0%

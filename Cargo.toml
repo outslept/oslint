@@ -11,7 +11,7 @@ keywords = ["css", "scss", "lint", "stylelint", "linter"]
 categories = ["command-line-utilities", "development-tools", "web-programming"]
 
 [workspace]
-members = ["napi"]
+members = ["napi", "tasks/conformance"]
 resolver = "3"
 
 [dependencies]
@@ -20,7 +20,6 @@ globset = "0.4.21"
 ignore = "0.4.34"
 memchr = "2.8.3"
 oxc-css-parser = "0.0.22"
-oxc_allocator = "0.159.0"
 rayon = "1.12.0"
 regex = "1.13.2"
 serde = { version = "1.0.229", features = ["derive"] }

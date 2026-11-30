@@ -443,8 +443,18 @@ dependencies = [
  "ignore",
  "memchr",
  "oxc-css-parser",
- "oxc_allocator",
  "rayon",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oslint-conformance"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oslint",
  "regex",
  "serde",
  "serde_json",

@@ -1,6 +1,4 @@
 /target
-oxc-css-parser
-stylelint
 /napi/node_modules/
 /napi/npm/
 /napi/artifacts/
@@ -9,3 +7,4 @@ stylelint
 /napi/*.node
 /napi/*.tgz
 /example/node_modules/
+tasks/conformance/repos/
