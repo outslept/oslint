@@ -63,7 +63,6 @@ impl Deref for AtRulePreludeNoInvalid {
     }
 }
 
-/// Formats the diagnostic message matching Stylelint's `messages.rejected`.
 #[inline]
 #[must_use]
 fn rejected(at_rule: &str, prelude: &str) -> String {
@@ -477,6 +476,7 @@ fn strip_comments(input: &str) -> String {
 fn find_at_rule_header_end(bytes: &[u8], mut pos: usize) -> usize {
     let len = bytes.len();
     let mut paren_depth: u32 = 0;
+    let mut interp_depth: u32 = 0;
     while pos < len {
         let b = bytes[pos];
         // Skip block comments.
@@ -494,11 +494,21 @@ fn find_at_rule_header_end(bytes: &[u8], mut pos: usize) -> usize {
             pos = skip_quoted_string(bytes, pos + 1, b);
             continue;
         }
+        if b == b'{' && pos > 0 && matches!(bytes[pos - 1], b'#' | b'@' | b'$') {
+            interp_depth += 1;
+            pos += 1;
+            continue;
+        }
+        if b == b'}' && interp_depth > 0 {
+            interp_depth -= 1;
+            pos += 1;
+            continue;
+        }
         if b == b'(' {
             paren_depth += 1;
         } else if b == b')' {
             paren_depth = paren_depth.saturating_sub(1);
-        } else if paren_depth == 0 && matches!(b, b'{' | b';' | b'}') {
+        } else if paren_depth == 0 && interp_depth == 0 && matches!(b, b'{' | b';' | b'}') {
             return pos;
         }
         pos += 1;
@@ -507,8 +517,7 @@ fn find_at_rule_header_end(bytes: &[u8], mut pos: usize) -> usize {
 }
 
 /// Trims leading (`raws.afterName`) and trailing (`raws.between`) ASCII
-/// whitespace and block comments from `start..end`, matching PostCSS `atRule.params`
-/// and `atRuleParamIndex(atRule)`.
+/// whitespace and block comments from `start..end`.
 #[must_use]
 fn trim_prelude_range(bytes: &[u8], mut start: usize, mut end: usize) -> (usize, usize) {
     // Trim leading whitespace and block comments (`raws.afterName`).

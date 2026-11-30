@@ -1,8 +1,6 @@
 //! Specifies a list of allowed custom properties for a declaration property
 //! (`declaration-property-custom-property-allowed-list`).
 //!
-
-//!
 //! # Checked Constructs
 //!
 //! 1. **`var()` custom property references**: inspects the first argument of
@@ -123,6 +121,8 @@ impl Rule for DeclarationPropertyCustomPropertyAllowedList {
         }
 
         let tokens = tokenize_value(ctx.source, value_span);
+        let bytes = ctx.source.as_bytes();
+        let max_end = value_span.end as usize;
         for (index, token) in tokens.iter().enumerate() {
             if token.kind != ValueTokenKind::Function {
                 continue;
@@ -134,7 +134,18 @@ impl Rule for DeclarationPropertyCustomPropertyAllowedList {
             let Some(first) = tokens.get(index + 1) else {
                 continue;
             };
-            let custom_property = first.raw;
+            let start = first.span.start as usize;
+            let mut end = start;
+            while end < max_end {
+                let b = bytes[end];
+                if b.is_ascii_whitespace()
+                    || matches!(b, b',' | b'(' | b')' | b':' | b'"' | b'\'' | b';' | b'/')
+                {
+                    break;
+                }
+                end += 1;
+            }
+            let custom_property = &ctx.source[start..end];
             if !is_custom_property(custom_property) || !is_standard_syntax_value(custom_property) {
                 continue;
             }
@@ -146,7 +157,10 @@ impl Rule for DeclarationPropertyCustomPropertyAllowedList {
             }
             ctx.report(
                 self.name(),
-                first.span,
+                oxc_css_parser::Span {
+                    start: first.span.start,
+                    end: end as u32,
+                },
                 rejected_message(prop, custom_property),
             );
         }

@@ -99,6 +99,30 @@ fn strip_hack_unit(unit: &str) -> &str {
     unit
 }
 
+/// Extends a dimension token span across a trailing IE CSS hack suffix (`\0`, `\9`, etc.).
+#[inline]
+#[must_use]
+fn extend_hack_span(
+    source: &str,
+    max_end: u32,
+    span: oxc_css_parser::Span,
+) -> oxc_css_parser::Span {
+    let bytes = source.as_bytes();
+    let end = span.end as usize;
+    let limit = max_end as usize;
+    if end + 1 < limit && bytes[end] == b'\\' && bytes[end + 1].is_ascii_digit() {
+        let mut new_end = end + 2;
+        while new_end < limit && bytes[new_end].is_ascii_digit() {
+            new_end += 1;
+        }
+        return oxc_css_parser::Span {
+            start: span.start,
+            end: new_end as u32,
+        };
+    }
+    span
+}
+
 impl Rule for DeclarationPropertyUnitAllowedList {
     fn name(&self) -> &'static str {
         Self::NAME
@@ -148,15 +172,17 @@ impl Rule for DeclarationPropertyUnitAllowedList {
                 }
                 _ if skip_from.is_some() => {}
                 ValueTokenKind::Dimension { num_len } => {
-                    if !is_standard_syntax_value(token.raw) {
+                    let span = extend_hack_span(ctx.source, value_span.end, token.span);
+                    let raw = ctx.slice(span);
+                    if !is_standard_syntax_value(raw) {
                         continue;
                     }
-                    let unit = strip_hack_unit(&token.raw[num_len..]);
+                    let unit = strip_hack_unit(&raw[num_len..]);
                     if unit.is_empty() {
                         continue;
                     }
                     if !allowed.iter().any(|u| u.eq_ignore_ascii_case(unit)) {
-                        ctx.report(self.name(), token.span, rejected_message(prop, unit));
+                        ctx.report(self.name(), span, rejected_message(prop, unit));
                     }
                 }
                 ValueTokenKind::Percentage if !allowed.iter().any(|u| u == "%") => {

@@ -183,7 +183,7 @@ impl Rule for CommentWordDisallowedList {
             let last_char_len = raw[last_start..].chars().next().map_or(0, char::len_utf8);
             let truncated_end = (last_start + last_char_len).min(raw.len());
             if !word.is_empty()
-                && let Some(idx) = raw[..truncated_end].find(word)
+                && let Some(idx) = raw[..last_start].find(word)
             {
                 Span {
                     start: comment.span.start + idx as u32,
@@ -237,7 +237,6 @@ fn postcss_last_token_start(raw: &str) -> usize {
     j
 }
 
-/// Extracts and trims the inner text of a comment, matching PostCSS's `comment.text`.
 #[must_use]
 #[inline]
 fn extract_comment_text(raw: &str) -> &str {

@@ -324,9 +324,11 @@ fn extract_at_rule_name_and_prelude<'a>(
     let name = &raw[1..i];
 
     // Find end of prelude (top-level `{` or `;` or end of span)
+    // Find end of prelude (top-level `{` or `;` or end of span)
     let prelude_start = i;
     let mut j = i;
     let mut paren_depth = 0usize;
+    let mut interp_depth = 0usize;
     while j < len {
         let b = bytes[j];
         if b == b'\\' {
@@ -355,7 +357,7 @@ fn extract_at_rule_name_and_prelude<'a>(
                 while j + 1 < len && !(bytes[j] == b'*' && bytes[j + 1] == b'/') {
                     j += 1;
                 }
-                j = (j + 2).min(len);
+                j = (i + 2).max((j + 2).min(len));
                 continue;
             } else if bytes[j + 1] == b'/' {
                 j += 2;
@@ -365,11 +367,21 @@ fn extract_at_rule_name_and_prelude<'a>(
                 continue;
             }
         }
+        if b == b'{' && j > 0 && matches!(bytes[j - 1], b'#' | b'@' | b'$') {
+            interp_depth += 1;
+            j += 1;
+            continue;
+        }
+        if b == b'}' && interp_depth > 0 {
+            interp_depth -= 1;
+            j += 1;
+            continue;
+        }
         if b == b'(' {
             paren_depth += 1;
         } else if b == b')' {
             paren_depth = paren_depth.saturating_sub(1);
-        } else if paren_depth == 0 && (b == b'{' || b == b';') {
+        } else if paren_depth == 0 && interp_depth == 0 && (b == b'{' || b == b';') {
             break;
         }
         j += 1;
