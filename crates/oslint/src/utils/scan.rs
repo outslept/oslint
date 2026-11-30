@@ -769,6 +769,351 @@ pub fn scan_selector_items<'a>(source: &'a str, list_span: Span) -> Vec<ScannedS
     items
 }
 
+/// A standard CSS at-rule found by [`for_each_standard_at_rule`].
+#[derive(Debug, Clone, Copy)]
+pub struct ScannedStandardAtRule<'a> {
+    /// At-rule name without the leading `@` (e.g. `"media"`).
+    pub name: &'a str,
+    /// Full at-rule token including the leading `@` (e.g. `"@media"`).
+    pub at_name: &'a str,
+    /// Byte span of `at_name` (`@name`).
+    pub span: Span,
+    /// Prelude slice trimmed of leading and trailing whitespace and comments.
+    pub prelude: &'a str,
+    /// Byte span of the trimmed `prelude`.
+    pub prelude_span: Span,
+    /// Whether the at-rule is terminated by `{` (a block) rather than `;` or EOF.
+    pub has_block: bool,
+}
+
+/// Scans `source` for standard CSS at-rules (matching Stylelint's
+/// `isStandardSyntaxAtRule` filtering) and invokes `f` for each matched at-rule.
+pub fn for_each_standard_at_rule<'a>(
+    source: &'a str,
+    mut f: impl FnMut(ScannedStandardAtRule<'a>),
+) {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut pos = 0;
+    let mut at_statement_start = true;
+
+    while pos < len {
+        // Whitespace preserves `at_statement_start`
+        if matches!(bytes[pos], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+            pos += 1;
+            continue;
+        }
+
+        // Block comments preserve `at_statement_start`
+        if bytes[pos] == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+            pos = skip_comment(bytes, pos);
+            continue;
+        }
+
+        // Strings are not statement starts
+        if matches!(bytes[pos], b'"' | b'\'') {
+            at_statement_start = false;
+            pos = skip_quoted(bytes, pos);
+            continue;
+        }
+
+        // Block braces and semicolons start a new statement context
+        if matches!(bytes[pos], b'{' | b'}' | b';') {
+            at_statement_start = true;
+            pos += 1;
+            continue;
+        }
+
+        // Skip top-level `#{...}` interpolation
+        if bytes[pos] == b'#'
+            && let Some(next) = skip_interpolation_brace(bytes, pos + 1, len)
+        {
+            at_statement_start = false;
+            pos = next;
+            continue;
+        }
+
+        if bytes[pos] == b'@' {
+            if !at_statement_start {
+                pos += 1;
+                continue;
+            }
+
+            let at_start = pos;
+            pos += 1;
+
+            let name_start = pos;
+            while pos < len && is_ident_char(bytes[pos]) {
+                pos += 1;
+            }
+            let name_end = pos;
+
+            // Empty or interpolated at-rule name like `@#{var}`, `@{var}`, `@-webkit-#{$var}`
+            if name_end == name_start
+                || (pos + 1 < len
+                    && matches!(bytes[pos], b'#' | b'@' | b'$')
+                    && bytes[pos + 1] == b'{')
+            {
+                at_statement_start = false;
+                continue;
+            }
+
+            // Look ahead past whitespace for Less variable assignment `@var: ...`
+            let mut look = pos;
+            while look < len && matches!(bytes[look], b' ' | b'\t') {
+                look += 1;
+            }
+            if look < len && bytes[look] == b':' {
+                at_statement_start = false;
+                continue;
+            }
+
+            // Scan prelude until `;`, `{`, `}`, or EOF at paren_depth == 0,
+            // tracking trimmed non-comment/non-whitespace bounds.
+            let mut paren_depth = 0usize;
+            let mut trimmed_start: Option<usize> = None;
+            let mut trimmed_end = name_end;
+
+            while pos < len {
+                if matches!(bytes[pos], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+                    pos += 1;
+                    continue;
+                }
+                if bytes[pos] == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+                    pos = skip_comment(bytes, pos);
+                    continue;
+                }
+                if matches!(bytes[pos], b'"' | b'\'') {
+                    let token_start = pos;
+                    pos = skip_quoted(bytes, pos);
+                    trimmed_start.get_or_insert(token_start);
+                    trimmed_end = pos;
+                    continue;
+                }
+                if matches!(bytes[pos], b'#' | b'@' | b'$')
+                    && let Some(next) = skip_interpolation_brace(bytes, pos + 1, len)
+                {
+                    let token_start = pos;
+                    pos = next;
+                    trimmed_start.get_or_insert(token_start);
+                    trimmed_end = pos;
+                    continue;
+                }
+                if paren_depth == 0 && matches!(bytes[pos], b';' | b'{' | b'}') {
+                    break;
+                }
+
+                let token_start = pos;
+                if bytes[pos] == b'(' {
+                    paren_depth += 1;
+                } else if bytes[pos] == b')' {
+                    paren_depth = paren_depth.saturating_sub(1);
+                }
+                pos += 1;
+                trimmed_start.get_or_insert(token_start);
+                trimmed_end = pos;
+            }
+
+            let has_block = pos < len && bytes[pos] == b'{';
+            let (prelude_start, prelude_end) = match trimmed_start {
+                Some(s) => (s, trimmed_end),
+                None => (name_end, name_end),
+            };
+            let prelude = &source[prelude_start..prelude_end];
+
+            // Match Stylelint's `isStandardSyntaxAtRule`:
+            // 1. Ignore blockless at-rules with empty params (`!atRule.nodes && atRule.params === ''`, e.g. SCSS `@content;`)
+            // 2. Ignore blockless Less mixin / detached ruleset calls (`!atRule.nodes && atRule.raws.afterName === '' && atRule.params[0] === '('`)
+            if !has_block
+                && (prelude.is_empty() || (prelude_start == name_end && prelude.starts_with('(')))
+            {
+                continue;
+            }
+
+            f(ScannedStandardAtRule {
+                name: &source[name_start..name_end],
+                at_name: &source[at_start..name_end],
+                span: Span {
+                    start: at_start as u32,
+                    end: name_end as u32,
+                },
+                prelude,
+                prelude_span: Span {
+                    start: prelude_start as u32,
+                    end: prelude_end as u32,
+                },
+                has_block,
+            });
+
+            continue;
+        }
+
+        at_statement_start = false;
+        pos += 1;
+    }
+}
+
+const fn is_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b >= 0x80
+}
+
+#[inline]
+#[must_use]
+const fn is_at_rule_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
+}
+
+#[inline]
+#[must_use]
+const fn is_at_rule_ident_char(b: u8) -> bool {
+    is_at_rule_ident_start(b) || b.is_ascii_digit()
+}
+
+#[inline]
+#[must_use]
+fn skip_line_comment(bytes: &[u8], mut pos: usize) -> usize {
+    let len = bytes.len();
+    while pos < len {
+        if bytes[pos] == b'\n' {
+            return pos + 1;
+        }
+        pos += 1;
+    }
+    len
+}
+
+#[must_use]
+fn scan_standard_at_rule_header(bytes: &[u8], name_end: usize) -> Option<(usize, usize, bool)> {
+    // `@name:` is a Less variable definition (`atRule.variable`), not a standard at-rule.
+    if bytes.get(name_end) == Some(&b':') {
+        return None;
+    }
+    // Interpolation attached directly to the at-rule name (`@prefix-#{$var}`, `@prefix@{var}`, `@prefix$var`).
+    if bytes.get(name_end) == Some(&b'$')
+        || (bytes.get(name_end) == Some(&b'#') && bytes.get(name_end + 1) == Some(&b'{'))
+        || (bytes.get(name_end) == Some(&b'@') && bytes.get(name_end + 1) == Some(&b'{'))
+    {
+        return None;
+    }
+
+    let has_immediate_paren = bytes.get(name_end) == Some(&b'(');
+    let header_end = find_at_rule_header_end(bytes, name_end);
+    let has_block = bytes.get(header_end) == Some(&b'{');
+    let (prelude_start, prelude_end) = trim_prelude_range(bytes, name_end, header_end);
+    let has_params = prelude_end > prelude_start;
+
+    // `@name : value;` or `@name : { ... };` is a Less variable / detached ruleset definition.
+    if has_params && bytes.get(prelude_start) == Some(&b':') {
+        return None;
+    }
+
+    // In Stylelint's `isStandardSyntaxAtRule`:
+    // 1. `if (!atRule.nodes && atRule.params === '') return false;`
+    // 2. `if (!atRule.nodes && atRule.raws.afterName === '' && atRule.params[0] === '(') return false;`
+    if !has_block && (!has_params || has_immediate_paren) {
+        return None;
+    }
+
+    Some((prelude_start, prelude_end, has_block))
+}
+
+#[must_use]
+fn find_at_rule_header_end(bytes: &[u8], mut pos: usize) -> usize {
+    let len = bytes.len();
+    let mut paren_depth: u32 = 0;
+    let mut interp_depth: u32 = 0;
+
+    while pos < len {
+        let b = bytes[pos];
+        if let Some(next) = skip_comment_or_string(bytes, pos, len) {
+            pos = next;
+            continue;
+        }
+        if b == b'/' && bytes.get(pos + 1) == Some(&b'/') && (pos == 0 || bytes[pos - 1] != b':') {
+            pos = skip_line_comment(bytes, pos + 2);
+            continue;
+        }
+        if b == b'{' && pos > 0 && matches!(bytes[pos - 1], b'#' | b'@' | b'$') {
+            interp_depth += 1;
+            pos += 1;
+            continue;
+        }
+        if b == b'}' && interp_depth > 0 {
+            interp_depth -= 1;
+            pos += 1;
+            continue;
+        }
+        if b == b'(' {
+            paren_depth += 1;
+        } else if b == b')' {
+            paren_depth = paren_depth.saturating_sub(1);
+        } else if paren_depth == 0 && interp_depth == 0 && matches!(b, b'{' | b';' | b'}') {
+            return pos;
+        }
+        pos += 1;
+    }
+    len
+}
+
+#[must_use]
+fn trim_prelude_range(bytes: &[u8], mut start: usize, end: usize) -> (usize, usize) {
+    // Trim leading whitespace and comments (`raws.afterName`).
+    loop {
+        while start < end && bytes[start].is_ascii_whitespace() {
+            start += 1;
+        }
+        if start + 1 < end && bytes[start] == b'/' && bytes[start + 1] == b'*' {
+            let comment_end = skip_comment(bytes, start);
+            if comment_end <= end {
+                start = comment_end;
+                continue;
+            }
+        }
+        if start + 1 < end
+            && bytes[start] == b'/'
+            && bytes[start + 1] == b'/'
+            && (start == 0 || bytes[start - 1] != b':')
+        {
+            start = skip_line_comment(bytes, start + 2).min(end);
+            continue;
+        }
+        break;
+    }
+
+    // Scan through `start..end` to find the end of the last non-whitespace,
+    // non-comment token (excluding `raws.between`).
+    let mut pos = start;
+    let mut last_token_end = start;
+    while pos < end {
+        let b = bytes[pos];
+        if b.is_ascii_whitespace() {
+            pos += 1;
+            continue;
+        }
+        if b == b'/' && pos + 1 < end && bytes[pos + 1] == b'*' {
+            pos = skip_comment(bytes, pos).min(end);
+            continue;
+        }
+        if b == b'/'
+            && pos + 1 < end
+            && bytes[pos + 1] == b'/'
+            && (pos == 0 || bytes[pos - 1] != b':')
+        {
+            pos = skip_line_comment(bytes, pos + 2).min(end);
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            pos = skip_quoted(bytes, pos).min(end);
+            last_token_end = pos;
+            continue;
+        }
+        pos += 1;
+        last_token_end = pos;
+    }
+
+    (start, last_token_end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

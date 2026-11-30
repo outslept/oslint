@@ -12,22 +12,13 @@
 //!    (`@content;`), and at-rules with interpolated names (`@#{$var}`, `@prefix-#{$var}`)—are
 //!    ignored via `isStandardSyntaxAtRule`.
 
-use std::ops::Deref;
-
-use oxc_css_parser::Span;
 use oxc_css_parser::ast::Stylesheet;
 
 use crate::config::RuleSetting;
 use crate::context::LintContext;
 use crate::rules::Rule;
+use crate::utils::scan::for_each_standard_at_rule;
 use crate::utils::{OptionMatcher, options_matches, parse_primary_option_matchers};
-
-/// Configuration for [`AtRuleDisallowedList`].
-#[derive(Debug, Default)]
-pub struct AtRuleDisallowedListConfig {
-    /// Compiled matchers for disallowed at-rule names (without the leading `@`).
-    disallowed: Vec<OptionMatcher>,
-}
 
 crate::define_stx_lint! {
     /// Specifies a list of disallowed at-rules.
@@ -36,16 +27,10 @@ crate::define_stx_lint! {
     /// of the strings or regular expressions configured in the primary option.
     "at-rule-disallowed-list", restriction,
     short_description = "Specify a list of disallowed at-rules.";
-
     #[derive(Debug, Default)]
-    pub struct AtRuleDisallowedList(AtRuleDisallowedListConfig);
-}
-
-impl Deref for AtRuleDisallowedList {
-    type Target = AtRuleDisallowedListConfig;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+    pub struct AtRuleDisallowedList {
+        /// Compiled matchers for disallowed at-rule names (without the leading `@`).
+        disallowed: Vec<OptionMatcher>,
     }
 }
 
@@ -60,7 +45,7 @@ impl AtRuleDisallowedList {
         if disallowed.is_empty() {
             return None;
         }
-        Some(Self(AtRuleDisallowedListConfig { disallowed }))
+        Some(Self { disallowed })
     }
 }
 
@@ -78,289 +63,12 @@ impl Rule for AtRuleDisallowedList {
     }
 
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        let bytes = ctx.source.as_bytes();
-        let len = bytes.len();
-        let mut pos: usize = 0;
-
-        let mut at_statement_start = true;
-        let mut paren_depth: u32 = 0;
-
-        while pos < len {
-            let b = bytes[pos];
-
-            // Skip ASCII whitespace.
-            if b.is_ascii_whitespace() {
-                pos += 1;
-                continue;
+        for_each_standard_at_rule(ctx.source, |at_rule| {
+            if options_matches(&self.disallowed, at_rule.name) {
+                ctx.report(Self::NAME, at_rule.span, rejected_message(at_rule.at_name));
             }
-
-            // Skip block comments `/* ... */`.
-            if b == b'/' && bytes.get(pos + 1) == Some(&b'*') {
-                pos = skip_block_comment(bytes, pos + 2);
-                continue;
-            }
-
-            // Skip single-line comments `// ...` in SCSS/Less when not part of `://`.
-            if b == b'/'
-                && bytes.get(pos + 1) == Some(&b'/')
-                && (pos == 0 || bytes[pos - 1] != b':')
-            {
-                pos = skip_line_comment(bytes, pos + 2);
-                continue;
-            }
-
-            // Skip quoted string literals.
-            if b == b'"' || b == b'\'' {
-                pos = skip_quoted_string(bytes, pos + 1, b);
-                at_statement_start = false;
-                continue;
-            }
-
-            // Skip SCSS `#{...}` interpolation blocks so their closing `}` does not
-            // falsely reset `at_statement_start`.
-            if b == b'#' && bytes.get(pos + 1) == Some(&b'{') {
-                pos = skip_interpolation(bytes, pos + 2);
-                at_statement_start = false;
-                continue;
-            }
-
-            match b {
-                b'(' => {
-                    paren_depth += 1;
-                    at_statement_start = false;
-                    pos += 1;
-                }
-                b')' => {
-                    paren_depth = paren_depth.saturating_sub(1);
-                    at_statement_start = false;
-                    pos += 1;
-                }
-                b'{' | b'}' | b';' if paren_depth == 0 => {
-                    at_statement_start = true;
-                    pos += 1;
-                }
-                b'@' if at_statement_start && paren_depth == 0 => {
-                    let at_pos = pos;
-                    let name_start = at_pos + 1;
-                    let name_end = scan_ident_end(bytes, name_start);
-
-                    if name_end > name_start {
-                        let start_u32 = u32::try_from(at_pos).unwrap_or(u32::MAX);
-                        let name_start_u32 = u32::try_from(name_start).unwrap_or(u32::MAX);
-                        let end_u32 = u32::try_from(name_end).unwrap_or(u32::MAX);
-
-                        let name = ctx.slice_range(name_start_u32, end_u32);
-
-                        if is_standard_at_rule_after_name(bytes, name_end)
-                            && options_matches(&self.disallowed, name)
-                        {
-                            let at_name = ctx.slice_range(start_u32, end_u32);
-                            ctx.report(
-                                Self::NAME,
-                                Span {
-                                    start: start_u32,
-                                    end: end_u32,
-                                },
-                                rejected_message(at_name),
-                            );
-                        }
-                        pos = name_end;
-                    } else {
-                        pos += 1;
-                    }
-                    at_statement_start = false;
-                }
-                _ => {
-                    at_statement_start = false;
-                    pos += 1;
-                }
-            }
-        }
+        });
     }
-}
-
-/// Scans an ASCII identifier (`[a-zA-Z0-9_-]+`) starting at `start` and returns
-/// its end byte offset.
-#[inline]
-#[must_use]
-fn scan_ident_end(bytes: &[u8], start: usize) -> usize {
-    let mut pos = start;
-    while let Some(&b) = bytes.get(pos) {
-        if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
-            pos += 1;
-        } else {
-            break;
-        }
-    }
-    pos
-}
-
-/// Checks whether the token starting at `name_end` (immediately after `@<name>`)
-/// belongs to a standard-syntax CSS/SCSS at-rule rather than a Less variable,
-/// detached ruleset call, mixin call, parameterless `@content;`, or an at-rule
-/// with interpolation in its name.
-#[must_use]
-fn is_standard_at_rule_after_name(bytes: &[u8], name_end: usize) -> bool {
-    let len = bytes.len();
-
-    // `@name:` is a Less variable definition (`atRule.variable`), not a standard at-rule.
-    if bytes.get(name_end) == Some(&b':') {
-        return false;
-    }
-
-    // Interpolation attached directly to the at-rule name (e.g. `@prefix-#{$var}`,
-    // `@prefix@{var}`, `@prefix$var`) means `hasInterpolation(atRule.name)` is true.
-    if bytes.get(name_end) == Some(&b'$')
-        || (bytes.get(name_end) == Some(&b'#') && bytes.get(name_end + 1) == Some(&b'{'))
-        || (bytes.get(name_end) == Some(&b'@') && bytes.get(name_end + 1) == Some(&b'{'))
-    {
-        return false;
-    }
-
-    let has_immediate_paren = bytes.get(name_end) == Some(&b'(');
-
-    let mut pos = name_end;
-    let mut paren_depth: u32 = 0;
-    let mut has_params = false;
-    let mut first_param_byte: Option<u8> = None;
-
-    while pos < len {
-        let b = bytes[pos];
-
-        if b.is_ascii_whitespace() {
-            pos += 1;
-            continue;
-        }
-
-        if b == b'/' && bytes.get(pos + 1) == Some(&b'*') {
-            pos = skip_block_comment(bytes, pos + 2);
-            continue;
-        }
-
-        if b == b'/' && bytes.get(pos + 1) == Some(&b'/') && (pos == 0 || bytes[pos - 1] != b':') {
-            pos = skip_line_comment(bytes, pos + 2);
-            continue;
-        }
-
-        if (b == b'{' || b == b';' || b == b'}') && paren_depth == 0 {
-            break;
-        }
-
-        if first_param_byte.is_none() {
-            first_param_byte = Some(b);
-        }
-        has_params = true;
-
-        match b {
-            b'"' | b'\'' => {
-                pos = skip_quoted_string(bytes, pos + 1, b);
-            }
-            b'(' => {
-                paren_depth += 1;
-                pos += 1;
-            }
-            b')' => {
-                paren_depth = paren_depth.saturating_sub(1);
-                pos += 1;
-            }
-            _ => {
-                pos += 1;
-            }
-        }
-    }
-
-    // `@name : value;` or `@name : { ... };` is a Less variable / detached ruleset definition.
-    if first_param_byte == Some(b':') {
-        return false;
-    }
-
-    let has_block = bytes.get(pos) == Some(&b'{');
-
-    // In Stylelint's `isStandardSyntaxAtRule`:
-    // 1. `if (!atRule.nodes && atRule.params === '') return false;` (e.g. `@content;`)
-    // 2. `if (!atRule.nodes && atRule.raws.afterName === '' && atRule.params[0] === '(') return false;`
-    //    (e.g. Less detached ruleset call `@detached-ruleset();`)
-    !(!has_block && (!has_params || has_immediate_paren))
-}
-
-/// Skips past the closing `}` of an SCSS `#{...}` interpolation block.
-#[inline]
-#[must_use]
-fn skip_interpolation(bytes: &[u8], start: usize) -> usize {
-    let len = bytes.len();
-    let mut pos = start;
-    let mut depth: u32 = 1;
-    while pos < len {
-        match bytes[pos] {
-            b'"' | b'\'' => {
-                pos = skip_quoted_string(bytes, pos + 1, bytes[pos]);
-            }
-            b'{' => {
-                depth += 1;
-                pos += 1;
-            }
-            b'}' => {
-                depth -= 1;
-                pos += 1;
-                if depth == 0 {
-                    return pos;
-                }
-            }
-            _ => {
-                pos += 1;
-            }
-        }
-    }
-    len
-}
-
-/// Skips past the closing `*/` of a block comment.
-#[inline]
-#[must_use]
-fn skip_block_comment(bytes: &[u8], start: usize) -> usize {
-    let len = bytes.len();
-    let mut pos = start;
-    while pos < len {
-        if bytes[pos] == b'*' && bytes.get(pos + 1) == Some(&b'/') {
-            return pos + 2;
-        }
-        pos += 1;
-    }
-    len
-}
-
-/// Skips past the end of a single-line `// ...` comment.
-#[inline]
-#[must_use]
-fn skip_line_comment(bytes: &[u8], start: usize) -> usize {
-    let len = bytes.len();
-    let mut pos = start;
-    while pos < len {
-        if bytes[pos] == b'\n' {
-            return pos + 1;
-        }
-        pos += 1;
-    }
-    len
-}
-
-/// Skips past the closing `quote` character of a string literal, respecting `\` escapes.
-#[inline]
-#[must_use]
-fn skip_quoted_string(bytes: &[u8], start: usize, quote: u8) -> usize {
-    let len = bytes.len();
-    let mut pos = start;
-    while pos < len {
-        let b = bytes[pos];
-        if b == b'\\' {
-            pos = (pos + 2).min(len);
-        } else if b == quote {
-            return pos + 1;
-        } else {
-            pos += 1;
-        }
-    }
-    len
 }
 
 #[cfg(test)]

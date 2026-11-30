@@ -1,7 +1,5 @@
 //! Disallows invalid preludes for at-rules (`at-rule-prelude-no-invalid`).
 //!
-
-//!
 //! # Checked Constructs
 //!
 //! Standard CSS at-rules with non-empty preludes are validated against their
@@ -25,23 +23,16 @@
 //!    - Non-standard preprocessor constructs (`isStandardSyntaxAtRule`) and
 //!      preludes containing SCSS/Less interpolation (`#{$var}`, `@{var}`).
 
-use std::ops::Deref;
-
-use oxc_css_parser::{Span, ast::Stylesheet};
+use oxc_css_parser::ast::Stylesheet;
 use serde_json::{Map, Value};
 
 use crate::context::LintContext;
 use crate::rules::Rule;
-use crate::utils::has_interpolation;
 use crate::utils::options::{OptionMatcher, options_matches, parse_option_matchers};
 use crate::utils::reference::is_css_wide_keyword;
-
-/// Configuration for [`AtRulePreludeNoInvalid`].
-#[derive(Debug, Default)]
-pub struct AtRulePreludeNoInvalidConfig {
-    /// Compiled matchers from `{ "ignoreAtRules": [...] }`.
-    ignore_at_rules: Vec<OptionMatcher>,
-}
+use crate::utils::scan::for_each_standard_at_rule;
+use crate::utils::text::skip_quoted;
+use crate::utils::{has_interpolation, strip_comments};
 
 crate::define_stx_lint! {
     /// Disallow invalid preludes for at-rules.
@@ -52,14 +43,9 @@ crate::define_stx_lint! {
     "at-rule-prelude-no-invalid", correctness, recommended = true,
     short_description = "Disallow invalid preludes for at-rules.";
     #[derive(Debug, Default)]
-    pub struct AtRulePreludeNoInvalid(AtRulePreludeNoInvalidConfig);
-}
-
-impl Deref for AtRulePreludeNoInvalid {
-    type Target = AtRulePreludeNoInvalidConfig;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+    pub struct AtRulePreludeNoInvalid {
+        /// Compiled matchers from `{ "ignoreAtRules": [...] }`.
+        ignore_at_rules: Vec<OptionMatcher>,
     }
 }
 
@@ -74,9 +60,9 @@ impl AtRulePreludeNoInvalid {
     /// Stylelint secondary options.
     #[must_use]
     pub fn new(secondary: Option<&Map<String, Value>>) -> Self {
-        Self(AtRulePreludeNoInvalidConfig {
+        Self {
             ignore_at_rules: parse_option_matchers(secondary, "ignoreAtRules"),
-        })
+        }
     }
 }
 
@@ -86,158 +72,25 @@ impl Rule for AtRulePreludeNoInvalid {
     }
 
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        let bytes = ctx.source.as_bytes();
-        let len = bytes.len();
-        let mut pos: usize = 0;
-        // Track whether the scanner is at a position where a statement / at-rule can start
-        // (start of file, or after `{`, `}`, `;` at top-level parenthesis depth).
-        let mut at_statement_start = true;
-        let mut paren_depth: u32 = 0;
-
-        while pos < len {
-            let b = bytes[pos];
-
-            // Whitespace preserves `at_statement_start`.
-            if b.is_ascii_whitespace() {
-                pos += 1;
-                continue;
-            }
-
-            // Skip block comments `/* ... */` (preserving `at_statement_start`).
-            if b == b'/' && bytes.get(pos + 1) == Some(&b'*') {
-                pos = skip_block_comment(bytes, pos + 2);
-                continue;
-            }
-
-            // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
-            if b == b'/'
-                && bytes.get(pos + 1) == Some(&b'/')
-                && (pos == 0 || bytes[pos - 1] != b':')
+        for_each_standard_at_rule(ctx.source, |at_rule| {
+            let clean_params = strip_comments(at_rule.prelude);
+            let clean_prelude = clean_params.trim();
+            // In Stylelint, `lexer.matchAtrulePrelude(name, params)` only reports
+            // `SyntaxMatchError` when `params` is non-empty; an empty prelude either
+            // matches or returns a non-`SyntaxMatchError` error.
+            if !clean_prelude.is_empty()
+                && !has_interpolation(at_rule.prelude)
+                && !options_matches(&self.ignore_at_rules, at_rule.name)
+                && !is_valid_at_rule_prelude(&at_rule.name.to_ascii_lowercase(), clean_prelude)
             {
-                pos = skip_line_comment(bytes, pos + 2);
-                continue;
+                ctx.report(
+                    Self::NAME,
+                    at_rule.prelude_span,
+                    rejected(at_rule.at_name, at_rule.prelude),
+                );
             }
-
-            // Skip quoted string literals.
-            if b == b'"' || b == b'\'' {
-                at_statement_start = false;
-                pos = skip_quoted_string(bytes, pos + 1, b);
-                continue;
-            }
-
-            match b {
-                b'(' => {
-                    paren_depth += 1;
-                    at_statement_start = false;
-                    pos += 1;
-                }
-                b')' => {
-                    paren_depth = paren_depth.saturating_sub(1);
-                    at_statement_start = false;
-                    pos += 1;
-                }
-                b'{' | b'}' | b';' if paren_depth == 0 => {
-                    at_statement_start = true;
-                    pos += 1;
-                }
-                b'@' if at_statement_start && paren_depth == 0 => {
-                    let at_start = pos;
-                    let name_start = pos + 1;
-                    if name_start < len && is_ident_start(bytes[name_start]) {
-                        let mut name_end = name_start + 1;
-                        while name_end < len && is_ident_char(bytes[name_end]) {
-                            name_end += 1;
-                        }
-                        let header_end = find_at_rule_header_end(bytes, name_end);
-                        let has_block = bytes.get(header_end) == Some(&b'{');
-
-                        if is_standard_at_rule_header(bytes, name_end, header_end, has_block) {
-                            let at_start_u32 = u32::try_from(at_start).unwrap_or(u32::MAX);
-                            let name_start_u32 = u32::try_from(name_start).unwrap_or(u32::MAX);
-                            let name_end_u32 = u32::try_from(name_end).unwrap_or(u32::MAX);
-                            let name = ctx.slice_range(name_start_u32, name_end_u32);
-
-                            let (prelude_start, prelude_end) =
-                                trim_prelude_range(bytes, name_end, header_end);
-                            let prelude_start_u32 =
-                                u32::try_from(prelude_start).unwrap_or(u32::MAX);
-                            let prelude_end_u32 = u32::try_from(prelude_end).unwrap_or(u32::MAX);
-                            let raw_params = ctx.slice_range(prelude_start_u32, prelude_end_u32);
-                            let clean_params = strip_comments(raw_params);
-                            let clean_prelude = clean_params.trim();
-
-                            // In Stylelint, `lexer.matchAtrulePrelude(name, params)` only reports
-                            // `SyntaxMatchError` when `params` is non-empty; an empty prelude either
-                            // matches or returns a non-`SyntaxMatchError` error.
-                            if !clean_prelude.is_empty()
-                                && !has_interpolation(name)
-                                && !has_interpolation(raw_params)
-                                && !options_matches(&self.ignore_at_rules, name)
-                                && !is_valid_at_rule_prelude(
-                                    &name.to_ascii_lowercase(),
-                                    clean_prelude,
-                                )
-                            {
-                                let at_name = ctx.slice_range(at_start_u32, name_end_u32);
-                                let span = Span {
-                                    start: prelude_start_u32,
-                                    end: prelude_end_u32,
-                                };
-                                ctx.report(Self::NAME, span, rejected(at_name, raw_params));
-                            }
-                        }
-
-                        at_statement_start = false;
-                        pos = header_end;
-                    } else {
-                        at_statement_start = false;
-                        pos += 1;
-                    }
-                }
-                _ => {
-                    at_statement_start = false;
-                    pos += 1;
-                }
-            }
-        }
+        });
     }
-}
-
-/// Checks whether the at-rule header in `name_end..header_end` belongs to a
-/// standard-syntax CSS/SCSS at-rule (`isStandardSyntaxAtRule` in Stylelint).
-#[must_use]
-fn is_standard_at_rule_header(
-    bytes: &[u8],
-    name_end: usize,
-    header_end: usize,
-    has_block: bool,
-) -> bool {
-    // `@name:` is a Less variable definition (`atRule.variable`), not a standard at-rule.
-    if bytes.get(name_end) == Some(&b':') {
-        return false;
-    }
-
-    // Interpolation attached directly to the at-rule name (`@layer-#{$var}`).
-    if bytes.get(name_end) == Some(&b'$')
-        || (bytes.get(name_end) == Some(&b'#') && bytes.get(name_end + 1) == Some(&b'{'))
-        || (bytes.get(name_end) == Some(&b'@') && bytes.get(name_end + 1) == Some(&b'{'))
-    {
-        return false;
-    }
-
-    let has_immediate_paren = bytes.get(name_end) == Some(&b'(');
-    let (prelude_start, prelude_end) = trim_prelude_range(bytes, name_end, header_end);
-    let has_params = prelude_end > prelude_start;
-
-    if has_params && bytes.get(prelude_start) == Some(&b':') {
-        return false;
-    }
-
-    if !has_block && (!has_params || has_immediate_paren) {
-        return false;
-    }
-
-    true
 }
 
 /// Validates a non-empty `prelude` against the W3C / `css-tree` specification
@@ -305,7 +158,6 @@ fn is_valid_scope_prelude(prelude: &str) -> bool {
     if s.is_empty() {
         return true;
     }
-
     // Optional `(<scope-start>)`
     if s.starts_with('(') {
         let Some(after_first) = consume_parenthesized_group(s) else {
@@ -316,7 +168,6 @@ fn is_valid_scope_prelude(prelude: &str) -> bool {
             return true;
         }
     }
-
     // Optional `to (<scope-end>)`
     if s.len() >= 2 && s[..2].eq_ignore_ascii_case("to") {
         let after_to = s[2..].trim_start();
@@ -326,7 +177,6 @@ fn is_valid_scope_prelude(prelude: &str) -> bool {
             return rest.trim().is_empty();
         }
     }
-
     false
 }
 
@@ -342,7 +192,7 @@ fn consume_parenthesized_group(s: &str) -> Option<&str> {
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'"' || b == b'\'' {
-            i = skip_quoted_string(bytes, i + 1, b);
+            i = skip_quoted(bytes, i);
             continue;
         }
         if b == b'(' {
@@ -440,174 +290,6 @@ fn is_quoted_string(s: &str) -> bool {
         i += 1;
     }
     false
-}
-
-/// Strips block comments (`/* ... */`) from `input`, preserving quoted strings.
-#[must_use]
-fn strip_comments(input: &str) -> String {
-    if !input.contains("/*") {
-        return input.to_string();
-    }
-    let bytes = input.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len);
-    let mut pos = 0;
-    let mut chunk_start = 0;
-    while pos < len {
-        let b = bytes[pos];
-        if b == b'"' || b == b'\'' {
-            pos = skip_quoted_string(bytes, pos + 1, b);
-            continue;
-        }
-        if b == b'/' && bytes.get(pos + 1) == Some(&b'*') {
-            out.push_str(&input[chunk_start..pos]);
-            pos = skip_block_comment(bytes, pos + 2);
-            chunk_start = pos;
-            continue;
-        }
-        pos += 1;
-    }
-    out.push_str(&input[chunk_start..len]);
-    out
-}
-
-/// Finds the end of an at-rule header (the position of `{`, `;`, `}`, or EOF).
-#[must_use]
-fn find_at_rule_header_end(bytes: &[u8], mut pos: usize) -> usize {
-    let len = bytes.len();
-    let mut paren_depth: u32 = 0;
-    let mut interp_depth: u32 = 0;
-    while pos < len {
-        let b = bytes[pos];
-        // Skip block comments.
-        if b == b'/' && bytes.get(pos + 1) == Some(&b'*') {
-            pos = skip_block_comment(bytes, pos + 2);
-            continue;
-        }
-        // Skip single-line comments.
-        if b == b'/' && bytes.get(pos + 1) == Some(&b'/') && (pos == 0 || bytes[pos - 1] != b':') {
-            pos = skip_line_comment(bytes, pos + 2);
-            continue;
-        }
-        // Skip quoted strings.
-        if b == b'"' || b == b'\'' {
-            pos = skip_quoted_string(bytes, pos + 1, b);
-            continue;
-        }
-        if b == b'{' && pos > 0 && matches!(bytes[pos - 1], b'#' | b'@' | b'$') {
-            interp_depth += 1;
-            pos += 1;
-            continue;
-        }
-        if b == b'}' && interp_depth > 0 {
-            interp_depth -= 1;
-            pos += 1;
-            continue;
-        }
-        if b == b'(' {
-            paren_depth += 1;
-        } else if b == b')' {
-            paren_depth = paren_depth.saturating_sub(1);
-        } else if paren_depth == 0 && interp_depth == 0 && matches!(b, b'{' | b';' | b'}') {
-            return pos;
-        }
-        pos += 1;
-    }
-    len
-}
-
-/// Trims leading (`raws.afterName`) and trailing (`raws.between`) ASCII
-/// whitespace and block comments from `start..end`.
-#[must_use]
-fn trim_prelude_range(bytes: &[u8], mut start: usize, mut end: usize) -> (usize, usize) {
-    // Trim leading whitespace and block comments (`raws.afterName`).
-    loop {
-        while start < end && bytes[start].is_ascii_whitespace() {
-            start += 1;
-        }
-        if start + 1 < end && bytes[start] == b'/' && bytes[start + 1] == b'*' {
-            let comment_end = skip_block_comment(bytes, start + 2);
-            if comment_end <= end {
-                start = comment_end;
-                continue;
-            }
-        }
-        break;
-    }
-
-    // Scan through `start..end` to find the end of the last non-whitespace,
-    // non-comment token (excluding `raws.between`).
-    let mut pos = start;
-    let mut last_token_end = start;
-    while pos < end {
-        let b = bytes[pos];
-        if b.is_ascii_whitespace() {
-            pos += 1;
-            continue;
-        }
-        if b == b'/' && pos + 1 < end && bytes[pos + 1] == b'*' {
-            pos = skip_block_comment(bytes, pos + 2).min(end);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            pos = skip_quoted_string(bytes, pos + 1, b).min(end);
-            last_token_end = pos;
-            continue;
-        }
-        pos += 1;
-        last_token_end = pos;
-    }
-    end = last_token_end;
-    (start, end)
-}
-
-/// Skips past the closing `*/` of a block comment.
-#[inline]
-#[must_use]
-fn skip_block_comment(bytes: &[u8], start: usize) -> usize {
-    let len = bytes.len();
-    let mut pos = start;
-    while pos < len {
-        if bytes[pos] == b'*' && bytes.get(pos + 1) == Some(&b'/') {
-            return pos + 2;
-        }
-        pos += 1;
-    }
-    len
-}
-
-/// Skips past the end of a single-line `// ...` comment.
-#[inline]
-#[must_use]
-fn skip_line_comment(bytes: &[u8], start: usize) -> usize {
-    let len = bytes.len();
-    let mut pos = start;
-    while pos < len {
-        if bytes[pos] == b'\n' {
-            return pos + 1;
-        }
-        pos += 1;
-    }
-    len
-}
-
-/// Skips past the closing `quote` character of a string literal, respecting `\` escapes.
-#[inline]
-#[must_use]
-fn skip_quoted_string(bytes: &[u8], start: usize, quote: u8) -> usize {
-    let len = bytes.len();
-    let mut pos = start;
-    while pos < len {
-        let b = bytes[pos];
-        if b == b'\\' {
-            pos = (pos + 2).min(len);
-        } else if b == quote {
-            return pos + 1;
-        } else {
-            pos += 1;
-        }
-    }
-    len
 }
 
 /// Returns `true` if `b` can start a CSS identifier (ASCII letter, `_`, `-`, or non-ASCII byte).
