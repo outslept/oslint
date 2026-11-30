@@ -1,27 +1,12 @@
 //! Specifies a list of disallowed URL schemes in declaration `url()` arguments (`function-url-scheme-disallowed-list`).
-//!
 
-//! # Checked Constructs
-//!
-//! 1. **Declaration `url()` arguments**: Walks every CSS declaration (`root.walkDecls`) and
-//!    extracts the argument slice of each `url(...)` function call (case-insensitively) via
-//!    [`url_arguments`], ignoring hyphenated function names such as `some-url(...)` as well as
-//!    `@import` at-rules.
-//! 2. **Non-standard syntax exclusions**: Skips `url(...)` arguments that fail
-//!    [`is_standard_syntax_url`] (such as preprocessor variables `$image` / `@image`,
-//!    interpolations `#{...}` / `@{...}` / `$(...)`, and CSS `var(...)` calls).
-//! 3. **Scheme extraction**: Strips surrounding single or double quotes and extracts the lowercase
-//!    scheme via [`get_scheme_from_url`] (`data:` or `<scheme>://`). Relative URLs,
-//!    scheme-relative URLs (`//example.com`), and schemeless `host:port` values (`example.com:3000`)
-//!    yield `None` and are ignored.
-
-use oxc_css_parser::{Span, ast::Declaration};
+use oxc_css_parser::ast::Declaration;
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, get_scheme_from_url, is_standard_syntax_url, options_matches,
+        OptionMatcher, for_each_declaration_url_scheme, options_matches,
         parse_primary_option_matchers,
     },
 };
@@ -66,126 +51,6 @@ pub fn rejected_message(scheme: &str) -> String {
     format!("Disallowed URL scheme \"{scheme}:\"")
 }
 
-/// Strips leading and trailing single or double quote characters (`^['"]+|['"]+$`).
-#[inline]
-#[must_use]
-fn strip_quotes(value: &str) -> &str {
-    value.trim_matches(['\'', '"'])
-}
-
-/// Extracts `(start, end)` byte offsets for every `url(...)` argument in `raw`,
-/// skipping top-level comments and string literals.
-#[must_use]
-fn decl_url_arguments(raw: &str) -> Vec<(usize, usize)> {
-    let bytes = raw.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-    let mut result = Vec::new();
-    while i < len {
-        match bytes[i] {
-            b'\\' => {
-                i += 1;
-                if i < len {
-                    i += raw[i..].chars().next().map_or(1, char::len_utf8);
-                }
-            }
-            b'"' | b'\'' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i += 1;
-                        if i < len {
-                            i += raw[i..].chars().next().map_or(1, char::len_utf8);
-                        }
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b if b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80 => {
-                let start = i;
-                while i < len
-                    && (bytes[i].is_ascii_alphanumeric()
-                        || matches!(bytes[i], b'_' | b'-')
-                        || bytes[i] >= 0x80)
-                {
-                    i += 1;
-                }
-                if raw[start..i].eq_ignore_ascii_case("url") && i < len && bytes[i] == b'(' {
-                    let arg_start = i + 1;
-                    let mut j = arg_start;
-                    let mut depth = 1usize;
-                    while j < len {
-                        match bytes[j] {
-                            b'\\' => {
-                                j += 1;
-                                if j < len {
-                                    j += raw[j..].chars().next().map_or(1, char::len_utf8);
-                                }
-                            }
-                            b'"' | b'\'' => {
-                                let q = bytes[j];
-                                j += 1;
-                                while j < len {
-                                    if bytes[j] == b'\\' {
-                                        j += 1;
-                                        if j < len {
-                                            j += raw[j..].chars().next().map_or(1, char::len_utf8);
-                                        }
-                                    } else if bytes[j] == q {
-                                        j += 1;
-                                        break;
-                                    } else {
-                                        j += 1;
-                                    }
-                                }
-                            }
-                            b'(' => {
-                                depth += 1;
-                                j += 1;
-                            }
-                            b')' => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    result.push((arg_start, j));
-                                    j += 1;
-                                    break;
-                                }
-                                j += 1;
-                            }
-                            _ => {
-                                j += 1;
-                            }
-                        }
-                    }
-                    i = j;
-                }
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-    result
-}
-
 impl Rule for FunctionUrlSchemeDisallowedList {
     fn name(&self) -> &'static str {
         Self::NAME
@@ -195,33 +60,12 @@ impl Rule for FunctionUrlSchemeDisallowedList {
         if self.disallowed.is_empty() {
             return;
         }
-
         let raw = ctx.slice(decl.span);
-
-        for (start, end) in decl_url_arguments(raw) {
-            let unspaced = raw[start..end].trim();
-            let lower = unspaced.to_ascii_lowercase();
-            if !is_standard_syntax_url(&lower) {
-                continue;
+        for_each_declaration_url_scheme(raw, decl.span.start, |scheme, span| {
+            if options_matches(&self.disallowed, scheme) {
+                ctx.report(Self::NAME, span, rejected_message(scheme));
             }
-
-            let Some(scheme) = get_scheme_from_url(strip_quotes(&lower)) else {
-                continue;
-            };
-
-            if !options_matches(&self.disallowed, &scheme) {
-                continue;
-            }
-
-            ctx.report(
-                Self::NAME,
-                Span {
-                    start: decl.span.start + start as u32,
-                    end: decl.span.start + end as u32,
-                },
-                rejected_message(&scheme),
-            );
-        }
+        });
     }
 }
 

@@ -2055,6 +2055,98 @@ fn parse_url_value_args(
     (children, next_i)
 }
 
+/// Calls `f(arg_start, arg_end)` for every `url(...)` function argument in `raw`,
+/// skipping top-level comments and string literals and ignoring hyphenated names
+/// such as `some-url(...)`.
+pub fn for_each_declaration_url_argument(raw: &str, mut f: impl FnMut(usize, usize)) {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        match bytes[i] {
+            b'\\' => {
+                i = skip_escape(raw, i);
+            }
+            b'"' | b'\'' => {
+                i = skip_quoted(bytes, i);
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i = skip_comment(bytes, i);
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b if b.is_ascii_alphabetic() || matches!(b, b'_' | b'-') || b >= 0x80 => {
+                let start = i;
+                while i < len
+                    && (bytes[i].is_ascii_alphanumeric()
+                        || matches!(bytes[i], b'_' | b'-')
+                        || bytes[i] >= 0x80)
+                {
+                    i += 1;
+                }
+                if raw[start..i].eq_ignore_ascii_case("url") && i < len && bytes[i] == b'(' {
+                    let arg_start = i + 1;
+                    let mut j = arg_start;
+                    let mut depth = 1usize;
+                    while j < len {
+                        match bytes[j] {
+                            b'\\' => j = skip_escape(raw, j),
+                            b'"' | b'\'' => j = skip_quoted(bytes, j),
+                            b'(' => {
+                                depth += 1;
+                                j += 1;
+                            }
+                            b')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    f(arg_start, j);
+                                    j += 1;
+                                    break;
+                                }
+                                j += 1;
+                            }
+                            _ => j += 1,
+                        }
+                    }
+                    i = j;
+                }
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+}
+
+/// Calls `f(scheme, arg_span)` for every standard-syntax `url(...)` argument in `decl_raw`
+/// that has an explicit URL scheme (`data:` or `<scheme>://`).
+pub fn for_each_declaration_url_scheme(
+    decl_raw: &str,
+    decl_start: u32,
+    mut f: impl FnMut(&str, Span),
+) {
+    for_each_declaration_url_argument(decl_raw, |start, end| {
+        let lower = decl_raw[start..end].trim().to_ascii_lowercase();
+        if !crate::utils::syntax::is_standard_syntax_url(&lower) {
+            return;
+        }
+        let unquoted = lower.trim_matches(['\'', '"']);
+        let Some(scheme) = crate::utils::syntax::get_scheme_from_url(unquoted) else {
+            return;
+        };
+        let span = Span {
+            start: decl_start + start as u32,
+            end: decl_start + end as u32,
+        };
+        f(&scheme, span);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
