@@ -13,14 +13,14 @@
 //!    rulesets, custom property sets, and selectors containing preprocessor
 //!    interpolations (`#{...}`, `@{...}`) per `isStandardSyntaxRule`.
 
-use oxc_css_parser::{Span, ast::QualifiedRule};
+use oxc_css_parser::ast::QualifiedRule;
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, has_interpolation, is_standard_syntax_selector, options_matches,
-        parse_option_matchers, selector_attribute_blocks_nested,
+        OptionMatcher, for_each_non_interpolated_selector, options_matches, parse_option_matchers,
+        selector_attribute_blocks_nested, skip_escape, skip_ws_and_comments_bounded,
     },
 };
 
@@ -28,20 +28,6 @@ use crate::{
 #[must_use]
 pub fn expected_message(selector: &str, max: u64) -> String {
     format!("Too many attribute selectors in \"{selector}\", maximum {max}")
-}
-
-/// Returns the byte index immediately following a CSS backslash escape sequence.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
 }
 
 crate::define_stx_lint! {
@@ -53,7 +39,6 @@ crate::define_stx_lint! {
     ///
     /// Example: `[foo] {}` exceeds a maximum of `0`.
     "selector-max-attribute", restriction;
-
     #[derive(Debug, Default, Clone)]
     pub struct SelectorMaxAttribute {
         /// Maximum allowed attribute selectors per complex selector.
@@ -80,23 +65,7 @@ impl SelectorMaxAttribute {
     /// from the interior slice `start..end` of an attribute selector.
     fn name_in(raw: &str, (start, end): (usize, usize)) -> &str {
         let bytes = raw.as_bytes();
-        let mut i = start;
-
-        // Skip leading whitespace and `/* ... */` comments.
-        while i < end {
-            if bytes[i].is_ascii_whitespace() {
-                i += 1;
-            } else if i + 1 < end && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(end);
-            } else {
-                break;
-            }
-        }
-
+        let mut i = skip_ws_and_comments_bounded(bytes, start, end);
         let mut attr_start = i;
         while i < end {
             if bytes[i] == b'\\' {
@@ -117,7 +86,6 @@ impl SelectorMaxAttribute {
             }
             i += 1;
         }
-
         &raw[attr_start..i]
     }
 }
@@ -131,37 +99,15 @@ impl Rule for SelectorMaxAttribute {
         if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
             return;
         }
-
-        let full_raw = ctx.slice(rule.selector.span);
-        if full_raw.trim_end().ends_with(':') || !is_standard_syntax_selector(full_raw) {
-            return;
-        }
-
-        for sel in &rule.selector.selectors {
-            let raw = ctx.slice(sel.span);
-            let leading_ws = raw.len() - raw.trim_start().len();
-            let s = raw.trim();
-            if has_interpolation(s) {
-                continue;
-            }
-
-            let mut count = 0u64;
-            for block in selector_attribute_blocks_nested(s) {
-                let name = Self::name_in(s, block);
-                if options_matches(&self.ignore, name) {
-                    continue;
-                }
-                count += 1;
-            }
-
+        for_each_non_interpolated_selector(ctx.source, rule, |span, s| {
+            let count = selector_attribute_blocks_nested(s)
+                .into_iter()
+                .filter(|&block| !options_matches(&self.ignore, Self::name_in(s, block)))
+                .count() as u64;
             if count > self.max {
-                let span = Span {
-                    start: sel.span.start + leading_ws as u32,
-                    end: sel.span.start + (leading_ws + s.len()) as u32,
-                };
                 ctx.report(self.name(), span, expected_message(s, self.max));
             }
-        }
+        });
     }
 }
 

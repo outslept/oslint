@@ -11,12 +11,12 @@
 //!    (`.for(@n: 1) when (@n <= 10) {}`), and selectors containing preprocessor
 //!    interpolations (`#{...}`, `@{...}`) per `isStandardSyntaxRule`.
 
-use oxc_css_parser::{Span, ast::QualifiedRule};
+use oxc_css_parser::ast::QualifiedRule;
 
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{has_interpolation, is_standard_syntax_selector, selector_combinators_nested},
+    utils::{for_each_non_interpolated_selector, selector_combinators_nested},
 };
 
 /// Formats the diagnostic message when a selector exceeds the maximum combinator count.
@@ -45,7 +45,6 @@ crate::define_stx_lint! {
     ///
     /// Example: `a b {}` exceeds a maximum of `0`.
     "selector-max-combinators", restriction;
-
     #[derive(Debug, Default, Clone)]
     pub struct R {
         /// Maximum allowed combinators per complex selector.
@@ -67,35 +66,18 @@ impl Rule for R {
     }
 
     fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
-        if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
-            return;
-        }
-
-        let full_raw = ctx.slice(rule.selector.span);
-        if full_raw.trim_end().ends_with(':')
-            || !is_standard_syntax_selector(full_raw)
-            || is_less_mixin_or_guard(full_raw)
+        if ctx.in_keyframes()
+            || ctx.less_detached_depth > 0
+            || is_less_mixin_or_guard(ctx.slice(rule.selector.span))
         {
             return;
         }
-
-        for sel in &rule.selector.selectors {
-            let raw = ctx.slice(sel.span);
-            let leading_ws = raw.len() - raw.trim_start().len();
-            let s = raw.trim();
-            if has_interpolation(s) || is_less_mixin_or_guard(s) {
-                continue;
-            }
-
-            let count = selector_combinators_nested(s).len() as u64;
-            if count > self.max {
-                let span = Span {
-                    start: sel.span.start + leading_ws as u32,
-                    end: sel.span.start + (leading_ws + s.len()) as u32,
-                };
+        for_each_non_interpolated_selector(ctx.source, rule, |span, s| {
+            if !is_less_mixin_or_guard(s) && selector_combinators_nested(s).len() as u64 > self.max
+            {
                 ctx.report(self.name(), span, expected_message(s, self.max));
             }
-        }
+        });
     }
 }
 

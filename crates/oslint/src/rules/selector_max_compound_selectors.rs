@@ -26,7 +26,7 @@ use crate::{
     rules::Rule,
     utils::{
         OptionMatcher, has_interpolation, is_standard_syntax_selector, options_matches,
-        parse_option_matchers, selector_combinators_nested,
+        parse_option_matchers, selector_combinators_nested, strip_selector_span,
     },
 };
 
@@ -46,7 +46,6 @@ crate::define_stx_lint! {
     ///
     /// Example: `a b c {}` has three compounds and exceeds a maximum of `2`.
     "selector-max-compound-selectors", restriction;
-
     #[derive(Debug, Default, Clone)]
     pub struct R {
         /// Maximum allowed compound selectors per complex selector.
@@ -189,26 +188,13 @@ impl Rule for R {
         if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
             return;
         }
-
         let full_raw = ctx.slice(rule.selector.span);
         if full_raw.trim_end().ends_with(':') || !is_standard_syntax_selector(full_raw) {
             return;
         }
-
         for sel in &rule.selector.selectors {
-            let raw = ctx.slice(sel.span);
-            let leading_ws = raw.len() - raw.trim_start().len();
-            let s = raw.trim();
-            if has_interpolation(s) {
-                continue;
-            }
-
-            let count = self.count(sel, ctx) as u64;
-            if count > self.max {
-                let span = Span {
-                    start: sel.span.start + leading_ws as u32,
-                    end: sel.span.start + (leading_ws + s.len()) as u32,
-                };
+            let (span, s) = strip_selector_span(ctx.source, sel.span);
+            if !has_interpolation(s) && self.count(sel, ctx) as u64 > self.max {
                 ctx.report(self.name(), span, expected_message(s, self.max));
             }
         }

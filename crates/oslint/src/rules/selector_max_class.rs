@@ -11,12 +11,12 @@
 //!    (`.setFont(@size) {}`), and selectors containing preprocessor
 //!    interpolations (`#{...}`, `@{...}`) per `isStandardSyntaxRule`.
 
-use oxc_css_parser::{Span, ast::QualifiedRule};
+use oxc_css_parser::ast::QualifiedRule;
 
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{count_selector_classes, has_interpolation, is_standard_syntax_selector},
+    utils::{count_selector_classes, for_each_non_interpolated_selector},
 };
 
 /// Formats the diagnostic message when a selector exceeds the maximum class selector count.
@@ -33,7 +33,6 @@ crate::define_stx_lint! {
     ///
     /// Example: `.foo {}` exceeds a maximum of `0`.
     "selector-max-class", restriction;
-
     #[derive(Debug, Default, Clone)]
     pub struct R {
         /// Maximum allowed class selectors per complex selector.
@@ -58,29 +57,11 @@ impl Rule for R {
         if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
             return;
         }
-
-        let full_raw = ctx.slice(rule.selector.span);
-        if full_raw.trim_end().ends_with(':') || !is_standard_syntax_selector(full_raw) {
-            return;
-        }
-
-        for sel in &rule.selector.selectors {
-            let raw = ctx.slice(sel.span);
-            let leading_ws = raw.len() - raw.trim_start().len();
-            let s = raw.trim();
-            if has_interpolation(s) {
-                continue;
-            }
-
-            let count = count_selector_classes(s) as u64;
-            if count > self.max {
-                let span = Span {
-                    start: sel.span.start + leading_ws as u32,
-                    end: sel.span.start + (leading_ws + s.len()) as u32,
-                };
+        for_each_non_interpolated_selector(ctx.source, rule, |span, s| {
+            if count_selector_classes(s) as u64 > self.max {
                 ctx.report(self.name(), span, expected_message(s, self.max));
             }
-        }
+        });
     }
 }
 
