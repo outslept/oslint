@@ -13,20 +13,16 @@
 //! 3. **Non-standard syntax exclusions (`isStandardSyntaxValue`)**: If a
 //!    declaration value contains preprocessor variables (`$var`, `@var`) or
 //!    interpolations (`#{...}`, `@{...}`), the declaration is ignored.
-
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
         ANIMATION_NAME_KEYWORDS, ANIMATION_SHORTHAND_KEYWORDS, ValueTokenKind,
-        at_rule_prelude_span, decl_value_span, ident_name, is_standard_syntax_value,
-        tokenize_value,
+        at_rule_prelude_span, collect_stylesheet_at_rules, collect_stylesheet_declarations,
+        decl_value_span, ident_name, is_standard_syntax_value, tokenize_value,
     },
 };
-use oxc_css_parser::{
-    Span,
-    ast::{AtRule, Declaration, Statement, Stylesheet},
-};
+use oxc_css_parser::{Span, ast::Stylesheet};
 use std::collections::HashSet;
 
 /// Formats the diagnostic message for an unknown animation name.
@@ -52,39 +48,6 @@ crate::define_stx_lint! {
     "no-unknown-animations", correctness;
     #[derive(Debug, Default, Clone)]
     pub struct NoUnknownAnimations;
-}
-
-/// Recursively collects all `@`-rules in pre-order across the stylesheet.
-fn collect_at_rules<'a>(at_rules: &mut Vec<&'a AtRule<'a>>, statements: &'a [Statement<'a>]) {
-    for st in statements {
-        match st {
-            Statement::AtRule(a) => {
-                at_rules.push(a);
-                if let Some(b) = &a.block {
-                    collect_at_rules(at_rules, &b.statements);
-                }
-            }
-            Statement::QualifiedRule(r) => collect_at_rules(at_rules, &r.block.statements),
-            Statement::KeyframeBlock(k) => collect_at_rules(at_rules, &k.block.statements),
-            _ => {}
-        }
-    }
-}
-/// Recursively collects all declarations in pre-order across the stylesheet.
-fn collect_decls<'a>(decls: &mut Vec<&'a Declaration<'a>>, statements: &'a [Statement<'a>]) {
-    for st in statements {
-        match st {
-            Statement::Declaration(d) => decls.push(d),
-            Statement::QualifiedRule(r) => collect_decls(decls, &r.block.statements),
-            Statement::AtRule(a) => {
-                if let Some(b) = &a.block {
-                    collect_decls(decls, &b.statements);
-                }
-            }
-            Statement::KeyframeBlock(k) => collect_decls(decls, &k.block.statements),
-            _ => {}
-        }
-    }
 }
 
 /// Matches Stylelint's `atRuleRegexes.keyframesName` (`/^(?:-\w+-)?keyframes$/i`).
@@ -120,10 +83,7 @@ impl Rule for NoUnknownAnimations {
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
         let stylesheet = ctx.stylesheet;
         let source = ctx.source;
-
-        let mut at_rules = Vec::new();
-        collect_at_rules(&mut at_rules, &stylesheet.statements);
-
+        let at_rules = collect_stylesheet_at_rules(&stylesheet.statements);
         let mut declared = HashSet::new();
         for at_rule in &at_rules {
             if is_keyframes_at_rule_name(at_rule.name.name)
@@ -136,10 +96,7 @@ impl Rule for NoUnknownAnimations {
                 );
             }
         }
-
-        let mut decls = Vec::new();
-        collect_decls(&mut decls, &stylesheet.statements);
-
+        let decls = collect_stylesheet_declarations(&stylesheet.statements);
         for decl in decls {
             let Some(prop) = ident_name(&decl.name) else {
                 continue;
@@ -152,12 +109,10 @@ impl Rule for NoUnknownAnimations {
             let Some(vspan) = decl_value_span(source, decl) else {
                 continue;
             };
-
             let tokens = tokenize_value(source, vspan);
             let mut depth = 0usize;
             let mut skip_from: Option<usize> = None;
             let mut candidates: Vec<(&str, Span)> = Vec::new();
-
             for token in &tokens {
                 match token.kind {
                     ValueTokenKind::Function => {
@@ -204,7 +159,6 @@ impl Rule for NoUnknownAnimations {
                     _ => {}
                 }
             }
-
             for (raw_name, span) in candidates {
                 if declared.contains(raw_name) {
                     continue;

@@ -1,7 +1,6 @@
 //! Disallows missing generic family keywords in `font-family` and `font` declarations
 //! (`font-family-no-missing-generic-family-keyword`).
 //!
-
 //! # Checked Constructs
 //!
 //! 1. **`font-family` and `font` shorthand declarations**: Extracts font family nodes (following
@@ -16,7 +15,6 @@
 //!      `menu`, `message-box`, `small-caption`, `status-bar`).
 //!    - Declarations whose last comma-separated item is a variable (`var(...)`, `$sass`,
 //!      `namespace.$sass`, `@less`) or non-standard syntax.
-
 use oxc_css_parser::{Span, ast::Declaration};
 
 use crate::{
@@ -24,7 +22,8 @@ use crate::{
     rules::Rule,
     utils::{
         OptionMatcher, ValueToken, ValueTokenKind, decl_value_span, ident_name,
-        is_standard_syntax_value, options_matches, parse_option_matchers, tokenize_value,
+        is_generic_font_family_keyword, is_standard_syntax_value, join_value_token_group,
+        options_matches, parse_option_matchers, split_value_tokens_by_comma, tokenize_value,
     },
 };
 
@@ -68,28 +67,6 @@ impl FontFamilyNoMissingGenericFamilyKeyword {
         Self::from_config(secondary)
     }
 }
-
-/// Standard CSS generic font family keywords and CSS-wide keywords (`fontFamilyKeywords`).
-const GENERIC_FAMILIES: &[&str] = &[
-    "inherit",
-    "initial",
-    "revert",
-    "revert-layer",
-    "unset",
-    "serif",
-    "sans-serif",
-    "cursive",
-    "fantasy",
-    "monospace",
-    "system-ui",
-    "ui-serif",
-    "ui-sans-serif",
-    "ui-monospace",
-    "ui-rounded",
-    "math",
-    "emoji",
-    "fangsong",
-];
 
 /// CSS `font` shorthand system font keywords (`systemFontKeywords`).
 const SYSTEM_FONT_KEYWORDS: &[&str] = &[
@@ -212,27 +189,13 @@ fn is_number_or_dimension(token: &str) -> bool {
     bytes[i].is_ascii_digit()
 }
 
-/// Returns `true` if the last comma-separated item in `raw_val` is a variable or non-standard syntax
-/// (`isLastFontFamilyVariable` in Stylelint).
+/// Returns `true` if `group` contains a function call, variable, or non-standard syntax.
+#[inline]
 #[must_use]
-fn is_last_font_family_variable(tokens: &[ValueToken<'_>]) -> bool {
-    let mut last_group_start = 0usize;
-    let mut depth = 0usize;
-    for (idx, tok) in tokens.iter().enumerate() {
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::CloseParen => depth = depth.saturating_sub(1),
-            ValueTokenKind::Comma if depth == 0 => last_group_start = idx + 1,
-            _ if tok.raw == "(" => depth += 1,
-            _ => {}
-        }
-    }
-    let last_group = &tokens[last_group_start..];
-    if last_group.is_empty() {
-        return false;
-    }
-    last_group.iter().any(|tok| {
+fn has_variable_or_function_token(group: &[ValueToken<'_>]) -> bool {
+    group.iter().any(|tok| {
         tok.kind == ValueTokenKind::Function
+            || tok.raw == "("
             || !is_standard_syntax_value(tok.raw)
             || tok.raw.contains('$')
             || tok.raw.starts_with('@')
@@ -242,52 +205,20 @@ fn is_last_font_family_variable(tokens: &[ValueToken<'_>]) -> bool {
 
 /// Extracts font family nodes from tokenized declaration value tokens, mirroring Stylelint's
 /// `findFontFamily.mjs`.
-fn extract_font_families(source: &str, tokens: &[ValueToken<'_>]) -> Vec<FontFamilyNode> {
-    let mut groups: Vec<&[ValueToken<'_>]> = Vec::new();
-    let mut start = 0usize;
-    let mut depth = 0usize;
-    for (idx, tok) in tokens.iter().enumerate() {
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::CloseParen => depth = depth.saturating_sub(1),
-            ValueTokenKind::Comma if depth == 0 => {
-                groups.push(&tokens[start..idx]);
-                start = idx + 1;
-            }
-            _ if tok.raw == "(" => depth += 1,
-            _ => {}
-        }
-    }
-    groups.push(&tokens[start..]);
-
+fn extract_font_families(source: &str, groups: &[&[ValueToken<'_>]]) -> Vec<FontFamilyNode> {
     let mut families = Vec::new();
-
-    for (group_idx, group) in groups.into_iter().enumerate() {
-        if group.is_empty() {
+    for (group_idx, &group) in groups.iter().enumerate() {
+        if group.is_empty() || has_variable_or_function_token(group) {
             continue;
         }
-        // Skip function/variable groups
-        if group.iter().any(|t| {
-            t.kind == ValueTokenKind::Function
-                || t.raw == "("
-                || !is_standard_syntax_value(t.raw)
-                || t.raw.contains('$')
-                || t.raw.starts_with('@')
-                || t.raw.starts_with("--")
-        }) {
-            continue;
-        }
-
         let slice_group = if group_idx == 0 {
             skip_shorthand_prefix_tokens(group)
         } else {
             group
         };
-
         if slice_group.is_empty() {
             continue;
         }
-
         if slice_group.len() == 1 && slice_group[0].kind == ValueTokenKind::String {
             let tok = &slice_group[0];
             if tok.raw.len() >= 2 {
@@ -299,7 +230,6 @@ fn extract_font_families(source: &str, tokens: &[ValueToken<'_>]) -> Vec<FontFam
             }
             continue;
         }
-
         let first_span = slice_group[0].span;
         let last_span = slice_group[slice_group.len() - 1].span;
         let span = Span {
@@ -308,18 +238,10 @@ fn extract_font_families(source: &str, tokens: &[ValueToken<'_>]) -> Vec<FontFam
         };
         let raw_text = &source[span.start as usize..span.end as usize];
         let value = if raw_text.contains("/*") {
-            let mut joined = String::new();
-            for (idx, tok) in slice_group.iter().enumerate() {
-                if idx > 0 && tok.span.start > slice_group[idx - 1].span.end {
-                    joined.push(' ');
-                }
-                joined.push_str(tok.raw);
-            }
-            joined
+            join_value_token_group(slice_group)
         } else {
             raw_text.trim().to_string()
         };
-
         if !value.is_empty() {
             families.push(FontFamilyNode {
                 value,
@@ -328,7 +250,6 @@ fn extract_font_families(source: &str, tokens: &[ValueToken<'_>]) -> Vec<FontFam
             });
         }
     }
-
     families
 }
 
@@ -342,10 +263,8 @@ fn skip_shorthand_prefix_tokens<'a, 'b>(group: &'b [ValueToken<'a>]) -> &'b [Val
         if tok.kind == ValueTokenKind::String {
             break;
         }
-
         let raw = tok.raw;
         let lower = raw.to_ascii_lowercase();
-
         // Check for `/line-height` attached or standalone
         if raw == "/" || raw.starts_with('/') {
             idx += if raw == "/" { 2 } else { 1 };
@@ -359,16 +278,13 @@ fn skip_shorthand_prefix_tokens<'a, 'b>(group: &'b [ValueToken<'a>]) -> &'b [Val
             idx += 1;
             continue;
         }
-
         // Check if followed by standalone `/` (e.g. `math / normal math`)
         let next_is_slash = group
             .get(idx + 1)
             .is_some_and(|next| next.raw == "/" || next.raw.starts_with('/'));
-
         let is_shorthand_kw = FONT_SHORTHAND_KEYWORDS.contains(&lower.as_str());
         let is_font_size =
             FONT_SIZE_KEYWORDS.contains(&lower.as_str()) || is_number_or_dimension(raw);
-
         if is_shorthand_kw {
             // If this is the sole remaining keyword (e.g. `font-family: math`, `font: inherit`,
             // or `font: math math` on the second `math`) and not followed by `/`, keep it as the family!
@@ -383,7 +299,6 @@ fn skip_shorthand_prefix_tokens<'a, 'b>(group: &'b [ValueToken<'a>]) -> &'b [Val
             idx += 1;
             continue;
         }
-
         if is_font_size {
             if next_is_slash {
                 let slash_tok = &group[idx + 1];
@@ -393,10 +308,8 @@ fn skip_shorthand_prefix_tokens<'a, 'b>(group: &'b [ValueToken<'a>]) -> &'b [Val
             }
             continue;
         }
-
         break;
     }
-
     if idx >= group.len() {
         &[]
     } else {
@@ -416,7 +329,6 @@ impl Rule for FontFamilyNoMissingGenericFamilyKeyword {
         {
             return;
         }
-
         let Some(prop) = ident_name(&decl.name) else {
             return;
         };
@@ -424,7 +336,6 @@ impl Rule for FontFamilyNoMissingGenericFamilyKeyword {
         if !is_shorthand && !prop.eq_ignore_ascii_case("font-family") {
             return;
         }
-
         let Some(val_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
@@ -432,7 +343,6 @@ impl Rule for FontFamilyNoMissingGenericFamilyKeyword {
         if raw_val.is_empty() {
             return;
         }
-
         if is_shorthand
             && SYSTEM_FONT_KEYWORDS
                 .iter()
@@ -440,28 +350,29 @@ impl Rule for FontFamilyNoMissingGenericFamilyKeyword {
         {
             return;
         }
-
         let tokens = tokenize_value(ctx.source, val_span);
-        if tokens.is_empty() || is_last_font_family_variable(&tokens) {
+        if tokens.is_empty() {
             return;
         }
-
-        let font_families = extract_font_families(ctx.source, &tokens);
+        let groups = split_value_tokens_by_comma(&tokens);
+        if groups
+            .last()
+            .is_some_and(|last| !last.is_empty() && has_variable_or_function_token(last))
+        {
+            return;
+        }
+        let font_families = extract_font_families(ctx.source, &groups);
         if font_families.is_empty() {
             return;
         }
-
         // Check if any extracted family is an unquoted generic family keyword
         if font_families.iter().any(|node| {
             !node.is_quoted
                 && !node.value.contains(' ')
-                && GENERIC_FAMILIES
-                    .iter()
-                    .any(|kw| kw.eq_ignore_ascii_case(&node.value))
+                && is_generic_font_family_keyword(&node.value)
         }) {
             return;
         }
-
         // Check if any extracted family matches `ignoreFontFamilies`
         if font_families
             .iter()
@@ -469,7 +380,6 @@ impl Rule for FontFamilyNoMissingGenericFamilyKeyword {
         {
             return;
         }
-
         let last_family = &font_families[font_families.len() - 1];
         ctx.report(self.name(), last_family.span, REJECTED_MSG);
     }

@@ -10,17 +10,13 @@
 //!    name not declared in the stylesheet is reported.
 //! 3. **Comments and function arguments**: Custom property references inside
 //!    functions (such as `var(--foo)` or `env(--bar)`) and comments are ignored.
-
 use super::media_feature_name_no_unknown::for_each_media_feature;
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{ValueTokenKind, at_rule_prelude_span, tokenize_value},
+    utils::{ValueTokenKind, at_rule_prelude_span, collect_stylesheet_at_rules, tokenize_value},
 };
-use oxc_css_parser::{
-    Span,
-    ast::{AtRule, Statement, Stylesheet},
-};
+use oxc_css_parser::{Span, ast::Stylesheet};
 use std::collections::HashSet;
 
 /// Formats the diagnostic message for an unknown custom media query name.
@@ -64,23 +60,6 @@ fn parse_custom_media_name(source: &str, prelude_span: Span) -> Option<&str> {
     }
 }
 
-/// Recursively collects all `@`-rules in pre-order across the stylesheet.
-fn collect_at_rules<'a>(at_rules: &mut Vec<&'a AtRule<'a>>, statements: &'a [Statement<'a>]) {
-    for st in statements {
-        match st {
-            Statement::AtRule(a) => {
-                at_rules.push(a);
-                if let Some(b) = &a.block {
-                    collect_at_rules(at_rules, &b.statements);
-                }
-            }
-            Statement::QualifiedRule(r) => collect_at_rules(at_rules, &r.block.statements),
-            Statement::KeyframeBlock(k) => collect_at_rules(at_rules, &k.block.statements),
-            _ => {}
-        }
-    }
-}
-
 impl Rule for NoUnknownCustomMedia {
     fn name(&self) -> &'static str {
         Self::NAME
@@ -89,10 +68,7 @@ impl Rule for NoUnknownCustomMedia {
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
         let stylesheet = ctx.stylesheet;
         let source = ctx.source;
-
-        let mut at_rules = Vec::new();
-        collect_at_rules(&mut at_rules, &stylesheet.statements);
-
+        let at_rules = collect_stylesheet_at_rules(&stylesheet.statements);
         let mut declared = HashSet::new();
         for at_rule in &at_rules {
             if at_rule.name.name.eq_ignore_ascii_case("custom-media")
@@ -102,7 +78,6 @@ impl Rule for NoUnknownCustomMedia {
                 declared.insert(name);
             }
         }
-
         for at_rule in at_rules {
             if !at_rule.name.name.eq_ignore_ascii_case("media") {
                 continue;
@@ -114,7 +89,6 @@ impl Rule for NoUnknownCustomMedia {
             if !params.contains("--") {
                 continue;
             }
-
             for_each_media_feature(source, sp, |name_tok, _| {
                 let name = name_tok.raw;
                 if name.starts_with("--") && name.len() > 2 && !declared.contains(name) {

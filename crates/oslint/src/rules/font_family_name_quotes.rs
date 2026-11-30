@@ -1,6 +1,5 @@
 //! Enforces a quoting convention for family names in `font-family` and `font` (`font-family-name-quotes`).
 //!
-
 //! # Checked Constructs
 //!
 //! 1. **`font-family` and `font` shorthand declarations**: Inspects comma-separated font family
@@ -15,19 +14,15 @@
 //! 4. **Conditional autofix**: Adds double quotes or removes surrounding quotes unless a family
 //!    name is split by an interior block comment (`Comic /* foo */ Sans`), in which case the
 //!    violation is reported without a fix.
-
-use oxc_css_parser::{
-    Span,
-    ast::{Declaration, InterpolableIdent},
-};
+use oxc_css_parser::{Span, ast::Declaration};
 
 use crate::{
     context::LintContext,
     fix::Fix,
     rules::Rule,
     utils::{
-        ValueToken, ValueTokenKind, declaration_value_span, font_size_end,
-        is_standard_syntax_value, tokenize_value,
+        ValueToken, ValueTokenKind, font_family_tokens_from_declaration,
+        is_generic_font_family_keyword, split_value_tokens_by_comma,
     },
 };
 
@@ -88,35 +83,11 @@ impl Default for FontFamilyNameQuotes {
     }
 }
 
-/// Standard CSS generic font family keywords and CSS-wide keywords.
-const FONT_FAMILY_KEYWORDS: &[&str] = &[
-    "serif",
-    "sans-serif",
-    "monospace",
-    "cursive",
-    "fantasy",
-    "system-ui",
-    "ui-serif",
-    "ui-sans-serif",
-    "ui-monospace",
-    "ui-rounded",
-    "math",
-    "emoji",
-    "fangsong",
-    "inherit",
-    "initial",
-    "unset",
-    "revert",
-    "revert-layer",
-];
-
 /// Returns `true` if `s` is a generic font-family keyword or system font keyword.
 #[inline]
 #[must_use]
 fn is_keyword(s: &str) -> bool {
-    FONT_FAMILY_KEYWORDS
-        .iter()
-        .any(|k| k.eq_ignore_ascii_case(s))
+    is_generic_font_family_keyword(s)
         || crate::utils::PREFIXED_SYSTEM_FONTS.contains(&s)
         || s == "BlinkMacSystemFont"
 }
@@ -173,6 +144,17 @@ impl FontFamilyNameQuotes {
         Some(Self { mode })
     }
 
+    /// Returns `true` if a non-keyword `name` should be unquoted under the active mode.
+    #[inline]
+    #[must_use]
+    fn should_unquote(&self, name: &str) -> bool {
+        match self.mode {
+            FontFamilyQuoteMode::AlwaysWhereRecommended => is_recommended_unquoted(name),
+            FontFamilyQuoteMode::AlwaysUnlessKeyword => false,
+            FontFamilyQuoteMode::AlwaysWhereRequired => is_valid_unquoted_ident_sequence(name),
+        }
+    }
+
     /// Checks a single comma-separated font-family token group.
     fn check_family_group(&self, group: &[ValueToken<'_>], ctx: &mut LintContext<'_>) {
         if group.is_empty() {
@@ -186,28 +168,13 @@ impl FontFamilyNameQuotes {
         }) {
             return;
         }
-
         if group.len() == 1 && group[0].kind == ValueTokenKind::String {
             let tok = &group[0];
             if tok.raw.len() < 2 {
                 return;
             }
             let inner = &tok.raw[1..tok.raw.len() - 1];
-            if is_keyword(inner) {
-                ctx.report_with_fix(
-                    self.name(),
-                    tok.span,
-                    rejected_message(inner),
-                    Fix::single(tok.span, inner.to_string()),
-                );
-                return;
-            }
-            let should_unquote = match self.mode {
-                FontFamilyQuoteMode::AlwaysWhereRecommended => is_recommended_unquoted(inner),
-                FontFamilyQuoteMode::AlwaysUnlessKeyword => false,
-                FontFamilyQuoteMode::AlwaysWhereRequired => is_valid_unquoted_ident_sequence(inner),
-            };
-            if should_unquote {
+            if is_keyword(inner) || self.should_unquote(inner) {
                 ctx.report_with_fix(
                     self.name(),
                     tok.span,
@@ -217,7 +184,6 @@ impl FontFamilyNameQuotes {
             }
             return;
         }
-
         let first_span = group[0].span;
         let last_span = group[group.len() - 1].span;
         let full_span = Span {
@@ -225,7 +191,6 @@ impl FontFamilyNameQuotes {
             end: last_span.end,
         };
         let raw_family = ctx.slice(full_span).trim();
-
         if raw_family.contains("/*") {
             // Comments join words like spaces; such names are reported without a fix.
             let name = group
@@ -237,48 +202,19 @@ impl FontFamilyNameQuotes {
                 .collect::<Vec<_>>()
                 .join(" ");
             let message = if group[0].kind == ValueTokenKind::String {
-                let unquote = is_keyword(&name)
-                    || match self.mode {
-                        FontFamilyQuoteMode::AlwaysWhereRecommended => {
-                            is_recommended_unquoted(&name)
-                        }
-                        FontFamilyQuoteMode::AlwaysUnlessKeyword => false,
-                        FontFamilyQuoteMode::AlwaysWhereRequired => {
-                            is_valid_unquoted_ident_sequence(&name)
-                        }
-                    };
-                unquote.then(|| rejected_message(&name))
+                (is_keyword(&name) || self.should_unquote(&name)).then(|| rejected_message(&name))
             } else {
-                let quote = !is_keyword(&name)
-                    && match self.mode {
-                        FontFamilyQuoteMode::AlwaysWhereRecommended => {
-                            !is_recommended_unquoted(&name)
-                        }
-                        FontFamilyQuoteMode::AlwaysUnlessKeyword => true,
-                        FontFamilyQuoteMode::AlwaysWhereRequired => {
-                            !is_valid_unquoted_ident_sequence(&name)
-                        }
-                    };
-                quote.then(|| expected_message(&name))
+                (!is_keyword(&name) && !self.should_unquote(&name)).then(|| expected_message(&name))
             };
             if let Some(message) = message {
                 ctx.report(self.name(), first_span, message);
             }
             return;
         }
-
         if is_keyword(raw_family) {
             return;
         }
-
-        let needs_quotes = match self.mode {
-            FontFamilyQuoteMode::AlwaysWhereRecommended => !is_recommended_unquoted(raw_family),
-            FontFamilyQuoteMode::AlwaysUnlessKeyword => true,
-            FontFamilyQuoteMode::AlwaysWhereRequired => {
-                !is_valid_unquoted_ident_sequence(raw_family)
-            }
-        };
-        if needs_quotes {
+        if !self.should_unquote(raw_family) {
             let expected = format!("\"{raw_family}\"");
             ctx.report_with_fix(
                 self.name(),
@@ -296,63 +232,12 @@ impl Rule for FontFamilyNameQuotes {
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let InterpolableIdent::Literal(ident) = &decl.name else {
+        let Some(tokens) = font_family_tokens_from_declaration(ctx.source, decl) else {
             return;
         };
-        let prop: &str = ident.name;
-        let is_shorthand = prop.eq_ignore_ascii_case("font");
-        if !is_shorthand && !prop.eq_ignore_ascii_case("font-family") {
-            return;
+        for group in split_value_tokens_by_comma(&tokens) {
+            self.check_family_group(group, ctx);
         }
-
-        let imp_start = decl.important.as_ref().map(|i| i.span.start);
-        let Some(mut val_span) =
-            declaration_value_span(ctx.source, ident.span.end, decl.span.end, imp_start)
-        else {
-            return;
-        };
-        if !is_standard_syntax_value(ctx.slice(val_span)) {
-            return;
-        }
-
-        if is_shorthand {
-            let Some(offset) = font_size_end(ctx.slice(val_span)) else {
-                return;
-            };
-            let mut start = val_span.start as usize + offset;
-            while ctx
-                .source
-                .as_bytes()
-                .get(start)
-                .is_some_and(u8::is_ascii_whitespace)
-            {
-                start += 1;
-            }
-            val_span.start = start as u32;
-        }
-
-        let tokens = tokenize_value(ctx.source, val_span);
-        let mut current = Vec::new();
-        let mut depth = 0usize;
-
-        for tok in tokens {
-            match tok.kind {
-                ValueTokenKind::Function => {
-                    depth += 1;
-                    current.push(tok);
-                }
-                ValueTokenKind::CloseParen => {
-                    depth = depth.saturating_sub(1);
-                    current.push(tok);
-                }
-                ValueTokenKind::Comma if depth == 0 => {
-                    self.check_family_group(&current, ctx);
-                    current.clear();
-                }
-                _ => current.push(tok),
-            }
-        }
-        self.check_family_group(&current, ctx);
     }
 }
 

@@ -13,11 +13,13 @@
 //! 3. **Disallowed preceding constructs**: Any standard style rule or any
 //!    standard at-rule other than `@charset`, `@import`, blockless `@layer`, or
 //!    an `ignoreAtRules` match marks all subsequent `@import` rules as invalid.
-
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{OptionMatcher, options_matches, parse_option_matchers},
+    utils::{
+        OptionMatcher, options_matches, parse_option_matchers, skip_block_comment_bounded,
+        skip_line_comment_bounded, skip_string_bounded,
+    },
 };
 use oxc_css_parser::ast::{AtRule, QualifiedRule, Statement, Stylesheet};
 use serde_json::{Map, Value};
@@ -64,12 +66,10 @@ impl NoInvalidPositionAtImportRule {
         ctx: &mut LintContext<'a>,
     ) {
         let source = ctx.source;
-
         for stmt in statements {
             match stmt {
                 Statement::AtRule(at_rule) => {
                     let name: &str = at_rule.name.name;
-
                     if !name.eq_ignore_ascii_case("charset")
                         && !name.eq_ignore_ascii_case("import")
                         && !(name.eq_ignore_ascii_case("layer") && at_rule.block.is_none())
@@ -80,7 +80,6 @@ impl NoInvalidPositionAtImportRule {
                     } else if name.eq_ignore_ascii_case("import") && *invalid_position {
                         ctx.report(self.name(), at_rule.span, REJECTED_MESSAGE);
                     }
-
                     if let Some(block) = &at_rule.block {
                         self.walk_statements(&block.statements, invalid_position, ctx);
                     }
@@ -126,35 +125,28 @@ fn is_standard_syntax_at_rule(at_rule: &AtRule<'_>, source: &str) -> bool {
         .block
         .as_ref()
         .map_or(at_rule.span.end as usize, |b| b.span.start as usize);
-
     if name_start >= name_end || name_end > after_name_end || after_name_end > source.len() {
         return false;
     }
-
     let raw_name = &source[name_start..name_end];
     if has_interpolation(raw_name) || raw_name.starts_with('@') {
         return false;
     }
-
     let after_name = &source[name_end..after_name_end];
     if after_name.starts_with("#{") || after_name.starts_with("@{") {
         return false;
     }
-
     let trimmed_after_name = strip_comments(after_name);
     let trimmed_after_name = trimmed_after_name.trim();
-
     // Less variable declaration or detached ruleset (`@var: 10px;`, `@detached: {};`)
     if trimmed_after_name.starts_with(':') {
         return false;
     }
-
     if at_rule.block.is_none() {
         // Less mixin call (`@mixin();`)
         if after_name.starts_with('(') {
             return false;
         }
-
         // SCSS `@content;` or blockless at-rule with empty params
         let params = trimmed_after_name
             .strip_suffix(';')
@@ -164,7 +156,6 @@ fn is_standard_syntax_at_rule(at_rule: &AtRule<'_>, source: &str) -> bool {
             return false;
         }
     }
-
     true
 }
 
@@ -182,25 +173,17 @@ fn is_standard_syntax_rule(rule: &QualifiedRule<'_>, source: &str) -> bool {
     if start >= end || end > source.len() {
         return false;
     }
-
     let stripped = strip_comments(&source[start..end]);
     let selector = stripped.trim();
-    if selector.is_empty() {
+    if selector.is_empty() || has_interpolation(selector) {
         return false;
     }
-
-    if has_interpolation(selector) {
-        return false;
-    }
-
     if selector.ends_with(':') || selector.ends_with(')') {
         return false;
     }
-
     if selector.contains(":extend(") || selector.contains(" when ") || selector.contains(" when(") {
         return false;
     }
-
     true
 }
 
@@ -218,38 +201,18 @@ fn strip_comments(s: &str) -> String {
     let len = bytes.len();
     let mut out = String::with_capacity(len);
     let mut i = 0;
-
     while i < len {
         match bytes[i] {
             b'\'' | b'"' => {
-                let quote = bytes[i];
                 let start = i;
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(s, i);
-                        continue;
-                    }
-                    if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
+                i = skip_string_bounded(bytes, i, len);
                 out.push_str(&s[start..i]);
             }
             b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
+                i = skip_block_comment_bounded(bytes, i, len);
             }
             b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
+                i = skip_line_comment_bounded(bytes, i, len);
             }
             _ => {
                 let ch_len = s[i..].chars().next().map_or(1, char::len_utf8);
@@ -258,23 +221,7 @@ fn strip_comments(s: &str) -> String {
             }
         }
     }
-
     out
-}
-
-/// Advances past a backslash escape sequence in a UTF-8 safe manner.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
 }
 
 #[cfg(test)]

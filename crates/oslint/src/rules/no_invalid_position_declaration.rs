@@ -20,7 +20,6 @@
 //!    Preprocessor variable declarations (`$var: 1`, `ns.$var: 1`, `@var: 1`),
 //!    SCSS nested properties (`font: { size: 12px; }`), Less `:extend(...)`,
 //!    and Less property merges (`transform+_: scale(2)`) are ignored.
-
 use crate::{
     context::{AstParent, LintContext},
     rules::Rule,
@@ -29,6 +28,7 @@ use crate::{
         reference::{
             DECLARATION_CONTAINING_AT_KEYWORDS, NESTING_SUPPORTED_AT_KEYWORDS, in_set_ignore_case,
         },
+        skip_block_comment_bounded, skip_line_comment_bounded, skip_string_bounded,
     },
 };
 use oxc_css_parser::{
@@ -94,11 +94,9 @@ impl Rule for NoInvalidPositionDeclaration {
         if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
             return;
         }
-
         if !is_standard_syntax_declaration(decl, ctx) {
             return;
         }
-
         match ctx.ancestors.last() {
             Some(AstParent::QualifiedRule(_) | AstParent::KeyframeBlock(_)) => return,
             Some(AstParent::AtRule(parent)) => {
@@ -124,7 +122,6 @@ impl Rule for NoInvalidPositionDeclaration {
             }
             None => {}
         }
-
         let span = decl.span();
         let end = span.end + u32::from(ctx.source.as_bytes().get(span.end as usize) == Some(&b';'));
         ctx.report(self.name(), Span { end, ..span }, REJECTED_MESSAGE);
@@ -180,45 +177,21 @@ fn is_in_untracked_block(source: &str, ancestors: &[AstParent<'_>], decl_start: 
             .map_or(0, |b| (b.span.start as usize).saturating_add(1)),
         None => 0,
     };
-
     let scan_end = (decl_start as usize).min(source.len());
     if scan_start >= scan_end {
         return false;
     }
-
     let bytes = source.as_bytes();
     let mut i = scan_start;
     let mut depth = 0usize;
-
     while i < scan_end {
         match bytes[i] {
-            b'\'' | b'"' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < scan_end {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(source, i);
-                        continue;
-                    }
-                    if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
-            }
+            b'\'' | b'"' => i = skip_string_bounded(bytes, i, scan_end),
             b'/' if i + 1 < scan_end && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < scan_end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(scan_end);
+                i = skip_block_comment_bounded(bytes, i, scan_end);
             }
             b'/' if i + 1 < scan_end && bytes[i + 1] == b'/' => {
-                i += 2;
-                while i < scan_end && bytes[i] != b'\n' {
-                    i += 1;
-                }
+                i = skip_line_comment_bounded(bytes, i, scan_end);
             }
             b'{' => {
                 depth += 1;
@@ -228,28 +201,10 @@ fn is_in_untracked_block(source: &str, ancestors: &[AstParent<'_>], decl_start: 
                 depth = depth.saturating_sub(1);
                 i += 1;
             }
-            _ => {
-                i += 1;
-            }
+            _ => i += 1,
         }
     }
-
     depth > 0
-}
-
-/// Advances past a backslash escape sequence in a UTF-8 safe manner.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
 }
 
 #[cfg(test)]

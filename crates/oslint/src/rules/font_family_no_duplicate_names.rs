@@ -1,6 +1,5 @@
 //! Disallows duplicate font family names (`font-family-no-duplicate-names`).
 //!
-
 //! # Checked Constructs
 //!
 //! 1. **`font-family` and `font` shorthand declarations**: Inspects comma-separated font family
@@ -15,7 +14,6 @@
 //!      and `Arial, " Arial"` are flagged as duplicates.
 //! 3. **Variables and functions**: Ignores segments containing functions (such as `var(...)`),
 //!    preprocessor variables (`$sass`, `@less`), or non-standard syntax.
-
 use std::collections::HashSet;
 
 use oxc_css_parser::{Span, ast::Declaration};
@@ -24,8 +22,9 @@ use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, ValueToken, ValueTokenKind, decl_value_span, font_size_end, ident_name,
-        is_standard_syntax_value, parse_option_matchers, tokenize_value,
+        OptionMatcher, ValueToken, ValueTokenKind, font_family_tokens_from_declaration,
+        is_generic_font_family_keyword, is_standard_syntax_value, join_value_token_group,
+        parse_option_matchers, split_value_tokens_by_comma,
     },
 };
 
@@ -86,7 +85,6 @@ impl FontFamilyNoDuplicateNames {
         }) {
             return;
         }
-
         let is_quoted = group.len() == 1 && group[0].kind == ValueTokenKind::String;
         let family = if is_quoted {
             let raw = group[0].raw;
@@ -95,16 +93,8 @@ impl FontFamilyNoDuplicateNames {
             }
             raw[1..raw.len() - 1].trim().to_string()
         } else {
-            let mut joined = String::new();
-            for (idx, tok) in group.iter().enumerate() {
-                if idx > 0 && tok.span.start > group[idx - 1].span.end {
-                    joined.push(' ');
-                }
-                joined.push_str(tok.raw);
-            }
-            joined
+            join_value_token_group(group)
         };
-
         if family.is_empty() {
             return;
         }
@@ -115,7 +105,6 @@ impl FontFamilyNoDuplicateNames {
         {
             return;
         }
-
         let start = group[0].span.start;
         let raw_len = if is_quoted {
             family.len() + 2
@@ -126,44 +115,17 @@ impl FontFamilyNoDuplicateNames {
             start,
             end: start + raw_len as u32,
         };
-
-        let family_lower = family.to_ascii_lowercase();
-        let is_keyword = !is_quoted && GENERIC_FAMILIES.contains(&family_lower.as_str());
-
-        if is_keyword {
-            if !keywords.insert(family_lower) {
+        if !is_quoted && is_generic_font_family_keyword(&family) {
+            if !keywords.insert(family.to_ascii_lowercase()) {
                 ctx.report(self.name(), span, rejected_message(&family));
             }
             return;
         }
-
         if !family_names.insert(family.clone()) {
             ctx.report(self.name(), span, rejected_message(&family));
         }
     }
 }
-
-/// Standard CSS generic font family keywords and CSS-wide keywords (`fontFamilyKeywords`).
-const GENERIC_FAMILIES: &[&str] = &[
-    "inherit",
-    "initial",
-    "revert",
-    "revert-layer",
-    "unset",
-    "serif",
-    "sans-serif",
-    "cursive",
-    "fantasy",
-    "monospace",
-    "system-ui",
-    "ui-serif",
-    "ui-sans-serif",
-    "ui-monospace",
-    "ui-rounded",
-    "math",
-    "emoji",
-    "fangsong",
-];
 
 impl Rule for FontFamilyNoDuplicateNames {
     fn name(&self) -> &'static str {
@@ -171,66 +133,14 @@ impl Rule for FontFamilyNoDuplicateNames {
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let Some(prop) = ident_name(&decl.name) else {
+        let Some(tokens) = font_family_tokens_from_declaration(ctx.source, decl) else {
             return;
         };
-        let is_shorthand = prop.eq_ignore_ascii_case("font");
-        if !is_shorthand && !prop.eq_ignore_ascii_case("font-family") {
-            return;
-        }
-
-        let Some(mut val_span) = decl_value_span(ctx.source, decl) else {
-            return;
-        };
-        if !is_standard_syntax_value(ctx.slice(val_span)) {
-            return;
-        }
-
-        if is_shorthand {
-            let Some(offset) = font_size_end(ctx.slice(val_span)) else {
-                return;
-            };
-            let mut start = val_span.start as usize + offset;
-            while ctx
-                .source
-                .as_bytes()
-                .get(start)
-                .is_some_and(u8::is_ascii_whitespace)
-            {
-                start += 1;
-            }
-            val_span.start = start as u32;
-        }
-
-        let tokens = tokenize_value(ctx.source, val_span);
         let mut keywords: HashSet<String> = HashSet::new();
         let mut family_names: HashSet<String> = HashSet::new();
-        let mut current = Vec::new();
-        let mut depth = 0usize;
-
-        for tok in tokens {
-            match tok.kind {
-                ValueTokenKind::Function => {
-                    depth += 1;
-                    current.push(tok);
-                }
-                ValueTokenKind::CloseParen => {
-                    depth = depth.saturating_sub(1);
-                    current.push(tok);
-                }
-                ValueTokenKind::Comma if depth == 0 => {
-                    self.check_family_group(&current, &mut keywords, &mut family_names, ctx);
-                    current.clear();
-                }
-                _ => {
-                    if tok.raw == "(" {
-                        depth += 1;
-                    }
-                    current.push(tok);
-                }
-            }
+        for group in split_value_tokens_by_comma(&tokens) {
+            self.check_family_group(group, &mut keywords, &mut family_names, ctx);
         }
-        self.check_family_group(&current, &mut keywords, &mut family_names, ctx);
     }
 }
 

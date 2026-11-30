@@ -11,7 +11,7 @@ use crate::utils::{
 };
 use oxc_css_parser::{
     Span,
-    ast::{AtRule, Declaration, QualifiedRule},
+    ast::{AtRule, Declaration, QualifiedRule, Statement},
     token::Comment,
 };
 
@@ -3692,6 +3692,154 @@ pub fn blank_trailing_selector_commas(source: &str) -> Option<String> {
     }
     out.push_str(&source[last..]);
     Some(out)
+}
+
+const GENERIC_FONT_FAMILY_KEYWORDS: &[&str] = &[
+    "inherit",
+    "initial",
+    "revert",
+    "revert-layer",
+    "unset",
+    "serif",
+    "sans-serif",
+    "cursive",
+    "fantasy",
+    "monospace",
+    "system-ui",
+    "ui-serif",
+    "ui-sans-serif",
+    "ui-monospace",
+    "ui-rounded",
+    "math",
+    "emoji",
+    "fangsong",
+];
+
+/// Returns `true` if `name` matches a standard CSS generic font-family or CSS-wide keyword
+/// (ASCII case-insensitively).
+#[inline]
+#[must_use]
+pub fn is_generic_font_family_keyword(name: &str) -> bool {
+    GENERIC_FONT_FAMILY_KEYWORDS
+        .iter()
+        .any(|kw| kw.eq_ignore_ascii_case(name))
+}
+
+/// Splits a slice of [`ValueToken`]s by top-level commas (`depth == 0`).
+#[must_use]
+pub fn split_value_tokens_by_comma<'t, 'a>(
+    tokens: &'t [ValueToken<'a>],
+) -> Vec<&'t [ValueToken<'a>]> {
+    let mut groups = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    for (idx, tok) in tokens.iter().enumerate() {
+        match tok.kind {
+            ValueTokenKind::Function => depth += 1,
+            ValueTokenKind::CloseParen => depth = depth.saturating_sub(1),
+            ValueTokenKind::Comma if depth == 0 => {
+                groups.push(&tokens[start..idx]);
+                start = idx + 1;
+            }
+            _ if tok.raw == "(" => depth += 1,
+            _ => {}
+        }
+    }
+    groups.push(&tokens[start..]);
+    groups
+}
+
+/// Joins a slice of [`ValueToken`]s into a single string, inserting a single space
+/// between tokens that were separated by whitespace or comments in the source.
+#[must_use]
+pub fn join_value_token_group(group: &[ValueToken<'_>]) -> String {
+    let mut joined = String::new();
+    for (idx, tok) in group.iter().enumerate() {
+        if idx > 0 && tok.span.start > group[idx - 1].span.end {
+            joined.push(' ');
+        }
+        joined.push_str(tok.raw);
+    }
+    joined
+}
+
+/// Tokenizes the font-family portion of a standard `font-family` or `font` shorthand declaration.
+#[must_use]
+pub fn font_family_tokens_from_declaration<'a>(
+    source: &'a str,
+    decl: &Declaration<'a>,
+) -> Option<Vec<ValueToken<'a>>> {
+    let prop = crate::utils::ident_name(&decl.name)?;
+    let is_shorthand = prop.eq_ignore_ascii_case("font");
+    if !is_shorthand && !prop.eq_ignore_ascii_case("font-family") {
+        return None;
+    }
+    let mut val_span = crate::utils::decl_value_span(source, decl)?;
+    let raw_val = &source[val_span.start as usize..val_span.end as usize];
+    if !crate::utils::is_standard_syntax_value(raw_val) {
+        return None;
+    }
+    if is_shorthand {
+        let offset = crate::utils::font_size_end(raw_val)?;
+        let mut start = val_span.start as usize + offset;
+        while source
+            .as_bytes()
+            .get(start)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            start += 1;
+        }
+        val_span.start = start as u32;
+    }
+    Some(crate::utils::tokenize_value(source, val_span))
+}
+
+/// Recursively collects all [`AtRule`] nodes in pre-order across `statements`.
+#[must_use]
+pub fn collect_stylesheet_at_rules<'a>(statements: &'a [Statement<'a>]) -> Vec<&'a AtRule<'a>> {
+    fn walk<'a>(out: &mut Vec<&'a AtRule<'a>>, statements: &'a [Statement<'a>]) {
+        for st in statements {
+            match st {
+                Statement::AtRule(at_rule) => {
+                    out.push(at_rule);
+                    if let Some(block) = &at_rule.block {
+                        walk(out, &block.statements);
+                    }
+                }
+                Statement::QualifiedRule(rule) => walk(out, &rule.block.statements),
+                Statement::KeyframeBlock(kf) => walk(out, &kf.block.statements),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&mut out, statements);
+    out
+}
+
+/// Recursively collects all [`Declaration`] nodes in pre-order across `statements`.
+#[must_use]
+pub fn collect_stylesheet_declarations<'a>(
+    statements: &'a [Statement<'a>],
+) -> Vec<&'a Declaration<'a>> {
+    fn walk<'a>(out: &mut Vec<&'a Declaration<'a>>, statements: &'a [Statement<'a>]) {
+        for st in statements {
+            match st {
+                Statement::Declaration(decl) => out.push(decl),
+                Statement::QualifiedRule(rule) => walk(out, &rule.block.statements),
+                Statement::AtRule(at_rule) => {
+                    if let Some(block) = &at_rule.block {
+                        walk(out, &block.statements);
+                    }
+                }
+                Statement::KeyframeBlock(kf) => walk(out, &kf.block.statements),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&mut out, statements);
+    out
 }
 
 #[cfg(test)]

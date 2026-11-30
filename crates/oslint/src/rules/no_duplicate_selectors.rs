@@ -15,7 +15,6 @@
 //!    (e.g., `input, textarea {} textarea {}`).
 //! 4. **Excluded Constructs**: Skips `@keyframes` blocks and non-standard
 //!    preprocessor rules (`isStandardSyntaxRule`).
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -24,7 +23,9 @@ use crate::{
     rules::Rule,
     utils::{
         LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, OptionMatcher, ident_name, in_set_ignore_case,
-        is_standard_syntax_rule, options_matches, parse_option_matchers, secondary_bool,
+        is_standard_syntax_rule, options_matches, parse_option_matchers,
+        resolve_single_nested_selector, secondary_bool, skip_comment, skip_escape, skip_quoted,
+        strip_vendor_prefix,
     },
 };
 use oxc_css_parser::{
@@ -91,7 +92,6 @@ fn normalize_raw(raw: &str) -> String {
     let mut in_attribute = false;
     let mut quote = 0u8;
     let mut pending_space = false;
-
     while i < len {
         let byte = bytes[i];
         if byte == b'\\' && i + 1 < len {
@@ -129,7 +129,6 @@ fn normalize_raw(raw: &str) -> String {
             }
             continue;
         }
-
         if quote != 0 {
             let ch = raw[i..].chars().next().unwrap_or(' ');
             out.push(ch);
@@ -139,16 +138,10 @@ fn normalize_raw(raw: &str) -> String {
             i += ch.len_utf8();
             continue;
         }
-
         if byte == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
+            i = skip_comment(bytes, i);
             continue;
         }
-
         if matches!(byte, b'\'' | b'"') {
             quote = byte;
         }
@@ -157,13 +150,11 @@ fn normalize_raw(raw: &str) -> String {
         } else if byte == b']' {
             in_attribute = false;
         }
-
         if byte.is_ascii_whitespace() {
             pending_space = true;
             i += 1;
             continue;
         }
-
         if pending_space {
             if in_attribute {
                 let is_attr_op = byte == b'='
@@ -181,12 +172,10 @@ fn normalize_raw(raw: &str) -> String {
             }
             pending_space = false;
         }
-
         let ch = raw[i..].chars().next().unwrap_or(' ');
         out.push(ch);
         i += ch.len_utf8();
     }
-
     out.trim().to_string()
 }
 
@@ -216,38 +205,16 @@ fn strip_outer_comments(raw: &str) -> String {
     let mut out = String::with_capacity(len);
     let mut last = 0;
     let mut i = 0;
-
     while i < len {
         match bytes[i] {
-            b'\\' => {
-                i = skip_escape(raw, i);
-            }
-            b'\'' | b'"' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(raw, i);
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
+            b'\\' => i = skip_escape(raw, i),
+            b'\'' | b'"' => i = skip_quoted(bytes, i),
             b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
                 out.push_str(&raw[last..i]);
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
+                i = skip_comment(bytes, i);
                 last = i;
             }
-            _ => {
-                i += 1;
-            }
+            _ => i += 1,
         }
     }
     out.push_str(&raw[last..]);
@@ -337,105 +304,6 @@ fn append_group(out: &mut String, group: &mut Vec<String>) {
     }
 }
 
-/// Replaces unescaped `&` nesting selectors outside strings, attributes, and comments.
-fn replace_nesting(selector: &str, parent: &str) -> Option<String> {
-    let bytes = selector.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len + parent.len());
-    let mut in_attribute = false;
-    let mut replaced = false;
-    let mut last_copy = 0;
-    let mut i = 0;
-
-    while i < len {
-        match bytes[i] {
-            b'\\' => {
-                i = skip_escape(selector, i);
-            }
-            b'\'' | b'"' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(selector, i);
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-            }
-            b'[' => {
-                in_attribute = true;
-                i += 1;
-            }
-            b']' => {
-                in_attribute = false;
-                i += 1;
-            }
-            b'&' if !in_attribute => {
-                out.push_str(&selector[last_copy..i]);
-                out.push_str(parent);
-                replaced = true;
-                i += 1;
-                last_copy = i;
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-
-    if replaced {
-        out.push_str(&selector[last_copy..]);
-        Some(out)
-    } else {
-        None
-    }
-}
-
-/// Advances past a backslash escape sequence in `s` starting at `backslash_idx`.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
-
-/// Resolves `selectors` against `parents` according to CSS Nesting rules.
-fn expand_nested(parents: &[String], selectors: &[String]) -> Vec<String> {
-    if parents.is_empty() {
-        return selectors.to_vec();
-    }
-    let wrapped;
-    let parent = if let [parent] = parents {
-        parent
-    } else {
-        wrapped = format!(":is({})", parents.join(","));
-        &wrapped
-    };
-    selectors
-        .iter()
-        .map(|selector| {
-            replace_nesting(selector, parent).unwrap_or_else(|| format!("{parent} {selector}"))
-        })
-        .collect()
-}
-
 /// Checks a rule's `SelectorList` for within-rule and cross-rule duplicates.
 fn check_selector_list(
     list: &SelectorList<'_>,
@@ -453,13 +321,23 @@ fn check_selector_list(
     if selectors.is_empty() {
         return Vec::new();
     }
-
     let expanded = if has_non_standard_ancestor {
         Vec::new()
+    } else if parents.is_empty() {
+        selectors.clone()
     } else {
-        expand_nested(parents, &selectors)
+        let wrapped;
+        let parent_expr = if let [single] = parents {
+            single.as_str()
+        } else {
+            wrapped = format!(":is({})", parents.join(","));
+            &wrapped
+        };
+        selectors
+            .iter()
+            .map(|s| resolve_single_nested_selector(s, parent_expr))
+            .collect()
     };
-
     if rule.disallow_in_list {
         for (index, selector) in expanded.iter().enumerate() {
             let selector_span = list.selectors[index].span;
@@ -481,7 +359,6 @@ fn check_selector_list(
         }
         return expanded;
     }
-
     let mut in_list = HashMap::new();
     for (index, selector) in selectors.iter().enumerate() {
         let selector_span = list.selectors[index].span;
@@ -500,11 +377,9 @@ fn check_selector_list(
             in_list.insert(normalized, line);
         }
     }
-
     if expanded.is_empty() {
         return expanded;
     }
-
     let mut normalized = Vec::with_capacity(expanded.len());
     for selector in &expanded {
         let norm = normalize_selector(selector);
@@ -513,7 +388,6 @@ fn check_selector_list(
         }
         normalized.push(norm);
     }
-
     normalized.sort_unstable();
     normalized.dedup();
     let key = normalized.join(",");
@@ -539,19 +413,6 @@ fn check_selector_list(
         seen.insert(key, line);
     }
     expanded
-}
-
-/// Strips a standard vendor prefix (e.g. `-webkit-`, `-moz-`) if present.
-#[inline]
-#[must_use]
-fn strip_vendor_prefix(s: &str) -> &str {
-    if let Some(rest) = s.strip_prefix('-')
-        && !rest.starts_with('-')
-        && let Some(idx) = rest.find('-')
-    {
-        return &rest[idx + 1..];
-    }
-    s
 }
 
 /// Recursively walks `statements`, maintaining per-at-rule duplicate tracking contexts.
