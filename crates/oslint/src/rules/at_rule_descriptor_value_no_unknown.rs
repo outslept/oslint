@@ -18,15 +18,16 @@
 //!    `@font-feature-values`, and `@page` are validated against their W3C CSS specification
 //!    grammars.
 
-use oxc_css_parser::{Span, ast::Stylesheet};
+use oxc_css_parser::ast::Stylesheet;
 
 use crate::{
     config::RuleSetting,
     context::LintContext,
     rules::Rule,
     utils::{
-        FONT_FEATURE_VALUE_TYPES, LENGTH_UNITS, NESTING_SUPPORTED_AT_KEYWORDS,
-        PAGE_MARGIN_AT_KEYWORDS, at_rule_descriptors, has_interpolation, in_set_ignore_case,
+        FONT_FEATURE_VALUE_TYPES, LENGTH_UNITS, PAGE_MARGIN_AT_KEYWORDS,
+        for_each_at_rule_descriptor_declaration, in_set_ignore_case,
+        text::{skip_comment, skip_quoted},
     },
 };
 
@@ -102,167 +103,42 @@ impl AtRuleDescriptorValueNoUnknown {
     }
 }
 
-/// Represents an enclosing CSS block in the ancestry stack while scanning a
-/// stylesheet.
-#[derive(Debug, Clone, Copy)]
-enum BlockKind<'a> {
-    /// An at-rule block (e.g. `@font-face { ... }`) with its raw name without `@`.
-    AtRule { name: &'a str },
-    /// A qualified rule or non-at-rule block (e.g. `a { ... }`).
-    QualifiedRule,
-}
-
 impl Rule for AtRuleDescriptorValueNoUnknown {
     fn name(&self) -> &'static str {
         Self::NAME
     }
 
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        if !ctx.source.contains('@') {
-            return;
-        }
-
-        let mut ancestors = Vec::new();
-        self.scan_block(ctx, 0, ctx.source.len(), &mut ancestors);
-    }
-}
-
-impl AtRuleDescriptorValueNoUnknown {
-    /// Recursively scans a block or top-level stylesheet range `[start, end)` for
-    /// nested blocks and declarations.
-    fn scan_block<'a>(
-        &self,
-        ctx: &mut LintContext<'a>,
-        start: usize,
-        end: usize,
-        ancestors: &mut Vec<BlockKind<'a>>,
-    ) {
-        let bytes = ctx.source.as_bytes();
-        let mut pos = start;
-
-        while pos < end {
-            pos = skip_ws_and_comments(bytes, pos, end);
-            if pos >= end {
-                break;
-            }
-
-            let stmt_start = pos;
-            let (stmt_end, terminator, first_colon) = scan_statement(bytes, stmt_start, end);
-
-            match terminator {
-                StmtTerminator::OpenBrace(open_brace) => {
-                    let close_brace = find_matching_brace(bytes, open_brace + 1, end);
-                    let header = ctx.source[stmt_start..open_brace].trim();
-                    let block_kind = if let Some(at_name) = parse_standard_at_rule_name(header) {
-                        BlockKind::AtRule { name: at_name }
-                    } else {
-                        BlockKind::QualifiedRule
-                    };
-
-                    ancestors.push(block_kind);
-                    self.scan_block(ctx, open_brace + 1, close_brace, ancestors);
-                    ancestors.pop();
-
-                    pos = (close_brace + 1).min(end);
-                }
-                StmtTerminator::Semicolon(semi_pos) => {
-                    self.check_statement_decl(ctx, stmt_start, semi_pos, first_colon, ancestors);
-                    pos = semi_pos + 1;
-                }
-                StmtTerminator::End => {
-                    self.check_statement_decl(ctx, stmt_start, stmt_end, first_colon, ancestors);
-                    pos = stmt_end;
-                }
-            }
-        }
-    }
-
-    /// Validates the value of a standard-syntax declaration against all enclosing
-    /// descriptor-bearing at-rules.
-    fn check_statement_decl<'a>(
-        &self,
-        ctx: &mut LintContext<'a>,
-        stmt_start: usize,
-        stmt_end: usize,
-        first_colon: Option<usize>,
-        ancestors: &[BlockKind<'a>],
-    ) {
-        if ancestors.is_empty() {
-            return;
-        }
-
-        let Some(colon_pos) = first_colon else {
-            return;
-        };
-
-        let bytes = ctx.source.as_bytes();
-        if bytes.get(stmt_start) == Some(&b'@') {
-            return;
-        }
-
-        let prop = trim_trailing_ws_and_comments(&ctx.source[stmt_start..colon_pos]);
-        if !is_standard_decl_prop(prop) {
-            return;
-        }
-
-        let val_start = skip_ws_and_comments(bytes, colon_pos + 1, stmt_end);
-        let value = ctx.source[val_start..stmt_end].trim_end();
-        if value.is_empty() {
-            return;
-        }
-
-        let val_end = val_start + value.len();
-        let val_span = Span {
-            start: u32::try_from(val_start).unwrap_or(u32::MAX),
-            end: u32::try_from(val_end).unwrap_or(u32::MAX),
-        };
-
-        let immediate_parent = ancestors.last().copied();
-
-        for ancestor in ancestors {
-            let BlockKind::AtRule { name: at_rule_name } = *ancestor else {
-                continue;
-            };
-
-            if in_set_ignore_case(NESTING_SUPPORTED_AT_KEYWORDS, at_rule_name) {
-                continue;
-            }
-
-            if let Some(BlockKind::AtRule { name: parent_name }) = immediate_parent
+        for_each_at_rule_descriptor_declaration(ctx.source, |decl| {
+            if let Some(parent_name) = decl.parent_at_rule
                 && (in_set_ignore_case(PAGE_MARGIN_AT_KEYWORDS, parent_name)
                     || in_set_ignore_case(FONT_FEATURE_VALUE_TYPES, parent_name))
             {
-                continue;
+                return;
             }
-
             // Only validate descriptors that are actually known for this at-rule.
-            let Some(descriptors) = at_rule_descriptors(at_rule_name) else {
-                continue;
-            };
-            if !in_set_ignore_case(descriptors, prop) {
-                continue;
+            if !in_set_ignore_case(decl.descriptors, decl.prop) {
+                return;
             }
-
             // Check `var()` / `env()` function calls outside string literals.
-            if contains_var_or_env_function(&ctx.source[val_start..val_end]) {
-                if !in_set_ignore_case(VAR_FUNCTION_ACCEPTING_AT_KEYWORDS, at_rule_name) {
+            if contains_var_or_env_function(decl.value) {
+                if !in_set_ignore_case(VAR_FUNCTION_ACCEPTING_AT_KEYWORDS, decl.at_rule_name) {
                     ctx.report(
                         Self::NAME,
-                        val_span,
-                        unknown_descriptor_value_diagnostic(prop, value),
+                        decl.val_span,
+                        unknown_descriptor_value_diagnostic(decl.prop, decl.value),
                     );
                 }
-                continue;
+                return;
             }
-
-            if !is_valid_descriptor_value(at_rule_name, prop, value) {
+            if !is_valid_descriptor_value(decl.at_rule_name, decl.prop, decl.value) {
                 ctx.report(
                     Self::NAME,
-                    val_span,
-                    unknown_descriptor_value_diagnostic(prop, value),
+                    decl.val_span,
+                    unknown_descriptor_value_diagnostic(decl.prop, decl.value),
                 );
             }
-        }
+        });
     }
 }
 
@@ -405,7 +281,6 @@ fn is_valid_descriptor_value(at_rule_name: &str, descriptor: &str, value: &str) 
             return value.eq_ignore_ascii_case("auto") || is_length(value);
         }
     }
-
     true
 }
 
@@ -538,15 +413,14 @@ fn contains_var_or_env_function(value: &str) -> bool {
     let bytes = value.as_bytes();
     let end = bytes.len();
     let mut pos = 0;
-
     while pos < end {
         let b = bytes[pos];
         if b == b'/' && pos + 1 < end && bytes[pos + 1] == b'*' {
-            pos = skip_block_comment(bytes, pos + 2, end);
+            pos = skip_comment(bytes, pos);
             continue;
         }
         if b == b'"' || b == b'\'' {
-            pos = skip_quoted_string(bytes, pos + 1, end, b);
+            pos = skip_quoted(bytes, pos);
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'-' || b == b'_' {
@@ -567,225 +441,7 @@ fn contains_var_or_env_function(value: &str) -> bool {
         }
         pos += 1;
     }
-
     false
-}
-
-/// Strips trailing ASCII whitespace and `/* ... */` comments between a
-/// declaration's property name and `:`.
-#[must_use]
-fn trim_trailing_ws_and_comments(mut s: &str) -> &str {
-    loop {
-        s = s.trim_end_matches(|c: char| c.is_ascii_whitespace());
-        if let Some(before_close) = s.strip_suffix("*/")
-            && let Some(open_idx) = before_close.rfind("/*")
-        {
-            s = &before_close[..open_idx];
-            continue;
-        }
-        return s;
-    }
-}
-
-/// Extracts a standard-syntax at-rule name from a block header starting with `@`.
-#[must_use]
-fn parse_standard_at_rule_name(header: &str) -> Option<&str> {
-    let rest = header.strip_prefix('@')?;
-    if has_interpolation(header) {
-        return None;
-    }
-
-    let name_len = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
-        .count();
-    if name_len == 0 {
-        return None;
-    }
-
-    let name = &rest[..name_len];
-    let after_name = rest[name_len..].trim_start();
-    // Ignore Less detached ruleset definitions such as `@foo: { ... };`.
-    if after_name.starts_with(':') {
-        return None;
-    }
-
-    Some(name)
-}
-
-/// Checks whether `prop` is a standard-syntax CSS property/descriptor identifier.
-#[inline]
-#[must_use]
-fn is_standard_decl_prop(prop: &str) -> bool {
-    if prop.is_empty() || prop.starts_with('$') || prop.starts_with('@') || has_interpolation(prop)
-    {
-        return false;
-    }
-    prop.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-/// How a statement inside a block was terminated.
-enum StmtTerminator {
-    OpenBrace(usize),
-    Semicolon(usize),
-    End,
-}
-
-/// Scans from `start` up to `end` to find the end of the current statement (`{`,
-/// `;`, or `end`) and records the position of the first top-level `:`.
-#[must_use]
-fn scan_statement(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-) -> (usize, StmtTerminator, Option<usize>) {
-    let mut pos = start;
-    let mut paren_depth: usize = 0;
-    let mut first_colon: Option<usize> = None;
-
-    while pos < end {
-        match bytes[pos] {
-            b'/' if pos + 1 < end && bytes[pos + 1] == b'*' => {
-                pos = skip_block_comment(bytes, pos + 2, end);
-            }
-            b'/' if pos + 1 < end
-                && bytes[pos + 1] == b'/'
-                && (pos == 0 || bytes[pos - 1] != b':') =>
-            {
-                pos = skip_line_comment(bytes, pos + 2, end);
-            }
-            b'"' | b'\'' => {
-                pos = skip_quoted_string(bytes, pos + 1, end, bytes[pos]);
-            }
-            b'#' if pos + 1 < end && bytes[pos + 1] == b'{' => {
-                let close = find_matching_brace(bytes, pos + 2, end);
-                pos = (close + 1).min(end);
-            }
-            b'(' => {
-                paren_depth += 1;
-                pos += 1;
-            }
-            b')' => {
-                paren_depth = paren_depth.saturating_sub(1);
-                pos += 1;
-            }
-            b':' if paren_depth == 0 && first_colon.is_none() => {
-                first_colon = Some(pos);
-                pos += 1;
-            }
-            b'{' if paren_depth == 0 => {
-                return (pos, StmtTerminator::OpenBrace(pos), first_colon);
-            }
-            b';' if paren_depth == 0 => {
-                return (pos, StmtTerminator::Semicolon(pos), first_colon);
-            }
-            _ => {
-                pos += 1;
-            }
-        }
-    }
-
-    (end, StmtTerminator::End, first_colon)
-}
-
-/// Finds the matching `}` for a block body starting at `start` (immediately after `{`).
-#[must_use]
-fn find_matching_brace(bytes: &[u8], start: usize, end: usize) -> usize {
-    let mut pos = start;
-    let mut depth: usize = 1;
-
-    while pos < end {
-        match bytes[pos] {
-            b'/' if pos + 1 < end && bytes[pos + 1] == b'*' => {
-                pos = skip_block_comment(bytes, pos + 2, end);
-            }
-            b'/' if pos + 1 < end
-                && bytes[pos + 1] == b'/'
-                && (pos == 0 || bytes[pos - 1] != b':') =>
-            {
-                pos = skip_line_comment(bytes, pos + 2, end);
-            }
-            b'"' | b'\'' => {
-                pos = skip_quoted_string(bytes, pos + 1, end, bytes[pos]);
-            }
-            b'{' => {
-                depth += 1;
-                pos += 1;
-            }
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return pos;
-                }
-                pos += 1;
-            }
-            _ => {
-                pos += 1;
-            }
-        }
-    }
-
-    end
-}
-
-/// Skips whitespace, `/* ... */` block comments, and `// ...` line comments
-/// starting from `pos` up to `end`.
-#[must_use]
-fn skip_ws_and_comments(bytes: &[u8], mut pos: usize, end: usize) -> usize {
-    while pos < end {
-        if bytes[pos].is_ascii_whitespace() {
-            pos += 1;
-        } else if bytes[pos] == b'/' && pos + 1 < end && bytes[pos + 1] == b'*' {
-            pos = skip_block_comment(bytes, pos + 2, end);
-        } else if bytes[pos] == b'/'
-            && pos + 1 < end
-            && bytes[pos + 1] == b'/'
-            && (pos == 0 || bytes[pos - 1] != b':')
-        {
-            pos = skip_line_comment(bytes, pos + 2, end);
-        } else {
-            break;
-        }
-    }
-    pos
-}
-
-/// Skips past the closing `*/` of a block comment.
-#[inline]
-#[must_use]
-fn skip_block_comment(bytes: &[u8], mut pos: usize, end: usize) -> usize {
-    while pos + 1 < end {
-        if bytes[pos] == b'*' && bytes[pos + 1] == b'/' {
-            return pos + 2;
-        }
-        pos += 1;
-    }
-    end
-}
-
-/// Skips past the newline terminating a `//` single-line comment.
-#[inline]
-#[must_use]
-fn skip_line_comment(bytes: &[u8], mut pos: usize, end: usize) -> usize {
-    while pos < end && bytes[pos] != b'\n' {
-        pos += 1;
-    }
-    pos
-}
-
-/// Skips past the closing `quote` character of a string literal, respecting `\` escapes.
-#[inline]
-#[must_use]
-fn skip_quoted_string(bytes: &[u8], mut pos: usize, end: usize, quote: u8) -> usize {
-    while pos < end {
-        match bytes[pos] {
-            b'\\' => pos = (pos + 2).min(end),
-            b if b == quote => return pos + 1,
-            _ => pos += 1,
-        }
-    }
-    end
 }
 
 #[cfg(test)]
