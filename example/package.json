@@ -6,6 +6,6 @@
     "lint:fix": "npm run lint -- --fix"
   },
   "devDependencies": {
-    "@outslept/stx": "file:../napi"
+    "@outslept/stx": "link:../napi"
   }
 }

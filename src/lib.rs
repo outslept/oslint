@@ -11,8 +11,12 @@ pub mod rules;
 mod tester;
 pub mod utils;
 
-pub use lint::{LintPass, lint_and_fix, lint_once};
-pub(crate) use lint::{context, disable, fix, fix::fix_from_pass, line_index};
+pub use lint::{
+    LintPass,
+    fix::{edit_info, fix_from_pass},
+    lint_and_fix, lint_once,
+};
+pub(crate) use lint::{context, disable, fix, line_index};
 pub use oxc_css_parser::Syntax;
 use std::path::Path;
 

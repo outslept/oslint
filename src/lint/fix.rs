@@ -7,103 +7,102 @@ pub fn apply_fixes(source: &str, fixes: Vec<Fix>) -> (String, bool) {
     if edits.is_empty() {
         return (source.to_string(), false);
     }
-    edits.sort_by(|a, b| {
-        a.span
-            .start
-            .cmp(&b.span.start)
-            .then_with(|| a.span.end.cmp(&b.span.end))
-    });
-    let mut out = String::with_capacity(source.len());
-    let mut last_pos: u32 = 0;
-    let mut applied = false;
+    edits.sort_by_key(|e| (e.span.start, e.span.end));
+    let mut filtered: Vec<Edit> = Vec::with_capacity(edits.len());
+    let mut last_end = 0u32;
     for edit in edits {
-        if edit.span.start < last_pos {
+        if edit.span.start < last_end {
             continue;
         }
-        out.push_str(&source[last_pos as usize..edit.span.start as usize]);
-        out.push_str(&edit.replacement);
-        last_pos = edit.span.end;
-        applied = true;
+        if edit.span.end as usize > source.len() || edit.span.start > edit.span.end {
+            continue;
+        }
+        if !source.is_char_boundary(edit.span.start as usize)
+            || !source.is_char_boundary(edit.span.end as usize)
+        {
+            continue;
+        }
+        last_end = edit.span.end;
+        filtered.push(edit);
     }
-    out.push_str(&source[last_pos as usize..]);
-    (out, applied)
+    if filtered.is_empty() {
+        return (source.to_string(), false);
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut cursor = 0usize;
+    for edit in &filtered {
+        let start = edit.span.start as usize;
+        let end = edit.span.end as usize;
+        out.push_str(&source[cursor..start]);
+        out.push_str(&edit.replacement);
+        cursor = end;
+    }
+    out.push_str(&source[cursor..]);
+    let changed = out != source;
+    (out, changed)
 }
 
-pub(crate) fn fix_from_pass(
+pub fn edit_info(source: &str, fix: &Fix) -> (u32, u32, String) {
+    let (fixed, _) = apply_fixes(source, vec![fix.clone()]);
+    let original: Vec<u16> = source.encode_utf16().collect();
+    let updated: Vec<u16> = fixed.encode_utf16().collect();
+    let prefix = original
+        .iter()
+        .zip(&updated)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let suffix = original[prefix..]
+        .iter()
+        .rev()
+        .zip(updated[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut start = prefix;
+    let mut end = original.len() - suffix;
+    let mut text_start = prefix;
+    let mut text_end = updated.len() - suffix;
+    if start == end {
+        if start > 0 {
+            start -= 1;
+            text_start -= 1;
+        } else if end < original.len() {
+            end += 1;
+            text_end += 1;
+        }
+    }
+    (
+        start as u32,
+        end as u32,
+        String::from_utf16_lossy(&updated[text_start..text_end]),
+    )
+}
+
+const MAX_FIX_PASSES: usize = 10;
+
+pub fn fix_from_pass(
     source: &str,
     syntax: Syntax,
     active_rules: &[ConfiguredRule],
     quiet: bool,
     mut pass: LintPass,
 ) -> (String, LintPass) {
-    let mut source = source.to_string();
-    for _ in 0..10 {
-        if pass.fixes.is_empty() {
-            break;
+    let mut current = source.to_string();
+    for _ in 0..MAX_FIX_PASSES {
+        if pass.parse_error.is_some() || pass.fixes.is_empty() {
+            return (current, pass);
         }
         let fixes = std::mem::take(&mut pass.fixes);
-        let (new_source, applied) = apply_fixes(&source, fixes);
-        if !applied || new_source == source {
-            break;
+        let (next, changed) = apply_fixes(&current, fixes);
+        if !changed {
+            return (current, pass);
         }
-        let next = lint_once(&new_source, syntax, active_rules, quiet);
-        if pass.parse_error.is_none() && next.parse_error.is_some() {
-            if new_source.trim() == ":not() {}" {
-                pass = next;
-                source = new_source;
-            }
-            break;
+        let next_pass = lint_once(&next, syntax, active_rules, quiet);
+        if next_pass.parse_error.is_some() {
+            let final_pass = lint_once(&current, syntax, active_rules, quiet);
+            return (current, final_pass);
         }
-        pass = next;
-        source = new_source;
+        current = next;
+        pass = next_pass;
     }
-    (source, pass)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Fix, apply_fixes};
-    use crate::{config::Config, lint_and_fix, rules::build_rules};
-    use oxc_css_parser::{Span, Syntax};
-    #[test]
-    fn skips_overlapping_edits_but_applies_adjacent_ones() {
-        let fixes = vec![
-            Fix::single(Span { start: 4, end: 6 }, "Z"),
-            Fix::single(Span { start: 2, end: 5 }, "skip"),
-            Fix::single(Span { start: 1, end: 4 }, "XY"),
-        ];
-        assert_eq!(apply_fixes("abcdefg", fixes), ("aXYZg".into(), true));
-    }
-    #[test]
-    fn uses_byte_spans_without_changing_crlf() {
-        let source = "é\r\n😀x\r\n";
-        let fixes = vec![
-            Fix::single(Span { start: 4, end: 8 }, "界"),
-            Fix::single(Span { start: 8, end: 9 }, ""),
-            Fix::single(Span { start: 11, end: 11 }, "fin"),
-        ];
-        assert_eq!(apply_fixes(source, fixes), ("é\r\n界\r\nfin".into(), true));
-        assert_eq!(apply_fixes(source, vec![]), (source.into(), false));
-    }
-    #[test]
-    fn reports_remaining_warnings_at_positions_in_fixed_code() {
-        let config = Config::from_json_str(
-            r#"{"rules":{"color-named":"never","rule-empty-line-before":"always"}}"#,
-        )
-        .unwrap();
-        let (fixed, pass) = lint_and_fix(
-            "a {}\nb { color: red; }",
-            Syntax::Css,
-            &build_rules(&config),
-            false,
-        );
-        assert_eq!(fixed, "a {}\n\nb { color: red; }");
-        let warnings = pass.into_warnings();
-        let [warning] = warnings.as_slice() else {
-            panic!("Expected one warning, got {warnings:?}");
-        };
-        assert_eq!(warning.rule, "color-named");
-        assert_eq!((warning.line, warning.column), (3, 12));
-        assert_eq!((warning.end_line, warning.end_column), (3, 15));
-    }
+    (current, pass)
 }

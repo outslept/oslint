@@ -5,19 +5,32 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { lint } from '@outslept/stx'
+import stylelint, { lint } from '@outslept/stx'
 
 const config = { rules: { 'color-hex-length': 'short' } }
 const code = 'a { color: #FFFFFF; }'
 
-test('loads from ESM and CommonJS', () => {
+test('loads from ESM and CommonJS', async () => {
   assert.equal(createRequire(import.meta.url)('@outslept/stx').lint, lint)
-  assert.equal(lint('a {}').warnings[0].rule, 'block-no-empty')
+  assert.equal(stylelint.lint, lint)
+  const result = await lint({ code: 'a {}' })
+  assert.equal(result.errored, true)
+  assert.equal(result.results[0].warnings[0].rule, 'block-no-empty')
+  assert.equal(
+    result.ruleMetadata['block-no-empty'].url,
+    'https://stylelint.io/user-guide/rules/block-no-empty',
+  )
 })
 
-test('reports diagnostics and fixes CSS in memory', () => {
-  assert.deepEqual(lint(code, { config }), {
-    code,
+test('reports diagnostics, edit info, and fixes CSS in memory', async () => {
+  const linted = await lint({ code, config })
+  assert.equal(linted.errored, true)
+  assert.equal(linted.code, undefined)
+  assert.deepEqual(linted.results, [{
+    source: '<input css 1>',
+    deprecations: [],
+    invalidOptionWarnings: [],
+    parseErrors: [],
     errored: true,
     warnings: [{
       line: 1,
@@ -28,34 +41,69 @@ test('reports diagnostics and fixes CSS in memory', () => {
       severity: 'error',
       text: 'Expected "#FFFFFF" to be "#FFF" (color-hex-length)',
     }],
+  }])
+
+  const withEditInfo = await lint({ code, config, computeEditInfo: true })
+  assert.deepEqual(withEditInfo.results[0].warnings[0].fix, {
+    range: [15, 18],
+    text: '',
   })
-  assert.deepEqual(lint(code, { config, fix: true }), {
-    code: 'a { color: #FFF; }',
-    errored: false,
-    warnings: [],
-  })
+
+  const fixed = await lint({ code, config, fix: true })
+  assert.equal(fixed.errored, false)
+  assert.equal(fixed.code, 'a { color: #FFF; }')
+  assert.equal(fixed.results[0].autofixed, true)
+  assert.deepEqual(fixed.results[0].warnings, [])
 })
 
-test('keeps the BOM and non-ASCII text when fixing', () => {
+test('keeps the BOM and non-ASCII text when fixing', async () => {
   const source = '\uFEFF.😀 { color: /* 日本語 */ #FFFFFF; }'
-  assert.equal(lint(source, { config, fix: true }).code, source.replace('#FFFFFF', '#FFF'))
+  const result = await lint({ code: source, config, fix: 'lax' })
+  assert.equal(result.code, source.replace('#FFFFFF', '#FFF'))
 })
 
-test('uses filename for syntax and rule overrides', () => {
+test('uses codeFilename and customSyntax for syntax and rule overrides', async () => {
   const source = '// stylelint-disable-next-line color-hex-length\n' + code
-  assert.deepEqual(lint(source, { filename: 'src/style.scss', config }).warnings, [])
-  assert.equal(lint('a\n  color: #FFFFFF', { syntax: 'sass', config }).warnings[0].rule, 'color-hex-length')
-  assert.deepEqual(lint(code, {
-    filename: 'src/style.css',
+  const disabled = await lint({ code: source, codeFilename: 'src/style.scss', config })
+  assert.deepEqual(disabled.results[0].warnings, [])
+
+  const sass = await lint({
+    code: 'a\n  color: #FFFFFF',
+    customSyntax: 'postcss-sass',
+    config,
+  })
+  assert.equal(sass.results[0].warnings[0].rule, 'color-hex-length')
+
+  const overridden = await lint({
+    code,
+    codeFilename: 'src/style.css',
     config: { ...config, overrides: [{ files: 'src/*.css', rules: { 'color-hex-length': null } }] },
-  }).warnings, [])
+  })
+  assert.deepEqual(overridden.results[0].warnings, [])
 })
 
-test('reports syntax errors and rejects bad configuration', () => {
-  assert.equal(lint(', a {}', { config }).warnings[0].rule, 'CssSyntaxError')
-  assert.throws(() => lint(code, { config: { rules: { 'not-a-rule': true } } }), /Unknown rule/)
-  assert.throws(() => lint(code, { config: [] }), /config must be an object/)
-  assert.throws(() => lint(code, { syntax: 'html' }))
+test('reports syntax errors, invalidOptionWarnings, and rejects bad options', async () => {
+  const syntaxErr = await lint({ code: ', a {}', config })
+  assert.equal(syntaxErr.errored, true)
+  assert.equal(syntaxErr.results[0].warnings[0].rule, 'CssSyntaxError')
+  assert.equal(syntaxErr.results[0].warnings[0].stylelintType, 'parseError')
+
+  const badRule = await lint({ code, config: { rules: { 'not-a-rule': true } } })
+  assert.equal(badRule.errored, true)
+  assert.equal(badRule.results[0].errored, true)
+  assert.match(badRule.results[0].invalidOptionWarnings[0].text, /Unknown rule/)
+
+  const unvalidated = await lint({
+    code,
+    validate: false,
+    config: { rules: { 'not-a-rule': true } },
+  })
+  assert.deepEqual(unvalidated.results[0].invalidOptionWarnings, [])
+
+  await assert.rejects(() => lint({ code, config: [] }), /config must be an object/)
+  await assert.rejects(() => lint({ code, customSyntax: 'html' }), /Unsupported customSyntax/)
+  await assert.rejects(() => lint({}), /files.*code/)
+  await assert.rejects(() => lint({ code, files: '*.css' }), /Cannot use both/)
 })
 
 const cliPath = join(dirname(createRequire(import.meta.url).resolve('@outslept/stx')), 'cli.cjs')
@@ -78,6 +126,34 @@ function cliProject(t, files) {
     },
   }
 }
+
+test('lints files on disk with globs, formatters, and maxWarnings', async (t) => {
+  const project = cliProject(t, {
+    '.stylelintrc.json': JSON.stringify({
+      rules: { 'color-hex-length': ['short', { severity: 'warning' }] },
+    }),
+    'a.css': code,
+    'b.css': 'a { color: #fff; }',
+  })
+
+  const res = await lint({
+    cwd: project.cwd,
+    files: '*.css',
+    maxWarnings: 0,
+    formatter: 'json',
+  })
+  assert.equal(res.errored, true)
+  assert.deepEqual(res.maxWarningsExceeded, { maxWarnings: 0, foundWarnings: 1 })
+  assert.equal(JSON.parse(res.report).length, 2)
+
+  const fixed = await lint({
+    cwd: project.cwd,
+    files: ['a.css'],
+    fix: true,
+  })
+  assert.equal(fixed.results[0].autofixed, true)
+  assert.equal(project.read('a.css'), 'a { color: #FFF; }')
+})
 
 test('CLI expands quoted globs, subtracts exclusions, and finds the nearest JSON config', (t) => {
   const project = cliProject(t, {

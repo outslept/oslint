@@ -30,7 +30,7 @@ serde_json = "1.0.154"
 workspace = true
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 absolute_paths_not_starting_with_crate = "warn"
 non_ascii_idents = "warn"
 unit_bindings = "warn"

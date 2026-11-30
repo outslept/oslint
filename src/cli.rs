@@ -3,10 +3,8 @@ use crate::{
 };
 use clap::{CommandFactory, Parser, ValueEnum};
 use globset::{GlobBuilder, GlobMatcher};
-use ignore::{
-    WalkBuilder,
-    gitignore::{Gitignore, GitignoreBuilder},
-};
+pub use ignore::gitignore::Gitignore;
+use ignore::{WalkBuilder, gitignore::GitignoreBuilder};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::{
@@ -88,7 +86,7 @@ fn fatal(error: impl Display) -> (u8, String) {
     (1, error.to_string())
 }
 
-fn absolute(cwd: &Path, path: &Path) -> PathBuf {
+pub fn absolute(cwd: &Path, path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for component in cwd.join(path).components() {
         if component == Component::ParentDir {
@@ -100,7 +98,7 @@ fn absolute(cwd: &Path, path: &Path) -> PathBuf {
     result
 }
 
-fn ignore_matcher(
+pub fn ignore_matcher(
     base: &Path,
     files: &[PathBuf],
     patterns: &[String],
@@ -122,7 +120,7 @@ fn ignore_matcher(
     builder.build().map_err(|error| error.to_string())
 }
 
-fn ignored_by(ignorer: &Gitignore, path: &Path) -> bool {
+pub fn ignored_by(ignorer: &Gitignore, path: &Path) -> bool {
     path.strip_prefix(ignorer.path()).is_ok_and(|relative| {
         ignorer
             .matched_path_or_any_parents(relative, false)
@@ -130,7 +128,7 @@ fn ignored_by(ignorer: &Gitignore, path: &Path) -> bool {
     })
 }
 
-fn default_ignored(path: &Path) -> bool {
+pub fn default_ignored(path: &Path) -> bool {
     path.components()
         .any(|part| part.as_os_str() == "node_modules")
 }
@@ -197,11 +195,17 @@ impl FilePattern {
     }
 }
 
-fn collect_files(cli: &Cli, cwd: &Path, ignored: &Gitignore) -> CliResult<BTreeSet<PathBuf>> {
+pub fn resolve_files(
+    paths: &[PathBuf],
+    cwd: &Path,
+    ignored: &Gitignore,
+    disable_default_ignores: bool,
+    allow_empty_input: bool,
+) -> CliResult<BTreeSet<PathBuf>> {
     let mut files = BTreeSet::new();
     let mut excludes = Vec::new();
-    let use_default_ignores = !cli.disable_default_ignores;
-    for input in &cli.paths {
+    let use_default_ignores = !disable_default_ignores;
+    for input in paths {
         let path = absolute(cwd, input);
         if let Some(exclude) = input.to_str().and_then(|value| value.strip_prefix('!'))
             && !path.exists()
@@ -251,12 +255,22 @@ fn collect_files(cli: &Cli, cwd: &Path, ignored: &Gitignore) -> CliResult<BTreeS
             && !ignored_by(ignored, path)
             && !excludes.iter().any(|exclude| exclude.matches(path))
     });
-    if files.is_empty() && !cli.allow_empty_input {
+    if files.is_empty() && !allow_empty_input {
         return Err(fatal(
             "No files matching the given paths or globs were found",
         ));
     }
     Ok(files)
+}
+
+fn collect_files(cli: &Cli, cwd: &Path, ignored: &Gitignore) -> CliResult<BTreeSet<PathBuf>> {
+    resolve_files(
+        &cli.paths,
+        cwd,
+        ignored,
+        cli.disable_default_ignores,
+        cli.allow_empty_input,
+    )
 }
 
 fn load_config(path: Option<&Path>) -> CliResult<(Config, Gitignore)> {
@@ -496,7 +510,6 @@ mod tests {
     };
     use clap::Parser;
     use serde_json::{Value, json};
-
     #[test]
     fn text_formatter_lists_sources_and_warning_severities() {
         let cwd = Path::new("project");
@@ -528,7 +541,6 @@ mod tests {
             "\na.css\n  1:2  error  Unexpected foo\n\n1 problem in 1 file\n"
         );
     }
-
     #[test]
     fn only_verbose_text_reports_a_summary_without_warnings() {
         let cwd = Path::new("project");
@@ -545,7 +557,6 @@ mod tests {
             "\n0 problems in 1 file\n"
         );
     }
-
     #[test]
     fn json_formatter_serializes_public_warning_fields_without_edit_data() {
         let cwd = Path::new("project");
@@ -574,7 +585,6 @@ mod tests {
             }])
         );
     }
-
     #[test]
     fn configured_ignore_files_match_paths_under_the_config_directory() {
         let config = Config::from_json_str(r#"{"ignoreFiles":["vendor/**"]}"#).unwrap();
