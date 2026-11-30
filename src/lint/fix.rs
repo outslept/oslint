@@ -88,7 +88,7 @@ pub fn fix_from_pass(
 ) -> (String, LintPass) {
     let mut current = source.to_string();
     for _ in 0..MAX_FIX_PASSES {
-        if pass.parse_error.is_some() || pass.fixes.is_empty() {
+        if pass.fixes.is_empty() {
             return (current, pass);
         }
         let fixes = std::mem::take(&mut pass.fixes);
@@ -96,13 +96,8 @@ pub fn fix_from_pass(
         if !changed {
             return (current, pass);
         }
-        let next_pass = lint_once(&next, syntax, active_rules, quiet);
-        if next_pass.parse_error.is_some() {
-            let final_pass = lint_once(&current, syntax, active_rules, quiet);
-            return (current, final_pass);
-        }
         current = next;
-        pass = next_pass;
+        pass = lint_once(&current, syntax, active_rules, quiet);
     }
     (current, pass)
 }
