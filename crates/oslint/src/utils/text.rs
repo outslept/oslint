@@ -91,54 +91,55 @@ pub fn unprefixed(s: &str) -> &str {
     }
 }
 
+/// Advances past a quoted string starting at `open` (`'` or `"`), returning the
+/// byte offset immediately after the closing quote (or `bytes.len()` if unterminated).
+fn skip_quoted(bytes: &[u8], open: usize) -> usize {
+    let quote = bytes[open];
+    let mut i = open + 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i = (i + 2).min(bytes.len());
+        } else if bytes[i] == quote {
+            return i + 1;
+        } else {
+            i += 1;
+        }
+    }
+    bytes.len()
+}
+
+/// Advances past a `/* ... */` block comment starting at `open`, returning the
+/// byte offset immediately after `*/` (or `bytes.len()` if unterminated).
+fn skip_comment(bytes: &[u8], open: usize) -> usize {
+    let mut i = open + 2;
+    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+        i += 1;
+    }
+    (i + 2).min(bytes.len())
+}
+
 /// Replaces block comments (`/* ... */`) with ASCII spaces while preserving exact byte offsets
 /// and newline positions.
 ///
 /// Strings (`'...'` and `"..."`) are respected so comment-like sequences inside string literals
 /// remain untouched.
 pub fn strip_comments_preserving_offsets(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = bytes.to_vec();
+    let mut out = raw.as_bytes().to_vec();
     let mut i = 0;
-    let mut in_str: Option<u8> = None;
     while i < out.len() {
-        let b = out[i];
-        if let Some(q) = in_str {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == q {
-                in_str = None;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'\'' || b == b'"' {
-            in_str = Some(b);
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < out.len() && out[i + 1] == b'*' {
-            let start = i;
-            i += 2;
-            while i + 1 < out.len() && !(out[i] == b'*' && out[i + 1] == b'/') {
-                i += 1;
-            }
-            let end = if i + 1 < out.len() {
-                i += 2;
-                i
-            } else {
-                out.len()
-            };
-            for ch in &mut out[start..end] {
-                if *ch != b'\n' && *ch != b'\r' {
-                    *ch = b' ';
+        match out[i] {
+            b'\'' | b'"' => i = skip_quoted(&out, i),
+            b'/' if out.get(i + 1) == Some(&b'*') => {
+                let end = skip_comment(&out, i);
+                for ch in &mut out[i..end] {
+                    if *ch != b'\n' && *ch != b'\r' {
+                        *ch = b' ';
+                    }
                 }
+                i = end;
             }
-            continue;
+            _ => i += 1,
         }
-        i += 1;
     }
     String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
 }
@@ -148,38 +149,21 @@ pub fn strip_comments(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
-    let mut in_str: Option<u8> = None;
     while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = in_str {
-            out.push(b);
-            if b == b'\\' && i + 1 < bytes.len() {
-                out.push(bytes[i + 1]);
-                i += 2;
-                continue;
+        match bytes[i] {
+            b'\'' | b'"' => {
+                let end = skip_quoted(bytes, i);
+                out.extend_from_slice(&bytes[i..end]);
+                i = end;
             }
-            if b == q {
-                in_str = None;
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = skip_comment(bytes, i);
             }
-            i += 1;
-            continue;
-        }
-        if b == b'\'' || b == b'"' {
-            in_str = Some(b);
-            out.push(b);
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+            b => {
+                out.push(b);
                 i += 1;
             }
-            i = (i + 2).min(bytes.len());
-            continue;
         }
-        out.push(b);
-        i += 1;
     }
     String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
 }
@@ -196,41 +180,23 @@ pub fn split_top_level(raw: &str, delimiter: u8) -> Vec<(usize, usize, &str)> {
     let mut start = 0usize;
     let mut i = 0usize;
     let mut depth = 0i32;
-    let mut in_str: Option<u8> = None;
     while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = in_str {
-            if b == b'\\' {
-                i += 2;
+        match bytes[i] {
+            b'\'' | b'"' => {
+                i = skip_quoted(bytes, i);
                 continue;
             }
-            if b == q {
-                in_str = None;
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = skip_comment(bytes, i);
+                continue;
             }
-            i += 1;
-            continue;
-        }
-        if b == b'\'' || b == b'"' {
-            in_str = Some(b);
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i += 2;
-            continue;
-        }
-        match b {
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => {
                 if depth > 0 {
                     depth -= 1;
                 }
             }
-            _ if b == delimiter && depth == 0 => {
+            b if b == delimiter && depth == 0 => {
                 parts.push((start, i, &raw[start..i]));
                 start = i + 1;
             }
