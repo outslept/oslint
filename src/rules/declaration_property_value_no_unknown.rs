@@ -1474,7 +1474,7 @@ fn check_var_substitutions<'a>(
         // Check if a `var()` call is immediately adjacent to an identifier/unit (`var(--foo)px`),
         // which in CSS token streams does not merge into a single dimension token.
         let mut token_separated = String::new();
-        let mut token_map: Vec<((usize, usize), (usize, usize), bool)> = Vec::new();
+        let mut token_map = Vec::new();
         let mut cursor = 0usize;
         for sub in substitutions {
             if sub.start > cursor {

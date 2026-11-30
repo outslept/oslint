@@ -1939,7 +1939,7 @@ mod tests {
         Tester::new(NAME, json!(["never"]), pass, fail)
             .with_custom_syntax("postcss-scss")
             .test();
-        Tester::new(NAME, json!(["never"]), &["a { color: @{red}; }"], &[])
+        Tester::new(NAME, json!(["never"]), ["a { color: @{red}; }"], &[])
             .with_custom_syntax("postcss-less")
             .test();
     }

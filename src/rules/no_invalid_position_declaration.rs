@@ -164,10 +164,7 @@ fn is_standard_syntax_declaration(decl: &Declaration<'_>, ctx: &LintContext<'_>)
         return false;
     }
     // SCSS nested properties (`font: { size: 12px; }`) or other untracked sub-blocks
-    if is_in_untracked_block(ctx.source, &ctx.ancestors, decl.span().start) {
-        return false;
-    }
-    true
+    !is_in_untracked_block(ctx.source, &ctx.ancestors, decl.span().start)
 }
 
 /// Checks whether `decl_start` lies inside an untracked `{ ... }` block (such as
