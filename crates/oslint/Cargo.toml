@@ -1,0 +1,25 @@
+[package]
+name = "oslint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "CSS, SCSS, Sass, and Less linter with stylelint-compatible rules"
+readme = "../../README.md"
+keywords = ["css", "scss", "lint", "stylelint", "linter"]
+categories = ["command-line-utilities", "development-tools", "web-programming"]
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+globset = { workspace = true }
+ignore = { workspace = true }
+memchr = { workspace = true }
+oxc-css-parser = { workspace = true }
+rayon = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
