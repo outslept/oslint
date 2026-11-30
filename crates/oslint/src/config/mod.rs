@@ -1,5 +1,12 @@
+pub mod options;
 mod presets;
 mod validate;
+
+pub use options::{
+    AtRuleSyntaxDescriptor, DirectionalityOptions, DisableReportSetting, LanguageOptions,
+    MatcherList, MatcherMap, OneOrMany, PatternOption, RuleCustomMessage, RuleMetaOverrides,
+    StringOrRegex, SyntaxOptions, parse_reference_files,
+};
 
 use crate::diagnostic::Severity;
 use serde::Deserialize;
@@ -17,7 +24,7 @@ pub struct RuleSetting {
     pub severity: Severity,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct Config {
     pub rules: HashMap<String, Option<RuleSetting>>,
     pub default_severity: Severity,
@@ -25,12 +32,48 @@ pub struct Config {
     pub ignore_files: Vec<String>,
     pub overrides: Vec<ConfigOverride>,
     pub base_dir: Option<PathBuf>,
+    pub language_options: LanguageOptions,
+    pub configuration_comment: Option<String>,
+    pub ignore_disables: bool,
+    pub report_needless_disables: Option<DisableReportSetting>,
+    pub report_invalid_scope_disables: Option<DisableReportSetting>,
+    pub report_descriptionless_disables: Option<DisableReportSetting>,
+    pub report_unscoped_disables: Option<DisableReportSetting>,
+    pub reference_files: Vec<PathBuf>,
+    pub compute_edit_info: bool,
+    pub validate: bool,
 }
 
-#[derive(Debug, Clone)]
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            rules: HashMap::new(),
+            default_severity: Severity::Error,
+            validation_errors: Vec::new(),
+            ignore_files: Vec::new(),
+            overrides: Vec::new(),
+            base_dir: None,
+            language_options: LanguageOptions::default(),
+            configuration_comment: None,
+            ignore_disables: false,
+            report_needless_disables: None,
+            report_invalid_scope_disables: None,
+            report_descriptionless_disables: None,
+            report_unscoped_disables: None,
+            reference_files: Vec::new(),
+            compute_edit_info: false,
+            validate: true,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct ConfigOverride {
     pub files: Vec<String>,
     pub rules: HashMap<String, Value>,
+    pub language_options: Option<LanguageOptions>,
+    pub configuration_comment: Option<String>,
+    pub reference_files: Vec<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,12 +84,26 @@ struct RawConfig {
     default_severity: Option<String>,
     ignore_files: Option<Value>,
     overrides: Option<Vec<RawOverride>>,
+    language_options: Option<LanguageOptions>,
+    configuration_comment: Option<String>,
+    ignore_disables: Option<bool>,
+    report_needless_disables: Option<Value>,
+    report_invalid_scope_disables: Option<Value>,
+    report_descriptionless_disables: Option<Value>,
+    report_unscoped_disables: Option<Value>,
+    reference_files: Option<Value>,
+    compute_edit_info: Option<bool>,
+    validate: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawOverride {
     files: Value,
     rules: Option<HashMap<String, Value>>,
+    language_options: Option<LanguageOptions>,
+    configuration_comment: Option<String>,
+    reference_files: Option<Value>,
 }
 
 const CONFIG_FILES: &[&str] = &[
@@ -140,13 +197,43 @@ impl Config {
     }
 
     fn from_raw(raw: RawConfig) -> Self {
+        let default_severity = match raw.default_severity.as_deref() {
+            Some("warning") => Severity::Warning,
+            _ => Severity::Error,
+        };
+        let validate = raw.validate.unwrap_or(true);
+
         let mut config = Self {
-            default_severity: match raw.default_severity.as_deref() {
-                Some("warning") => Severity::Warning,
-                _ => Severity::Error,
-            },
+            default_severity,
+            language_options: raw.language_options.unwrap_or_default(),
+            configuration_comment: raw.configuration_comment,
+            ignore_disables: raw.ignore_disables.unwrap_or(false),
+            report_needless_disables: raw
+                .report_needless_disables
+                .as_ref()
+                .and_then(|v| DisableReportSetting::from_json_value(v, default_severity)),
+            report_invalid_scope_disables: raw
+                .report_invalid_scope_disables
+                .as_ref()
+                .and_then(|v| DisableReportSetting::from_json_value(v, default_severity)),
+            report_descriptionless_disables: raw
+                .report_descriptionless_disables
+                .as_ref()
+                .and_then(|v| DisableReportSetting::from_json_value(v, default_severity)),
+            report_unscoped_disables: raw
+                .report_unscoped_disables
+                .as_ref()
+                .and_then(|v| DisableReportSetting::from_json_value(v, default_severity)),
+            reference_files: raw
+                .reference_files
+                .as_ref()
+                .map(parse_reference_files)
+                .unwrap_or_default(),
+            compute_edit_info: raw.compute_edit_info.unwrap_or(false),
+            validate,
             ..Self::default()
         };
+
         if let Some(severity) = raw.default_severity.as_deref()
             && !matches!(severity, "warning" | "error")
         {
@@ -154,6 +241,7 @@ impl Config {
                 .validation_errors
                 .push(format!("Invalid defaultSeverity value {severity:?}"));
         }
+
         if let Some(extends) = raw.extends {
             match extends {
                 Value::String(s) => config.apply_extend(&s),
@@ -167,19 +255,24 @@ impl Config {
                 _ => {}
             }
         }
+
         for setting in config.rules.values_mut().flatten() {
             setting.severity = config.default_severity;
         }
+
         if let Some(rules) = raw.rules {
             for (name, val) in rules {
                 let parsed = Self::parse_rule_value(&name, val, config.default_severity);
-                Self::validate_rule_name(&name, parsed.as_ref(), &mut config.validation_errors);
-                if let Some(setting) = parsed.as_ref() {
-                    Self::validate_rule_setting(&name, setting, &mut config.validation_errors);
+                if validate {
+                    Self::validate_rule_name(&name, parsed.as_ref(), &mut config.validation_errors);
+                    if let Some(setting) = parsed.as_ref() {
+                        Self::validate_rule_setting(&name, setting, &mut config.validation_errors);
+                    }
                 }
                 config.rules.insert(name, parsed);
             }
         }
+
         config.ignore_files = match raw.ignore_files {
             Some(Value::String(pattern)) => vec![pattern],
             Some(Value::Array(patterns)) => patterns
@@ -194,6 +287,7 @@ impl Config {
             }
             None => Vec::new(),
         };
+
         for override_config in raw.overrides.unwrap_or_default() {
             let files = match override_config.files {
                 Value::String(file) => vec![file],
@@ -206,14 +300,31 @@ impl Config {
             let mut rules = HashMap::new();
             for (name, value) in override_config.rules.unwrap_or_default() {
                 let setting = Self::parse_rule_value(&name, value.clone(), config.default_severity);
-                Self::validate_rule_name(&name, setting.as_ref(), &mut config.validation_errors);
-                if let Some(setting) = setting {
-                    Self::validate_rule_setting(&name, &setting, &mut config.validation_errors);
+                if validate {
+                    Self::validate_rule_name(
+                        &name,
+                        setting.as_ref(),
+                        &mut config.validation_errors,
+                    );
+                    if let Some(setting) = setting {
+                        Self::validate_rule_setting(&name, &setting, &mut config.validation_errors);
+                    }
                 }
                 rules.insert(name, value);
             }
-            config.overrides.push(ConfigOverride { files, rules });
+            config.overrides.push(ConfigOverride {
+                files,
+                rules,
+                language_options: override_config.language_options,
+                configuration_comment: override_config.configuration_comment,
+                reference_files: override_config
+                    .reference_files
+                    .as_ref()
+                    .map(parse_reference_files)
+                    .unwrap_or_default(),
+            });
         }
+
         config
     }
 
@@ -241,6 +352,17 @@ impl Config {
                     name.clone(),
                     Self::parse_rule_value(name, value.clone(), config.default_severity),
                 );
+            }
+            if let Some(lang_opts) = &override_config.language_options {
+                config.language_options.merge(lang_opts);
+            }
+            if let Some(comment) = &override_config.configuration_comment {
+                config.configuration_comment = Some(comment.clone());
+            }
+            if !override_config.reference_files.is_empty() {
+                config
+                    .reference_files
+                    .extend(override_config.reference_files.iter().cloned());
             }
         }
         config
@@ -364,5 +486,43 @@ mod tests {
             config.rules["color-hex-length"].as_ref().unwrap().primary,
             json!("short")
         );
+    }
+
+    #[test]
+    fn language_options_and_disable_settings_in_config_and_overrides() {
+        let config = Config::from_json_str(
+            r#"{
+                "configurationComment": "my-lint",
+                "ignoreDisables": true,
+                "computeEditInfo": true,
+                "reportNeedlessDisables": [true, {"except": ["block-no-empty"], "severity": "warning"}],
+                "languageOptions": {
+                    "syntax": {
+                        "units": {"length": ["rpx"]}
+                    }
+                },
+                "overrides": [
+                    {
+                        "files": ["*.wxss"],
+                        "languageOptions": {
+                            "syntax": {
+                                "units": {"length": ["upx"]}
+                            }
+                        }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(config.configuration_comment.as_deref(), Some("my-lint"));
+        assert!(config.ignore_disables);
+        assert!(config.compute_edit_info);
+        assert!(config.language_options.is_custom_unit("rpx"));
+        assert!(!config.language_options.is_custom_unit("upx"));
+
+        let wxss_cfg = config.for_file(Path::new("page.wxss"));
+        assert!(wxss_cfg.language_options.is_custom_unit("rpx"));
+        assert!(wxss_cfg.language_options.is_custom_unit("upx"));
     }
 }

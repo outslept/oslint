@@ -2,6 +2,7 @@ pub(crate) mod context;
 pub(crate) mod disable;
 pub(crate) mod fix;
 pub(crate) mod line_index;
+pub mod semantic;
 pub(crate) mod visitor;
 
 use crate::{diagnostic::StylelintWarning, rules::ConfiguredRule};
