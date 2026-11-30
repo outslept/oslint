@@ -52,13 +52,13 @@ jobs:
           npm pack --ignore-scripts --pack-destination "$packages"
       - name: Test clean install from tarballs
         run: |
-          smoke="$RUNNER_TEMP/stx-smoke"
+          smoke="$RUNNER_TEMP/oslint-smoke"
           packages="$RUNNER_TEMP/packages"
           npm install --offline --ignore-scripts --no-package-lock --no-audit --no-fund --prefix "$smoke" \
             "$packages/"*.tgz "$packages/bindings/"*-linux-x64-gnu-*.tgz
           cp test.mjs "$smoke/"
           node --test "$smoke/test.mjs"
-          "$smoke/node_modules/.bin/stx" --version
+          "$smoke/node_modules/.bin/oslint" --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: npm-packages
@@ -69,7 +69,7 @@ jobs:
 
   npm:
     needs: pack
-    if: github.event_name == 'push' && github.repository == 'outslept/stx'
+    if: github.event_name == 'push' && github.repository == 'outslept/oslint'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: npm
@@ -118,8 +118,8 @@ jobs:
         working-directory: cli
         shell: bash
         run: |
-          sha256sum stx-*.tar.gz > SHA256SUMS
+          sha256sum oslint-*.tar.gz > SHA256SUMS
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            "${flags[@]}" stx-*.tar.gz SHA256SUMS
+            "${flags[@]}" oslint-*.tar.gz SHA256SUMS

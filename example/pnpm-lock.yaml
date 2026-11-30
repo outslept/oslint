@@ -8,6 +8,6 @@ importers:
 
   .:
     devDependencies:
-      '@outslept/stx':
+      'oslint':
         specifier: link:../napi
         version: link:../napi

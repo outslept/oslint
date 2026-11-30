@@ -1,5 +1,5 @@
 [package]
-name = "stx-napi"
+name = "oslint-napi"
 edition = "2024"
 publish = false
 
@@ -15,7 +15,7 @@ workspace = true
 napi = { version = "3.16.3", features = ["napi6", "serde-json"] }
 napi-derive = "3.7.2"
 serde_json = "1.0.154"
-stx = { path = ".." }
+oslint = { path = ".." }
 
 [build-dependencies]
 napi-build = "2.7.0"

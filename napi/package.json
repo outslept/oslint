@@ -1,10 +1,10 @@
 {
-  "name": "@outslept/stx",
+  "name": "oslint",
   "version": "0.1.0",
   "description": "CSS, SCSS, Sass, and Less linter",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/outslept/stx.git",
+    "url": "git+https://github.com/outslept/oslint.git",
     "directory": "napi"
   },
   "type": "commonjs",
@@ -15,7 +15,7 @@
     "default": "./index.js"
   },
   "bin": {
-    "stx": "cli.cjs"
+    "oslint": "cli.cjs"
   },
   "files": ["index.js", "index.d.ts", "cli.cjs"],
   "engines": {
@@ -30,7 +30,7 @@
     "test": "node --test test.mjs"
   },
   "napi": {
-    "binaryName": "stx",
+    "binaryName": "oslint",
     "targets": [
       "aarch64-apple-darwin",
       "aarch64-unknown-linux-gnu",

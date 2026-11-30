@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use oslint::config::Config;
+use oslint::diagnostic::Fix;
+use oslint::rules::build_rules;
+use oslint::{Syntax, lint_and_fix, lint_once};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
-use stx::config::Config;
-use stx::diagnostic::Fix;
-use stx::rules::build_rules;
-use stx::{Syntax, lint_and_fix, lint_once};
 
 const JS_FN_MARKER: &str = "__STX_JS_FUNCTION__";
 

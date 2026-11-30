@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           version=$(jq -er .version napi/package.json)
-          rust_version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "stx") | .version')
+          rust_version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "oslint") | .version')
           if [[ "$version" != "$rust_version" ]]; then
             printf '::error::npm version %s does not match Cargo version %s\n' "$version" "$rust_version"
             exit 1
@@ -42,7 +42,7 @@ jobs:
             printf '::error::Expected release tag v%s, got %s\n' "$version" "$GITHUB_REF_NAME"
             exit 1
           fi
-      - run: cargo fmt --check -p stx-napi
+      - run: cargo fmt --check -p oslint-napi
       - run: cargo clippy --locked --workspace --all-targets --all-features
       - run: cargo test --locked --workspace --all-targets --all-features
 
@@ -87,12 +87,12 @@ jobs:
         env:
           RELEASE: ${{ inputs.release }}
         run: |
-          cargo build --locked --release --bin stx --target "$TARGET"
-          executable=stx
-          if [[ "$RUNNER_OS" == Windows ]]; then executable=stx.exe; fi
+          cargo build --locked --release --bin oslint --target "$TARGET"
+          executable=oslint
+          if [[ "$RUNNER_OS" == Windows ]]; then executable=oslint.exe; fi
           "target/$TARGET/release/$executable" --version
           if [[ "$RELEASE" == true ]]; then
-            tar -czf "stx-$TARGET.tar.gz" -C "target/$TARGET/release" "$executable"
+            tar -czf "oslint-$TARGET.tar.gz" -C "target/$TARGET/release" "$executable"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.release
@@ -108,6 +108,6 @@ jobs:
         if: inputs.release
         with:
           name: cli-${{ matrix.target }}
-          path: stx-${{ matrix.target }}.tar.gz
+          path: oslint-${{ matrix.target }}.tar.gz
           if-no-files-found: error
           retention-days: 7

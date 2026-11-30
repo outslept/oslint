@@ -51,7 +51,7 @@ pub trait RuleMeta {
 /// # Examples
 ///
 /// ```
-/// use stx::{define_stx_lint, rules::{RuleCategory, RuleFixMeta, RuleMeta}};
+/// use oslint::{define_stx_lint, rules::{RuleCategory, RuleFixMeta, RuleMeta}};
 ///
 /// define_stx_lint! {
 ///     /// Flag empty widget blocks.

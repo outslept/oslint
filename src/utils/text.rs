@@ -277,10 +277,10 @@ pub fn format_clean_float(val: f64) -> String {
 }
 
 /// Returns `true` if `content` is a linter configuration directive comment
-/// (`stylelint-disable*`, `stylelint-enable*`, `stx-disable*`, `stx-enable*`).
+/// (`stylelint-disable*`, `stylelint-enable*`, `oslint-disable*`, `oslint-enable*`).
 pub fn is_configuration_comment(content: &str) -> bool {
     let trimmed = content.trim();
-    for prefix in ["stylelint-", "stx-"] {
+    for prefix in ["stylelint-", "oslint-"] {
         if let Some(rest) = trimmed.strip_prefix(prefix) {
             let cmd = rest.split_whitespace().next().unwrap_or("");
             if matches!(
@@ -523,12 +523,12 @@ mod tests {
             ("stylelint-disable --", true),
             ("stylelint-disable color-named -- reason", true),
             ("stylelint-disable-next-line\nfoo", true),
-            ("stx-disable", true),
-            ("stx-enable", true),
-            ("stx-disable-line", true),
-            ("stx-disable-next-line", true),
-            ("stx-", false),
-            ("stx-disablee", false),
+            ("oslint-disable", true),
+            ("oslint-enable", true),
+            ("oslint-disable-line", true),
+            ("oslint-disable-next-line", true),
+            ("oslint-", false),
+            ("oslint-disablee", false),
             ("Stylelint-disable", false),
             ("stylelint disable", false),
             ("eslint-disable", false),

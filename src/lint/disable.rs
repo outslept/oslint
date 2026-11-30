@@ -187,7 +187,7 @@ fn adjacent(source: &str, a: &Comment<'_>, b: &Comment<'_>) -> bool {
 fn split_command(text: &str) -> Option<(&'static str, &str)> {
     let rest = text
         .strip_prefix("stylelint-")
-        .or_else(|| text.strip_prefix("stx-"))?;
+        .or_else(|| text.strip_prefix("oslint-"))?;
     ["disable-next-line", "disable-line", "disable", "enable"]
         .into_iter()
         .find_map(|cmd| {
@@ -545,7 +545,7 @@ mod tests {
     #[test]
     fn stx_prefix_and_all_keyword() {
         check(
-            "/* stx-disable-line foo */",
+            "/* oslint-disable-line foo */",
             &[("all", &[]), ("foo", &[(1, Some(1))])],
         );
         check(

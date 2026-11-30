@@ -1,10 +1,10 @@
 [package]
-name = "stx"
+name = "oslint"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.0"
 description = "CSS, SCSS, Sass, and Less linter with stylelint-compatible rules"
-repository = "https://github.com/outslept/stx"
+repository = "https://github.com/outslept/oslint"
 license = "MIT"
 readme = "README.md"
 keywords = ["css", "scss", "lint", "stylelint", "linter"]

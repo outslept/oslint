@@ -5,13 +5,13 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import stylelint, { lint } from '@outslept/stx'
+import stylelint, { lint } from 'oslint'
 
 const config = { rules: { 'color-hex-length': 'short' } }
 const code = 'a { color: #FFFFFF; }'
 
 test('loads from ESM and CommonJS', async () => {
-  assert.equal(createRequire(import.meta.url)('@outslept/stx').lint, lint)
+  assert.equal(createRequire(import.meta.url)('oslint').lint, lint)
   assert.equal(stylelint.lint, lint)
   const result = await lint({ code: 'a {}' })
   assert.equal(result.errored, true)
@@ -106,10 +106,10 @@ test('reports syntax errors, invalidOptionWarnings, and rejects bad options', as
   await assert.rejects(() => lint({ code, files: '*.css' }), /Cannot use both/)
 })
 
-const cliPath = join(dirname(createRequire(import.meta.url).resolve('@outslept/stx')), 'cli.cjs')
+const cliPath = join(dirname(createRequire(import.meta.url).resolve('oslint')), 'cli.cjs')
 
 function cliProject(t, files) {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'stx-cli-')))
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oslint-cli-')))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   for (const [name, contents] of Object.entries(files)) {
     const path = join(cwd, name)

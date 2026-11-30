@@ -210,7 +210,7 @@ pub struct ValueToken<'a> {
 ///
 /// ```
 /// use oxc_css_parser::Span;
-/// use stx::utils::scan::tokenize_value;
+/// use oslint::utils::scan::tokenize_value;
 ///
 /// let source = "x: var(--x)";
 /// let tokens = tokenize_value(source, Span { start: 3, end: 11 });

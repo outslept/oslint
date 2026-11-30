@@ -3,6 +3,14 @@ use napi::{
     bindgen_prelude::{AsyncTask, Either},
 };
 use napi_derive::napi;
+use oslint::{
+    Syntax,
+    cli::{Gitignore, absolute, default_ignored, ignore_matcher, ignored_by, resolve_files},
+    config::Config,
+    edit_info, fix_from_pass, lint_once,
+    rules::{build_rules, is_known_rule},
+    syntax_for_path,
+};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -10,14 +18,6 @@ use std::{
     fmt::{Display, Write as _},
     fs,
     path::{Path, PathBuf},
-};
-use stx::{
-    Syntax,
-    cli::{Gitignore, absolute, default_ignored, ignore_matcher, ignored_by, resolve_files},
-    config::Config,
-    edit_info, fix_from_pass, lint_once,
-    rules::{build_rules, is_known_rule},
-    syntax_for_path,
 };
 
 #[derive(Default)]
@@ -880,7 +880,7 @@ impl Task for LintTask {
 
 #[napi(js_name = "__runCli", skip_typescript, strict, catch_unwind)]
 pub fn run_cli(args: Vec<String>) -> u32 {
-    u32::from(stx::cli::run(args.into_iter().map(OsString::from)))
+    u32::from(oslint::cli::run(args.into_iter().map(OsString::from)))
 }
 
 #[napi(catch_unwind, ts_return_type = "Promise<LinterResult>")]

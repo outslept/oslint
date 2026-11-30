@@ -1,19 +1,20 @@
 > [!WARNING]
 > This project is a WIP.
 
-# stx
+# oslint
 
-CSS, SCSS, Sass, and Less linter with 154 rules, 153 of them mirroring Stylelint 18.1.0.
+CSS, SCSS, Sass, and Less linter with 153 rules corresponding to Stylelint 18.1.0.
 It ships as a single binary and as a Node-API addon, so the same engine serves
-`stx` on the command line and `lint()` inside Node.
+`oslint` on the command line and `lint()` inside Node.
 
-- **154 rules**, same configuration keys and message wording as the Stylelint rules they mirror.
+- **153 rules**: the registered rule names match Stylelint 18.1.0.
 - **Presets**: `recommended` (47 rules) and `standard` (70).
-- **Autofix** for 40 rules (30 unconditional, 10 option dependent), through `stx --fix`
+- **Autofix** for 40 rules (30 unconditional, 10 option-dependent), through `oslint --fix`
   or `lint(code, { fix: true })`.
-- **Replay score**: 8,495 of 8,565 replayable Stylelint fixtures match. Date and commit below.
-- **Reads what Stylelint reads**: `.stylelintrc*`, `stylelint.config.json`, `.stxrc*`,
-  or a `stylelint` key in `package.json`.
+- **Stylelint config discovery**: recognizes familiar config locations, but currently
+  reads JSON only. See [configuration](#configuration) for the exact behavior.
+- **Stylelint compatibility**: known behavior differences are documented in
+  [Compatibility with Stylelint](#compatibility-with-stylelint).
 
 Jump to: [install](#install) | [quick start](#quick-start) | [CLI](#command-line) |
 [config](#configuration) | [JavaScript API](#javascript-api) | [current state](#current-state) |
@@ -22,11 +23,11 @@ Jump to: [install](#install) | [quick start](#quick-start) | [CLI](#command-line
 ## Install
 
 ```sh
-npm install --save-dev @outslept/stx     # provides the `stx` binary
+npm install --save-dev oslint     # provides the `oslint` binary
 ```
 
 ```sh
-cargo install --path . --bin stx         # from a checkout
+cargo install --path . --bin oslint         # from a checkout
 ```
 
 Prebuilt binaries for Linux (x64, arm64), macOS (x64, arm64), and Windows (x64) are
@@ -49,13 +50,13 @@ attached to each release. The Node addon requires Node 22.14 or newer.
 3. Run it:
 
    ```sh
-   npx stx "src/**/*.css"
+   npx oslint "src/**/*.css"
    ```
 
 4. Fix what can be fixed:
 
    ```sh
-   npx stx "src/**/*.css" --fix
+   npx oslint "src/**/*.css" --fix
    ```
 
 The report goes to stderr, so redirecting stdout does not capture it. See
@@ -78,7 +79,7 @@ The report goes to stderr, so redirecting stdout does not capture it. See
 | `--max-warnings <N>` | exit with code 2 when the warning count exceeds `N` |
 | `--output-file <PATH>` | also write the report to a file |
 
-Calling `stx` with no paths and no piped input prints the help and exits 0.
+Calling `oslint` with no paths and no piped input prints the help and exits 0.
 
 ### Exit codes
 
@@ -104,11 +105,11 @@ Discovery walks up from each linted file and takes the first match, in this orde
 `stylelint` key inside `package.json`.
 
 Only JSON is read. A `.yaml`, `.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, or `.mts` config is
-found by discovery and then rejected with `Unsupported config format` and exit 78, which
-is better than silently linting with the wrong settings but does mean a TypeScript config
-project cannot use `stx` yet.
+found by discovery and then rejected with `Unsupported config format` and exit 78. This
+avoids silently linting with the wrong settings, but means a project using a TypeScript or
+JavaScript config cannot use `oslint` yet.
 
-### Keys
+### Supported keys
 
 | Key | Behaviour |
 | --- | --- |
@@ -168,10 +169,10 @@ a warning.
 | Warning order | sorted for regular CLI output |
 
 The report goes to stderr because stdout belongs to the fixed source in the stdin case.
-`stx src/ > report.txt` therefore writes an empty file, not a report.
+`oslint src/ > report.txt` therefore writes an empty file, not a report.
 
 ```sh
-stx --formatter json src/ 2> report.json
+oslint --formatter json src/ 2> report.json
 ```
 
 ## Fixing
@@ -195,15 +196,15 @@ stx --formatter json src/ 2> report.json
 
 ## Parse failures
 
-When the parser rejects a stylesheet, the run emits a `CssSyntaxError` diagnostic and
-then runs the rules on an empty tree. Two consequences: rules with a source-text fallback
-can still report, and comments are lost in that path, so disable directives stop working
-for that file.
+When the parser rejects a stylesheet, the run emits a `CssSyntaxError` diagnostic (not a
+configurable rule) and then runs the rules on an empty tree. Two consequences: rules with a
+source-text fallback can still report, and comments are lost in that path, so disable
+directives stop working for that file.
 
 ## JavaScript API
 
 ```js
-const { lint } = require('@outslept/stx')
+const { lint } = require('oslint')
 
 const result = lint('a { color: #FFFFFF; }', {
   config: { rules: { 'color-hex-length': 'short' } },
@@ -228,88 +229,45 @@ Selected by file extension, or by `--stdin-filename` / the `syntax` option.
 
 ## Current state
 
-This section describes `dev` at commit `36e2386` (2026-11-25). Numbers carry their date
-because they move.
+Snapshot: `dev` at commit `6324822` (2026-11-30).
 
-### What works
+### Implemented
 
-- Linting in four syntaxes, chosen by file extension or by `--stdin-filename`.
-- Autofix for 40 rules, applied in up to ten passes until the source stops changing.
-- Configuration with `rules`, `extends`, `overrides`, `defaultSeverity`, `ignoreFiles`.
-- Disable directives, including multi-line `// --` descriptions in SCSS and Less.
-- Two entry points on one engine: the `stx` binary and `lint()` from the Node addon.
+- 153 Stylelint 18.1.0 rule names; built-in presets contain 47 (`recommended`) and 70 (`standard`) rules.
+- CSS, SCSS, Sass, and Less linting through the CLI and Node-API addon.
+- JSON configuration for `rules`, `extends`, `overrides`, `defaultSeverity`, and `ignoreFiles`.
+- Stylelint disable directives, including multi-line `// --` descriptions in SCSS and Less.
 
-### Not done yet
+### Limitations
 
-Real gaps, with their honest size:
-
-- **Complete option validation.** Unknown rule names are rejected. Per-rule schemas are
-  not: most secondary options are read but never validated, so a typo in an option name
-  passes silently.
-- **Complete CSS value grammar.** `declaration-property-value-no-unknown` matches 151 of
-  176 fixtures. Unmodelled properties and functions are skipped rather than guessed.
-- **Parser-rejected input.** Where the parser refuses a stylesheet, rules run on an empty
-  tree, so some malformed selectors never reach the rules that would report them.
-- **`extends` beyond two presets.** Any other value is ignored, where Stylelint resolves
-  the package or fails loudly.
-- **Editors.** No IDE integration, no `--stdin` source map handling for embedded styles.
-
-### Numbers
-
-| Metric | Value |
-| --- | --- |
-| Rules | 154 (153 mirror Stylelint 18.1.0, 1 is STX-only) |
-| Replayable upstream fixtures | 8,565 of 8,790 |
-| Matching fixtures | 8,495 (99.18%) |
-| Rules matching every replayable fixture | 132 of 153 |
-| Rules below 90% | 21 |
-| `#[test]` functions in `src/` | 607 |
-| Rules with autofix declared | 40 (30 unconditional, 10 conditional) |
-| Rules with no local test | 5 |
-| Accepted replay commit | `6bca026`, 2026-11-25 |
-
-The replay was not re-run after the refactors that produced `36e2386`. Those commits
-moved files and changed preset membership; they did not change rule behaviour, and
-replay fixtures carry their own explicit configs.
-
-Three rules account for most of the remaining differences:
-
-| Rule | Match | What remains |
-| --- | --- | --- |
-| `declaration-property-value-no-unknown` | 151/176 | custom property substitution, `@property`, `text-box-edge`, `color-mix()` |
-| `selector-no-invalid` | 45/54 | selectors rejected before rules run, `::slotted()` arguments |
-| `selector-disallowed-list` | 37/42 | regex and selector-list cases |
-
-Per-rule status for all 154 rules lives in [RULES.md](RULES.md), which is generated from
-the rule metadata and the replay baseline rather than written by hand.
+- Per-rule option schemas are not fully validated. Unknown rule names are rejected, but invalid secondary options may pass silently.
+- On a parser error, rules run on an empty tree; some malformed selectors therefore cannot be reported.
+- `extends` supports only the built-in `recommended` and `standard` presets. Other names are ignored.
+- No IDE integration or source-map support for embedded styles.
 
 ## Compatibility with Stylelint
 
 Where behaviour differs, it is listed here rather than left to be discovered.
 
-| Area | Stylelint 18.1.0 | STX |
-| --- | --- | --- |
-| Exit codes | 1 or 2 | 0, 1, 2, 64, 78 (see [exit codes](#exit-codes)) |
-| Report stream | stdout | stderr |
-| Formatters | 7 | 3 (`string`, `json`, `verbose`) |
-| `extends` | any package or path, recursive | two built-in presets, matched by substring |
-| Config formats | JSON, YAML, JS, TS via cosmiconfig | JSON only, other formats fail with exit 78 |
-| `.gitignore` | not consulted | not consulted |
-| Hidden paths | linted when matched | skipped |
-| Secondary options | validated, all implemented | implemented per rule, not validated |
-| Unknown rule names | warning, exit code per severity | stderr message, exit 78 |
-| `maxWarnings` | config key | CLI flag only |
-| Disable granularity | source ranges | line ranges |
-| Invalid disable sequences | reported | ignored |
-| Autofix engine | single pass plus re-lint, conflict aware | up to 10 passes, conflict aware |
-| `computeEditInfo` | public API | absent |
-| Embedded styles | via `customSyntax` | not supported |
-| Parser | PostCSS | `oxc-css-parser` 0.0.22 |
+<!-- CONFORMANCE_TABLE_START -->
+<!-- Generated by scripts/update-conformance-table.mjs. -->
+**Run:** 2026-11-30 · oslint `6324822` · Stylelint `18.1.0` (`df483b4`)
+
+| Metric | Result |
+| --- | ---: |
+| Rules with 100% strict pass | 99/153 |
+| Strict pass rate | 8324/8675 (95.95%) |
+| Match including parser-error passes | 8385/8675 (96.66%) |
+| Passed with parser error | 61 |
+| Failed | 290 |
+| Skipped | 115 (custom syntax: 111; test.skip cases: 4) |
+| Extracted cases | 8790 |
+<!-- CONFORMANCE_TABLE_END -->
 
 ## Development
 
 ```sh
-just check      # fmt, clippy, tests: the same commands CI runs
+just check      # format, clippy, tests: the same commands CI runs
 just napi       # build and test the Node-API addon
 just example    # lint the example project
 just deny       # advisories, licenses, banned crates

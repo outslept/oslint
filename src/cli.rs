@@ -19,7 +19,7 @@ use std::{
 type CliResult<T> = Result<T, (u8, String)>;
 
 #[derive(Parser)]
-#[command(name = "stx", version, about = "CSS, SCSS, Sass, and Less linter")]
+#[command(name = "oslint", version, about = "CSS, SCSS, Sass, and Less linter")]
 struct Cli {
     #[arg(
         value_name = "PATH_OR_GLOB",
@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn text_formatter_lists_sources_and_warning_severities() {
         let cwd = Path::new("project");
-        let cli = Cli::try_parse_from(["stx", "--formatter", "text"]).unwrap();
+        let cli = Cli::try_parse_from(["oslint", "--formatter", "text"]).unwrap();
         let report = |file, severity, text: &str| FileReport {
             source: cwd.join(file).display().to_string(),
             warnings: vec![StylelintWarning {
@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn json_formatter_serializes_public_warning_fields_without_edit_data() {
         let cwd = Path::new("project");
-        let cli = Cli::try_parse_from(["stx", "--formatter", "json"]).unwrap();
+        let cli = Cli::try_parse_from(["oslint", "--formatter", "json"]).unwrap();
         let config = Config::from_json_str(r#"{"rules":{"color-hex-length":"short"}}"#).unwrap();
         let (report, _) = lint_source("a { color: #ffffff; }", None, &config, &cli);
         assert!(report.warnings[0].fix.is_some());

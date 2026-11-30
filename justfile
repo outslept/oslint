@@ -1,4 +1,4 @@
-# stx task runner.
+# oslint task runner.
 #
 # Every recipe here mirrors .github/workflows/ci.yml. If you change one,
 # change the other — the point of this file is that `just check` and CI
@@ -17,7 +17,7 @@ fmt:
 
 # Exactly what CI checks today (note: `src/` is not formatted yet, only `napi/`).
 fmt-check:
-    cargo fmt --check -p stx-napi
+    cargo fmt --check -p oslint-napi
 
 # Warnings off the table locally; CI does not pass -D warnings yet.
 clippy:
@@ -37,15 +37,15 @@ check: fmt-check
 # --- Build and run -----------------------------------------------------------
 
 build:
-    cargo build --locked --release --bin stx
+    cargo build --locked --release --bin oslint
 
 # just run "src/**/*.css" --fix
 run *args:
-    cargo run --locked --quiet --bin stx -- {{args}}
+    cargo run --locked --quiet --bin oslint -- {{args}}
 
 # The differential harness: reads JSON lines on stdin, one response per line.
 audit-build:
-    cargo build --locked --bin stx-audit
+    cargo build --locked --bin oslint-audit
 
 # --- Node-API package --------------------------------------------------------
 
@@ -73,7 +73,7 @@ check-versions:
     #!/usr/bin/env bash
     npm_version=$(jq -er .version napi/package.json)
     cargo_version=$(cargo metadata --locked --no-deps --format-version 1 \
-        | jq -er '.packages[] | select(.name == "stx") | .version')
+        | jq -er '.packages[] | select(.name == "oslint") | .version')
     if [[ "$npm_version" != "$cargo_version" ]]; then
         printf 'npm version %s does not match Cargo version %s\n' \
             "$npm_version" "$cargo_version" >&2

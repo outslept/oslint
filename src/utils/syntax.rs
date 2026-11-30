@@ -666,7 +666,7 @@ pub struct MediaFeatureGroup {
 /// without a candidate are skipped, as are tokens inside function arguments.
 ///
 /// ```
-/// use stx::utils::syntax::media_feature_groups;
+/// use oslint::utils::syntax::media_feature_groups;
 ///
 /// let groups = media_feature_groups("(min-width: 100px)");
 /// let group = &groups[0];

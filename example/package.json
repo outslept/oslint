@@ -1,11 +1,11 @@
 {
-  "name": "stx-example",
+  "name": "oslint-example",
   "private": true,
   "scripts": {
-    "lint": "stx \"src/**/*.css\"",
+    "lint": "oslint \"src/**/*.css\"",
     "lint:fix": "npm run lint -- --fix"
   },
   "devDependencies": {
-    "@outslept/stx": "link:../napi"
+    "oslint": "link:../napi"
   }
 }
