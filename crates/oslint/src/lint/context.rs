@@ -105,22 +105,10 @@ impl<'a> LintContext<'a> {
         })
     }
 
+    /// Records a diagnostic at `span` if `rule` is not suppressed on its starting line.
+    #[inline]
     pub fn report(&mut self, rule: &'static str, span: Span, message: impl Into<String>) {
-        let (line, _) = self.line_index.line_col(self.source, span.start);
-        if self.disables.is_suppressed(rule, line) {
-            return;
-        }
-        self.diagnostics.push(Diagnostic {
-            rule,
-            message: self
-                .current_custom_message
-                .as_deref()
-                .map(str::to_owned)
-                .unwrap_or_else(|| message.into()),
-            span,
-            severity: self.current_severity,
-            fix: None,
-        });
+        self.report_with_fix(rule, span, message, None::<Fix>);
     }
 
     pub fn report_with_fix(
