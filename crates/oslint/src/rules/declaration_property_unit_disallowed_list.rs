@@ -1,25 +1,12 @@
 //! Specifies a list of disallowed units for a declaration property
 //! (`declaration-property-unit-disallowed-list`).
-//!
-
-//!
-//! # Checked Constructs
-//!
-//! 1. **Declaration values**: For each declaration whose property name matches a
-//!    configured string or `/regex/` key (using first-match precedence), inspects
-//!    all dimension and percentage tokens in the declaration value.
-//! 2. **Ignored constructs**: Ignores unitless numbers, strings, comments,
-//!    `url(...)` arguments, and preprocessor variables/interpolations.
 
 use oxc_css_parser::ast::Declaration;
 
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{
-        OptionMatcher, ValueTokenKind, decl_value_span, ident_name, is_standard_syntax_value,
-        tokenize_value,
-    },
+    utils::{OptionMatcher, for_each_declaration_property_unit, parse_property_unit_entries},
 };
 
 crate::define_stx_lint! {
@@ -38,6 +25,7 @@ crate::define_stx_lint! {
     /// ```
     "declaration-property-unit-disallowed-list", restriction,
     short_description = "Specify a list of disallowed units for a declaration property";
+
     #[derive(Debug, Default, Clone)]
     pub struct DeclarationPropertyUnitDisallowedList {
         /// Ordered list of property matchers and their lowercase disallowed units.
@@ -49,23 +37,9 @@ impl DeclarationPropertyUnitDisallowedList {
     /// Creates a rule instance from the primary configuration option.
     #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
-        let object = primary.as_object()?;
-        let mut entries = Vec::with_capacity(object.len());
-        for (key, value) in object {
-            let mut units = Vec::new();
-            match value {
-                serde_json::Value::String(s) => units.push(s.to_ascii_lowercase()),
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        let s = item.as_str()?;
-                        units.push(s.to_ascii_lowercase());
-                    }
-                }
-                _ => return None,
-            }
-            entries.push((OptionMatcher::parse(key), units));
-        }
-        Some(Self { entries })
+        Some(Self {
+            entries: parse_property_unit_entries(primary)?,
+        })
     }
 }
 
@@ -75,115 +49,23 @@ pub fn rejected_message(property: &str, unit: &str) -> String {
     format!("Disallowed unit \"{unit}\" for property \"{property}\"")
 }
 
-/// Strips a trailing IE CSS hack suffix (`\0`, `\9`, etc.) from a unit slice,
-/// matching Stylelint's `getDimension` helper.
-#[inline]
-#[must_use]
-fn strip_hack_unit(unit: &str) -> &str {
-    if let Some(backslash_pos) = unit.rfind('\\') {
-        let suffix = &unit[backslash_pos + 1..];
-        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
-            return &unit[..backslash_pos];
-        }
-    }
-    unit
-}
-
-/// Extends a dimension token span across a trailing IE CSS hack suffix (`\0`, `\9`, etc.).
-#[inline]
-#[must_use]
-fn extend_hack_span(
-    source: &str,
-    max_end: u32,
-    span: oxc_css_parser::Span,
-) -> oxc_css_parser::Span {
-    let bytes = source.as_bytes();
-    let end = span.end as usize;
-    let limit = max_end as usize;
-    if end + 1 < limit && bytes[end] == b'\\' && bytes[end + 1].is_ascii_digit() {
-        let mut new_end = end + 2;
-        while new_end < limit && bytes[new_end].is_ascii_digit() {
-            new_end += 1;
-        }
-        return oxc_css_parser::Span {
-            start: span.start,
-            end: new_end as u32,
-        };
-    }
-    span
-}
-
 impl Rule for DeclarationPropertyUnitDisallowedList {
     fn name(&self) -> &'static str {
         Self::NAME
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let Some(prop) = ident_name(&decl.name) else {
-            return;
-        };
-        let Some(disallowed) = self
-            .entries
-            .iter()
-            .find_map(|(matcher, units)| matcher.is_match(prop).then_some(units))
-        else {
-            return;
-        };
-        if disallowed.is_empty() {
-            return;
-        }
-        let Some(value_span) = decl_value_span(ctx.source, decl) else {
-            return;
-        };
-        if !ctx.slice(value_span).bytes().any(|b| b.is_ascii_digit()) {
-            return;
-        }
-
-        let tokens = tokenize_value(ctx.source, value_span);
-        let mut depth = 0usize;
-        let mut skip_from: Option<usize> = None;
-
-        for token in &tokens {
-            match token.kind {
-                ValueTokenKind::Function => {
-                    depth += 1;
-                    if skip_from.is_none() {
-                        let name = token.raw.strip_suffix('(').unwrap_or(token.raw);
-                        if name.eq_ignore_ascii_case("url") {
-                            skip_from = Some(depth);
-                        }
-                    }
+        for_each_declaration_property_unit(
+            ctx.source,
+            decl,
+            &self.entries,
+            /* ignore_inside_function */ false,
+            |prop, disallowed, unit, span| {
+                if disallowed.iter().any(|u| u.eq_ignore_ascii_case(unit)) {
+                    ctx.report(Self::NAME, span, rejected_message(prop, unit));
                 }
-                _ if token.raw == "(" => {
-                    depth += 1;
-                }
-                ValueTokenKind::CloseParen => {
-                    depth = depth.saturating_sub(1);
-                    if skip_from.is_some_and(|from| depth < from) {
-                        skip_from = None;
-                    }
-                }
-                _ if skip_from.is_some() => {}
-                ValueTokenKind::Dimension { num_len } => {
-                    let span = extend_hack_span(ctx.source, value_span.end, token.span);
-                    let raw = ctx.slice(span);
-                    if !is_standard_syntax_value(raw) {
-                        continue;
-                    }
-                    let unit = strip_hack_unit(&raw[num_len..]);
-                    if unit.is_empty() {
-                        continue;
-                    }
-                    if disallowed.iter().any(|u| u.eq_ignore_ascii_case(unit)) {
-                        ctx.report(self.name(), span, rejected_message(prop, unit));
-                    }
-                }
-                ValueTokenKind::Percentage if disallowed.iter().any(|u| u == "%") => {
-                    ctx.report(self.name(), token.span, rejected_message(prop, "%"));
-                }
-                _ => {}
-            }
-        }
+            },
+        );
     }
 }
 

@@ -2394,6 +2394,263 @@ pub fn for_each_declaration_function<'a>(
     }
 }
 
+/// Extracts a list of lowercase strings from a JSON string or array of strings.
+#[must_use]
+pub fn parse_primary_strings_lower(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::String(s) => vec![s.to_ascii_lowercase()],
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_ascii_lowercase))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Parses a secondary option object mapping lowercase unit names to [`crate::utils::OptionMatcher`] lists.
+#[must_use]
+pub fn parse_unit_ignore_map(
+    secondary: Option<&serde_json::Map<String, serde_json::Value>>,
+    key: &str,
+) -> Vec<(String, Vec<crate::utils::OptionMatcher>)> {
+    let Some(obj) = secondary
+        .and_then(|m| m.get(key))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(obj.len());
+    for (unit, val) in obj {
+        let mut matchers = Vec::new();
+        match val {
+            serde_json::Value::String(s) => {
+                matchers.push(crate::utils::OptionMatcher::parse(s));
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    if let Some(s) = item.as_str() {
+                        matchers.push(crate::utils::OptionMatcher::parse(s));
+                    }
+                }
+            }
+            _ => {}
+        }
+        out.push((unit.to_ascii_lowercase(), matchers));
+    }
+    out
+}
+
+/// Returns `true` if `target` matches any pattern configured for `unit` (case-insensitively) in `map`.
+#[must_use]
+pub fn unit_ignore_map_matches(
+    map: &[(String, Vec<crate::utils::OptionMatcher>)],
+    unit: &str,
+    target: &str,
+) -> bool {
+    map.iter()
+        .filter(|(u, _)| u.eq_ignore_ascii_case(unit))
+        .any(|(_, ms)| crate::utils::options_matches(ms, target))
+}
+
+/// Calls `f(unit, unit_span)` for every standard dimension or percentage token in `tokens`,
+/// skipping `url(...)` and any function matching `ignore_functions`.
+pub fn for_each_value_token_unit<'a>(
+    tokens: &[ValueToken<'a>],
+    ignore_functions: &[crate::utils::OptionMatcher],
+    extend_closing_delims: bool,
+    mut f: impl FnMut(&'a str, Span),
+) {
+    let mut depth = 0usize;
+    let mut skip_from: Option<usize> = None;
+
+    for (i, token) in tokens.iter().enumerate() {
+        match token.kind {
+            ValueTokenKind::Function => {
+                depth += 1;
+                if skip_from.is_none() {
+                    let name = token
+                        .raw
+                        .strip_suffix('(')
+                        .unwrap_or(token.raw)
+                        .to_ascii_lowercase();
+                    if name == "url" || crate::utils::options_matches(ignore_functions, &name) {
+                        skip_from = Some(depth);
+                    }
+                }
+            }
+            ValueTokenKind::CloseParen => {
+                depth = depth.saturating_sub(1);
+                if skip_from.is_some_and(|from| depth < from) {
+                    skip_from = None;
+                }
+            }
+            _ if token.raw == "(" => {
+                depth += 1;
+            }
+            _ if skip_from.is_some() => {}
+            ValueTokenKind::Dimension { num_len } => {
+                if !crate::utils::is_standard_syntax_value(token.raw) {
+                    continue;
+                }
+                let mut end = token.span.end;
+                if extend_closing_delims {
+                    for next in &tokens[i + 1..] {
+                        if next.span.start != end || !matches!(next.raw, "}" | "]") {
+                            break;
+                        }
+                        end = next.span.end;
+                    }
+                }
+                f(
+                    &token.raw[num_len..],
+                    Span {
+                        start: token.span.start + num_len as u32,
+                        end,
+                    },
+                );
+            }
+            ValueTokenKind::Percentage => {
+                if !crate::utils::is_standard_syntax_value(token.raw) {
+                    continue;
+                }
+                f(
+                    "%",
+                    Span {
+                        start: token.span.end - 1,
+                        end: token.span.end,
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Parses a primary option object mapping property patterns to lowercase unit lists.
+#[must_use]
+pub fn parse_property_unit_entries(
+    primary: &serde_json::Value,
+) -> Option<Vec<(crate::utils::OptionMatcher, Vec<String>)>> {
+    let object = primary.as_object()?;
+    let mut entries = Vec::with_capacity(object.len());
+    for (key, value) in object {
+        let mut units = Vec::new();
+        match value {
+            serde_json::Value::String(s) => units.push(s.to_ascii_lowercase()),
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    let s = item.as_str()?;
+                    units.push(s.to_ascii_lowercase());
+                }
+            }
+            _ => return None,
+        }
+        entries.push((crate::utils::OptionMatcher::parse(key), units));
+    }
+    Some(entries)
+}
+
+/// Strips a trailing IE CSS hack suffix (`\0`, `\9`, etc.) from a unit slice.
+#[inline]
+#[must_use]
+fn strip_hack_unit(unit: &str) -> &str {
+    if let Some(backslash_pos) = unit.rfind('\\') {
+        let suffix = &unit[backslash_pos + 1..];
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            return &unit[..backslash_pos];
+        }
+    }
+    unit
+}
+
+/// Extends a dimension token span across a trailing IE CSS hack suffix (`\0`, `\9`, etc.).
+#[inline]
+#[must_use]
+fn extend_hack_span(source: &str, max_end: u32, span: Span) -> Span {
+    let bytes = source.as_bytes();
+    let end = span.end as usize;
+    let limit = max_end as usize;
+    if end + 1 < limit && bytes[end] == b'\\' && bytes[end + 1].is_ascii_digit() {
+        let mut new_end = end + 2;
+        while new_end < limit && bytes[new_end].is_ascii_digit() {
+            new_end += 1;
+        }
+        return Span {
+            start: span.start,
+            end: new_end as u32,
+        };
+    }
+    span
+}
+
+/// Calls `f(prop_name, configured_units, unit, token_span)` for every standard dimension or
+/// percentage token in `decl` when `decl`'s property matches an entry in `entries`.
+pub fn for_each_declaration_property_unit<'a>(
+    source: &'a str,
+    decl: &'a Declaration<'a>,
+    entries: &'a [(crate::utils::OptionMatcher, Vec<String>)],
+    ignore_inside_function: bool,
+    mut f: impl FnMut(&'a str, &'a [String], &'a str, Span),
+) {
+    let Some(prop) = crate::utils::ident_name(&decl.name) else {
+        return;
+    };
+    let Some(units) = entries
+        .iter()
+        .find_map(|(matcher, units)| matcher.is_match(prop).then_some(units.as_slice()))
+    else {
+        return;
+    };
+    let Some(value_span) = decl_value_span(source, decl) else {
+        return;
+    };
+    let tokens = tokenize_value(source, value_span);
+    let mut depth = 0usize;
+    let mut skip_from: Option<usize> = None;
+
+    for token in &tokens {
+        match token.kind {
+            ValueTokenKind::Function => {
+                depth += 1;
+                if skip_from.is_none() {
+                    let name = token.raw.strip_suffix('(').unwrap_or(token.raw);
+                    if name.eq_ignore_ascii_case("url") || ignore_inside_function {
+                        skip_from = Some(depth);
+                    }
+                }
+            }
+            _ if token.raw == "(" => {
+                depth += 1;
+                if skip_from.is_none() && ignore_inside_function {
+                    skip_from = Some(depth);
+                }
+            }
+            ValueTokenKind::CloseParen => {
+                depth = depth.saturating_sub(1);
+                if skip_from.is_some_and(|from| depth < from) {
+                    skip_from = None;
+                }
+            }
+            _ if skip_from.is_some() => {}
+            ValueTokenKind::Dimension { num_len } => {
+                let span = extend_hack_span(source, value_span.end, token.span);
+                let raw = &source[span.start as usize..span.end as usize];
+                if !crate::utils::is_standard_syntax_value(raw) {
+                    continue;
+                }
+                let unit = strip_hack_unit(&raw[num_len..]);
+                if !unit.is_empty() {
+                    f(prop, units, unit, span);
+                }
+            }
+            ValueTokenKind::Percentage => {
+                f(prop, units, "%", token.span);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

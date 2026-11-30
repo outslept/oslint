@@ -1,56 +1,18 @@
-use crate::{
-    context::LintContext,
-    rules::Rule,
-    utils::{
-        OptionMatcher, ValueTokenKind, at_rule_prelude_span, decl_value_span, ident_name,
-        is_unicode_range_descriptor, media_feature_groups, options_matches, parse_option_matchers,
-        tokenize_value,
-    },
-};
 use oxc_css_parser::{
     Span,
     ast::{AtRule, Declaration},
 };
 
-fn strings_lower(v: &serde_json::Value) -> Vec<String> {
-    match v {
-        serde_json::Value::String(s) => vec![s.to_ascii_lowercase()],
-        serde_json::Value::Array(a) => a
-            .iter()
-            .filter_map(|x| x.as_str().map(|s| s.to_ascii_lowercase()))
-            .collect(),
-        _ => vec![],
-    }
-}
-
-fn parse_ignore_map(
-    secondary: Option<&serde_json::Map<String, serde_json::Value>>,
-    key: &str,
-) -> Vec<(String, Vec<OptionMatcher>)> {
-    let Some(obj) = secondary
-        .and_then(|m| m.get(key))
-        .and_then(|v| v.as_object())
-    else {
-        return vec![];
-    };
-    let mut out = Vec::new();
-    for (unit, val) in obj {
-        let mut ms = Vec::new();
-        match val {
-            serde_json::Value::String(s) => ms.push(OptionMatcher::parse(s)),
-            serde_json::Value::Array(items) => {
-                for it in items {
-                    if let Some(s) = it.as_str() {
-                        ms.push(OptionMatcher::parse(s));
-                    }
-                }
-            }
-            _ => {}
-        }
-        out.push((unit.to_ascii_lowercase(), ms));
-    }
-    out
-}
+use crate::{
+    context::LintContext,
+    rules::Rule,
+    utils::{
+        OptionMatcher, at_rule_prelude_span, decl_value_span, for_each_value_token_unit,
+        ident_name, is_unicode_range_descriptor, media_feature_groups, parse_option_matchers,
+        parse_primary_strings_lower, parse_unit_ignore_map, tokenize_value,
+        unit_ignore_map_matches,
+    },
+};
 
 crate::define_stx_lint! {
     /// Disallows listed units in declaration values and media feature values.
@@ -77,31 +39,15 @@ impl UnitDisallowedList {
         secondary: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Self {
         Self {
-            disallowed: strings_lower(primary),
+            disallowed: parse_primary_strings_lower(primary),
             ignore_functions: parse_option_matchers(secondary, "ignoreFunctions"),
-            ignore_properties: parse_ignore_map(secondary, "ignoreProperties"),
-            ignore_media: parse_ignore_map(secondary, "ignoreMediaFeatureNames"),
+            ignore_properties: parse_unit_ignore_map(secondary, "ignoreProperties"),
+            ignore_media: parse_unit_ignore_map(secondary, "ignoreMediaFeatureNames"),
         }
     }
 
     fn is_disallowed(&self, unit: &str) -> bool {
         self.disallowed.iter().any(|u| u.eq_ignore_ascii_case(unit))
-    }
-
-    fn property_ignores(&self, unit: &str, prop: &str) -> bool {
-        let lower = unit.to_ascii_lowercase();
-        self.ignore_properties
-            .iter()
-            .filter(|(u, _)| *u == lower)
-            .any(|(_, ms)| options_matches(ms, prop))
-    }
-
-    fn media_ignores(&self, unit: &str, name: &str) -> bool {
-        let lower = unit.to_ascii_lowercase();
-        self.ignore_media
-            .iter()
-            .filter(|(u, _)| *u == lower)
-            .any(|(_, ms)| options_matches(ms, name))
     }
 
     fn check_tokens<'a>(
@@ -110,62 +56,19 @@ impl UnitDisallowedList {
         prop: &str,
         ctx: &mut LintContext<'a>,
     ) {
-        let mut depth = 0usize;
-        let mut skip_from: Option<usize> = None;
-        for token in tokens {
-            match token.kind {
-                ValueTokenKind::Function => {
-                    depth += 1;
-                    if skip_from.is_none() {
-                        let name = token
-                            .raw
-                            .strip_suffix('(')
-                            .unwrap_or(token.raw)
-                            .to_ascii_lowercase();
-                        if name == "url" || options_matches(&self.ignore_functions, &name) {
-                            skip_from = Some(depth);
-                        }
-                    }
-                }
-                ValueTokenKind::CloseParen => {
-                    depth = depth.saturating_sub(1);
-                    if skip_from.is_some_and(|f| depth < f) {
-                        skip_from = None;
-                    }
-                }
-                _ if token.raw == "(" => {
-                    depth += 1;
-                }
-                _ if skip_from.is_some() => {}
-                ValueTokenKind::Dimension { num_len } => {
-                    let unit = &token.raw[num_len..];
-                    if !self.is_disallowed(unit) || self.property_ignores(unit, prop) {
-                        continue;
-                    }
-                    ctx.report(
-                        self.name(),
-                        Span {
-                            start: token.span.start + num_len as u32,
-                            end: token.span.end,
-                        },
-                        format!("Disallowed unit \"{unit}\""),
-                    );
-                }
-                ValueTokenKind::Percentage
-                    if self.is_disallowed("%") && !self.property_ignores("%", prop) =>
+        for_each_value_token_unit(
+            tokens,
+            &self.ignore_functions,
+            /* extend_closing_delims */ false,
+            |unit, span| {
+                if !self.is_disallowed(unit)
+                    || unit_ignore_map_matches(&self.ignore_properties, unit, prop)
                 {
-                    ctx.report(
-                        self.name(),
-                        Span {
-                            start: token.span.end - 1,
-                            end: token.span.end,
-                        },
-                        "Disallowed unit \"%\"".to_string(),
-                    );
+                    return;
                 }
-                _ => {}
-            }
-        }
+                ctx.report(Self::NAME, span, format!("Disallowed unit \"{unit}\""));
+            },
+        );
     }
 
     fn check_media_prelude_span<'a>(&self, sp: Span, ctx: &mut LintContext<'a>) {
@@ -185,7 +88,9 @@ impl UnitDisallowedList {
                     continue;
                 };
                 let unit = &params[unit_start..end];
-                if !self.is_disallowed(unit) || self.media_ignores(unit, &name) {
+                if !self.is_disallowed(unit)
+                    || unit_ignore_map_matches(&self.ignore_media, unit, &name)
+                {
                     continue;
                 }
                 ctx.report(

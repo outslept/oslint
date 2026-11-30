@@ -1,55 +1,14 @@
+use oxc_css_parser::ast::{AtRule, Declaration};
+
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, ValueTokenKind, at_rule_prelude_span, decl_value_span, ident_name,
-        is_standard_syntax_value, options_matches, parse_option_matchers, tokenize_value,
+        OptionMatcher, at_rule_prelude_span, decl_value_span, for_each_value_token_unit,
+        ident_name, parse_option_matchers, parse_primary_strings_lower, parse_unit_ignore_map,
+        tokenize_value, unit_ignore_map_matches,
     },
 };
-use oxc_css_parser::{
-    Span,
-    ast::{AtRule, Declaration},
-};
-
-fn strings_lower(v: &serde_json::Value) -> Vec<String> {
-    match v {
-        serde_json::Value::String(s) => vec![s.to_ascii_lowercase()],
-        serde_json::Value::Array(a) => a
-            .iter()
-            .filter_map(|x| x.as_str().map(|s| s.to_ascii_lowercase()))
-            .collect(),
-        _ => vec![],
-    }
-}
-
-fn parse_ignore_map(
-    secondary: Option<&serde_json::Map<String, serde_json::Value>>,
-    key: &str,
-) -> Vec<(String, Vec<OptionMatcher>)> {
-    let Some(obj) = secondary
-        .and_then(|m| m.get(key))
-        .and_then(|v| v.as_object())
-    else {
-        return vec![];
-    };
-    let mut out = Vec::new();
-    for (unit, val) in obj {
-        let mut ms = Vec::new();
-        match val {
-            serde_json::Value::String(s) => ms.push(OptionMatcher::parse(s)),
-            serde_json::Value::Array(items) => {
-                for it in items {
-                    if let Some(s) = it.as_str() {
-                        ms.push(OptionMatcher::parse(s));
-                    }
-                }
-            }
-            _ => {}
-        }
-        out.push((unit.to_ascii_lowercase(), ms));
-    }
-    out
-}
 
 crate::define_stx_lint! {
     /// Allows only listed units in declaration values and `@media` queries.
@@ -74,18 +33,10 @@ impl UnitAllowedList {
         secondary: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Self {
         Self {
-            allowed: strings_lower(primary),
+            allowed: parse_primary_strings_lower(primary),
             ignore_functions: parse_option_matchers(secondary, "ignoreFunctions"),
-            ignore_properties: parse_ignore_map(secondary, "ignoreProperties"),
+            ignore_properties: parse_unit_ignore_map(secondary, "ignoreProperties"),
         }
-    }
-
-    fn property_ignores(&self, unit: &str, prop: &str) -> bool {
-        let lower = unit.to_ascii_lowercase();
-        self.ignore_properties
-            .iter()
-            .filter(|(u, _)| *u == lower)
-            .any(|(_, ms)| options_matches(ms, prop))
     }
 
     fn check_tokens<'a>(
@@ -94,100 +45,21 @@ impl UnitAllowedList {
         prop: Option<&str>,
         ctx: &mut LintContext<'a>,
     ) {
-        let mut depth = 0usize;
-        let mut skip_from: Option<usize> = None;
-        for (i, token) in tokens.iter().enumerate() {
-            match token.kind {
-                ValueTokenKind::Function => {
-                    depth += 1;
-                    if skip_from.is_none() {
-                        let name = token
-                            .raw
-                            .strip_suffix('(')
-                            .unwrap_or(token.raw)
-                            .to_ascii_lowercase();
-                        if name == "url" || options_matches(&self.ignore_functions, &name) {
-                            skip_from = Some(depth);
-                        }
-                    }
+        for_each_value_token_unit(
+            tokens,
+            &self.ignore_functions,
+            /* extend_closing_delims */ true,
+            |unit, span| {
+                if self.allowed.iter().any(|u| u.eq_ignore_ascii_case(unit)) {
+                    return;
                 }
-                ValueTokenKind::CloseParen => {
-                    depth = depth.saturating_sub(1);
-                    if skip_from.is_some_and(|f| depth < f) {
-                        skip_from = None;
-                    }
+                if let Some(p) = prop
+                    && unit_ignore_map_matches(&self.ignore_properties, unit, p)
+                {
+                    return;
                 }
-                _ if token.raw == "(" => {
-                    depth += 1;
-                }
-                _ if skip_from.is_some() => {}
-                ValueTokenKind::Dimension { num_len } => {
-                    if !is_standard_syntax_value(token.raw) {
-                        continue;
-                    }
-                    // postcss-value-parser words run on into adjacent closing braces, e.g. `2rem}`.
-                    let mut span = token.span;
-                    for next in &tokens[i + 1..] {
-                        if next.span.start != span.end || !matches!(next.raw, "}" | "]") {
-                            break;
-                        }
-                        span.end = next.span.end;
-                    }
-                    self.check_unit(&token.raw[num_len..], span, num_len, prop, ctx);
-                }
-                ValueTokenKind::Percentage => {
-                    if !is_standard_syntax_value(token.raw) {
-                        continue;
-                    }
-                    self.check_percent(token.span, prop, ctx);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn check_unit<'a>(
-        &self,
-        unit: &str,
-        span: Span,
-        num_len: usize,
-        prop: Option<&str>,
-        ctx: &mut LintContext<'a>,
-    ) {
-        if self.allowed.iter().any(|u| u.eq_ignore_ascii_case(unit)) {
-            return;
-        }
-        if let Some(p) = prop
-            && self.property_ignores(unit, p)
-        {
-            return;
-        }
-        ctx.report(
-            self.name(),
-            Span {
-                start: span.start + num_len as u32,
-                end: span.end,
+                ctx.report(Self::NAME, span, format!("Disallowed unit \"{unit}\""));
             },
-            format!("Disallowed unit \"{unit}\""),
-        );
-    }
-
-    fn check_percent<'a>(&self, span: Span, prop: Option<&str>, ctx: &mut LintContext<'a>) {
-        if self.allowed.iter().any(|u| u == "%") {
-            return;
-        }
-        if let Some(p) = prop
-            && self.property_ignores("%", p)
-        {
-            return;
-        }
-        ctx.report(
-            self.name(),
-            Span {
-                start: span.end - 1,
-                end: span.end,
-            },
-            "Disallowed unit \"%\"".to_string(),
         );
     }
 }
