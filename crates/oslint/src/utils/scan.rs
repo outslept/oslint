@@ -5,11 +5,15 @@
 //! span ends are exclusive. These are lexical scans, not CSS grammar validators.
 
 use crate::utils::{
-    is_valid_hex,
+    at_rule_prelude_span, decl_value_span, is_valid_hex,
     reference::{LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, in_set_ignore_case},
     text::{skip_comment, skip_quoted, trim_subslice},
 };
-use oxc_css_parser::{Span, token::Comment};
+use oxc_css_parser::{
+    Span,
+    ast::{AtRule, Declaration},
+    token::Comment,
+};
 
 #[inline]
 fn skip_comment_or_string(bytes: &[u8], i: usize, end: usize) -> Option<usize> {
@@ -2145,6 +2149,249 @@ pub fn for_each_declaration_url_scheme(
         };
         f(&scheme, span);
     });
+}
+
+/// Extracts a list of strings from a primary JSON string or array of strings option.
+#[must_use]
+pub fn parse_primary_strings(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Finds the byte range `(start, end)` of the attribute operator inside `(block_start, block_end)`.
+#[must_use]
+fn selector_attribute_operator(
+    selector: &str,
+    (start, end): (usize, usize),
+) -> Option<(usize, usize)> {
+    let block_raw = &selector[..end];
+    let bytes = block_raw.as_bytes();
+    let mut i = start;
+
+    while i < end {
+        match bytes[i] {
+            b'\\' => i = skip_escape(block_raw, i),
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
+            b'/' if i + 1 < end && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
+            b'~' | b'|' | b'^' | b'$' | b'*' if i + 1 < end && bytes[i + 1] == b'=' => {
+                return Some((i, i + 2));
+            }
+            b'=' => return Some((i, i + 1)),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Extracts the byte range `(start, end)` of the `qualifiedAttribute` name inside
+/// an attribute selector block `(block_start, block_end)`.
+#[must_use]
+fn selector_attribute_name(selector: &str, (start, end): (usize, usize)) -> Option<(usize, usize)> {
+    let block_raw = &selector[..end];
+    let bytes = block_raw.as_bytes();
+    let mut i = start;
+
+    while i < end {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else if i + 1 < end && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
+        } else {
+            break;
+        }
+    }
+
+    let name_start = i;
+    while i < end {
+        let b = bytes[i];
+        if b == b'\\' {
+            i = skip_escape(block_raw, i);
+            continue;
+        }
+        if b == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
+            break;
+        }
+        if b == b'*' && i == name_start && i + 1 < end && bytes[i + 1] == b'|' {
+            i += 2;
+            continue;
+        }
+        if b == b'|' {
+            if i + 1 < end && bytes[i + 1] == b'=' {
+                break;
+            }
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_whitespace() || matches!(b, b'~' | b'^' | b'$' | b'*' | b'=') {
+            break;
+        }
+        i += 1;
+    }
+
+    (i > name_start).then_some((name_start, i))
+}
+
+/// Calls `f(operator, span)` for every attribute selector operator in a standard CSS selector.
+pub fn for_each_selector_attribute_operator(
+    selector_raw: &str,
+    selector_start: u32,
+    mut f: impl FnMut(&str, Span),
+) {
+    if selector_raw.trim_end().ends_with(':')
+        || !crate::utils::syntax::is_standard_syntax_selector(selector_raw)
+    {
+        return;
+    }
+    for block in crate::utils::syntax::selector_attribute_blocks(selector_raw) {
+        if let Some((start, end)) = selector_attribute_operator(selector_raw, block) {
+            f(
+                &selector_raw[start..end],
+                Span {
+                    start: selector_start + start as u32,
+                    end: selector_start + end as u32,
+                },
+            );
+        }
+    }
+}
+
+/// Calls `f(name, span)` for every attribute selector name in a standard CSS selector.
+pub fn for_each_selector_attribute_name(
+    selector_raw: &str,
+    selector_start: u32,
+    mut f: impl FnMut(&str, Span),
+) {
+    if selector_raw.trim_end().ends_with(':')
+        || !crate::utils::syntax::is_standard_syntax_selector(selector_raw)
+    {
+        return;
+    }
+    for block in crate::utils::syntax::selector_attribute_blocks(selector_raw) {
+        if let Some((start, end)) = selector_attribute_name(selector_raw, block) {
+            f(
+                &selector_raw[start..end],
+                Span {
+                    start: selector_start + start as u32,
+                    end: selector_start + end as u32,
+                },
+            );
+        }
+    }
+}
+
+/// Calls `f(feature_name, span)` for every media feature name in an `@media` at-rule,
+/// including features nested inside parenthesized media conditions `((a) and (b))`.
+pub fn for_each_at_rule_media_feature_name<'a>(
+    source: &'a str,
+    at_rule: &AtRule<'_>,
+    mut f: impl FnMut(&'a str, Span),
+) {
+    if !at_rule.name.name.eq_ignore_ascii_case("media") {
+        return;
+    }
+    let Some(prelude) = at_rule_prelude_span(source, at_rule) else {
+        return;
+    };
+    let params = &source[prelude.start as usize..prelude.end as usize];
+    let tokens = tokenize_value(
+        params,
+        Span {
+            start: 0,
+            end: params.len() as u32,
+        },
+    );
+    let mut stack: Vec<(usize, bool, bool)> = Vec::new();
+    let mut leaf_groups: Vec<(usize, usize)> = Vec::new();
+    let mut had_nested = false;
+
+    for tok in &tokens {
+        match tok.kind {
+            ValueTokenKind::Function => stack.push((tok.span.start as usize, false, false)),
+            ValueTokenKind::Other if tok.raw == "(" => {
+                if let Some(parent) = stack.last_mut()
+                    && parent.1
+                {
+                    parent.2 = true;
+                    had_nested = true;
+                }
+                stack.push((tok.span.start as usize, true, false));
+            }
+            ValueTokenKind::CloseParen => {
+                if let Some((open_byte, is_plain, has_child_plain)) = stack.pop()
+                    && is_plain
+                    && !has_child_plain
+                {
+                    leaf_groups.push((open_byte, tok.span.end as usize));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !had_nested {
+        for (start, end) in crate::utils::syntax::media_feature_names(params) {
+            f(
+                &params[start..end],
+                Span {
+                    start: prelude.start + start as u32,
+                    end: prelude.start + end as u32,
+                },
+            );
+        }
+        return;
+    }
+
+    for (g_start, g_end) in leaf_groups {
+        for (s, e) in crate::utils::syntax::media_feature_names(&params[g_start..g_end]) {
+            let start = g_start + s;
+            let end = g_start + e;
+            f(
+                &params[start..end],
+                Span {
+                    start: prelude.start + start as u32,
+                    end: prelude.start + end as u32,
+                },
+            );
+        }
+    }
+}
+
+/// Calls `f(function_name, name_span)` for every standard-syntax function call in `decl`'s value.
+pub fn for_each_declaration_function<'a>(
+    source: &'a str,
+    decl: &Declaration<'_>,
+    mut f: impl FnMut(&'a str, Span),
+) {
+    let Some(value_span) = decl_value_span(source, decl) else {
+        return;
+    };
+    if !source[value_span.start as usize..value_span.end as usize].contains('(') {
+        return;
+    }
+    for token in tokenize_value(source, value_span) {
+        if token.kind != ValueTokenKind::Function {
+            continue;
+        }
+        let name = token.raw.strip_suffix('(').unwrap_or(token.raw);
+        if name.is_empty()
+            || name.starts_with("#{")
+            || name.starts_with("${")
+            || name.starts_with('`')
+        {
+            continue;
+        }
+        let span = Span {
+            start: token.span.start,
+            end: token.span.start + name.len() as u32,
+        };
+        f(name, span);
+    }
 }
 
 #[cfg(test)]

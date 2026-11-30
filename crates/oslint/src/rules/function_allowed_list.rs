@@ -1,35 +1,13 @@
 //! Specifies a list of allowed CSS functions (`function-allowed-list`).
-//!
 
-//!
-//! # Checked Constructs
-//!
-//! 1. **Declaration value function calls**: Inspects every function token in
-//!    declaration values (including nested function calls such as
-//!    `color(rgb(0, 0, 0) lightness(50%))`) and reports any function whose name
-//!    does not match the configured allowlist.
-//! 2. **Non-standard syntax ignored**: Parenthesized expressions without a
-//!    function name (such as Sass lists `(value, value2)`), preprocessor
-//!    interpolated function names (`#{func}(...)`, `${func}(...)`), template
-//!    literals (`` `func`(...) ``), strings, and comments are ignored, matching
-//!    Stylelint's `isStandardSyntaxFunction`.
-//! 3. **Property fallbacks (`exceptWithoutPropertyFallback`)**: When an allowed
-//!    function also matches `exceptWithoutPropertyFallback`, it is permitted
-//!    only if an earlier declaration in the same block defines the same
-//!    standard CSS property (matched ASCII case-insensitively). Custom
-//!    properties (`--*`) are never considered valid fallbacks.
-
-use oxc_css_parser::{
-    Span,
-    ast::{Declaration, Statement},
-};
+use oxc_css_parser::ast::{Declaration, Statement};
 
 use crate::{
     context::{AstParent, LintContext},
     rules::Rule,
     utils::{
-        OptionMatcher, ValueTokenKind, decl_value_span, ident_name, is_custom_property,
-        options_matches, parse_option_matchers, parse_primary_option_matchers, tokenize_value,
+        OptionMatcher, for_each_declaration_function, ident_name, is_custom_property,
+        options_matches, parse_option_matchers, parse_primary_option_matchers,
     },
 };
 
@@ -91,50 +69,19 @@ impl Rule for FunctionAllowedList {
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let Some(value_span) = decl_value_span(ctx.source, decl) else {
-            return;
-        };
-        if !ctx.slice(value_span).contains('(') {
-            return;
-        }
-
         let mut has_fallback = None;
-
-        for token in tokenize_value(ctx.source, value_span) {
-            if token.kind != ValueTokenKind::Function {
-                continue;
-            }
-
-            let name = token.raw.strip_suffix('(').unwrap_or(token.raw);
-            if !is_standard_syntax_function(name) {
-                continue;
-            }
-
+        for_each_declaration_function(ctx.source, decl, |name, span| {
             if options_matches(&self.allowed, name) {
                 if !options_matches(&self.except_without_property_fallback, name) {
-                    continue;
+                    return;
                 }
-
                 if *has_fallback.get_or_insert_with(|| has_prev_property_declaration(decl, ctx)) {
-                    continue;
+                    return;
                 }
             }
-
-            let span = Span {
-                start: token.span.start,
-                end: token.span.start + name.len() as u32,
-            };
-            ctx.report(self.name(), span, rejected_message(name));
-        }
+            ctx.report(Self::NAME, span, rejected_message(name));
+        });
     }
-}
-
-/// Returns `true` if `name` represents a standard CSS function identifier,
-/// matching Stylelint's `isStandardSyntaxFunction`.
-#[inline]
-#[must_use]
-fn is_standard_syntax_function(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with("#{") && !name.starts_with("${") && !name.starts_with('`')
 }
 
 /// Returns `true` if `decl` is for a standard (non-custom) CSS property and an
@@ -148,7 +95,6 @@ fn has_prev_property_declaration(decl: &Declaration<'_>, ctx: &LintContext<'_>) 
     if is_custom_property(prop) {
         return false;
     }
-
     let statements = ctx.ancestors.iter().rev().find_map(|parent| match parent {
         AstParent::QualifiedRule(rule) => Some(&rule.block.statements),
         AstParent::AtRule(at_rule) => at_rule.block.as_ref().map(|block| &block.statements),
@@ -157,7 +103,6 @@ fn has_prev_property_declaration(decl: &Declaration<'_>, ctx: &LintContext<'_>) 
     let Some(statements) = statements else {
         return false;
     };
-
     statements
         .iter()
         .take_while(|statement| {

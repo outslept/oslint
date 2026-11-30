@@ -1,27 +1,13 @@
 //! Specifies a list of disallowed CSS functions (`function-disallowed-list`).
-//!
 
-//!
-//! # Checked Constructs
-//!
-//! 1. **Declaration value function calls**: Walks all function tokens in
-//!    declaration values (including nested calls such as
-//!    `color(rgba(0, 0, 0, 0) lightness(50%))`) and reports any function whose
-//!    name matches the configured disallow list.
-//! 2. **Non-standard syntax ignored**: Parenthesized expressions without a
-//!    function name (such as Sass lists `(value, value2)`), preprocessor
-//!    interpolated function names (`#{func}(...)`, `${func}(...)`), template
-//!    literals (`` `func`(...) ``), strings, and comments are ignored, matching
-//!    Stylelint's `isStandardSyntaxFunction`.
-
-use oxc_css_parser::{Span, ast::Declaration};
+use oxc_css_parser::ast::Declaration;
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, ValueTokenKind, decl_value_span, options_matches,
-        parse_primary_option_matchers, tokenize_value,
+        OptionMatcher, for_each_declaration_function, options_matches,
+        parse_primary_option_matchers,
     },
 };
 
@@ -70,41 +56,12 @@ impl Rule for FunctionDisallowedList {
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let Some(value_span) = decl_value_span(ctx.source, decl) else {
-            return;
-        };
-        if !ctx.slice(value_span).contains('(') {
-            return;
-        }
-
-        for token in tokenize_value(ctx.source, value_span) {
-            if token.kind != ValueTokenKind::Function {
-                continue;
+        for_each_declaration_function(ctx.source, decl, |name, span| {
+            if options_matches(&self.disallowed, name) {
+                ctx.report(Self::NAME, span, rejected_message(name));
             }
-
-            let name = token.raw.strip_suffix('(').unwrap_or(token.raw);
-            if !is_standard_syntax_function(name) {
-                continue;
-            }
-            if !options_matches(&self.disallowed, name) {
-                continue;
-            }
-
-            let span = Span {
-                start: token.span.start,
-                end: token.span.start + name.len() as u32,
-            };
-            ctx.report(self.name(), span, rejected_message(name));
-        }
+        });
     }
-}
-
-/// Returns `true` if `name` represents a standard CSS function identifier,
-/// matching Stylelint's `isStandardSyntaxFunction`.
-#[inline]
-#[must_use]
-fn is_standard_syntax_function(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with("#{") && !name.starts_with("${") && !name.starts_with('`')
 }
 
 #[cfg(test)]

@@ -1,27 +1,13 @@
 //! Specifies a list of disallowed media feature names (`media-feature-name-disallowed-list`).
-//!
 
-//! # Checked Constructs
-//! 1. **`@media` preludes**:
-//!    Inspects all media feature names inside `@media` (case-insensitive) at-rule
-//!    preludes, including standard `(feature: value)` expressions, boolean `(feature)`
-//!    contexts, and Media Queries Level 4 range syntax (`(20em < feature <= 50em)`).
-//! 2. **Ignored constructs**:
-//!    - Custom media queries starting with `--` (e.g., `@media (--wide-viewport)`),
-//!      even if listed in the primary option (`isCustomMediaQuery`).
-//!    - CSS comments inside `@media` preludes.
-//!    - Function tokens such as `and(max-width: 640px)` (missing whitespace after `and`).
-//!    - Non-standard preprocessor media feature expressions using SCSS/Less variables,
-//!      string concatenation, or interpolations (`$feature`, `#{$feature}`, `@feature`).
-
-use oxc_css_parser::{Span, ast::AtRule};
+use oxc_css_parser::ast::AtRule;
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, ValueTokenKind, at_rule_prelude_span, media_feature_names, options_matches,
-        parse_primary_option_matchers, tokenize_value,
+        OptionMatcher, for_each_at_rule_media_feature_name, options_matches,
+        parse_primary_option_matchers,
     },
 };
 
@@ -36,6 +22,7 @@ crate::define_stx_lint! {
     /// With `["max-width"]`, `@media (max-width: 50em) {}` is reported and
     /// `@media (min-width: 50em) {}` passes.
     "media-feature-name-disallowed-list", restriction;
+
     #[derive(Debug, Default)]
     pub struct MediaFeatureNameDisallowedList {
         /// Configured matchers for disallowed media feature names.
@@ -60,81 +47,17 @@ pub fn rejected_message(name: &str) -> String {
     format!("Disallowed media feature name \"{name}\"")
 }
 
-/// Collects media feature name byte ranges `(start, end)` within `params`,
-/// including features nested inside parenthesized media conditions `((a) and (b))`.
-fn collect_feature_names(params: &str) -> Vec<(usize, usize)> {
-    let tokens = tokenize_value(
-        params,
-        Span {
-            start: 0,
-            end: params.len() as u32,
-        },
-    );
-    let mut stack: Vec<(usize, bool, bool)> = Vec::new();
-    let mut leaf_groups: Vec<(usize, usize)> = Vec::new();
-    let mut had_nested = false;
-    for tok in &tokens {
-        match tok.kind {
-            ValueTokenKind::Function => stack.push((tok.span.start as usize, false, false)),
-            ValueTokenKind::Other if tok.raw == "(" => {
-                if let Some(parent) = stack.last_mut()
-                    && parent.1
-                {
-                    parent.2 = true;
-                    had_nested = true;
-                }
-                stack.push((tok.span.start as usize, true, false));
-            }
-            ValueTokenKind::CloseParen => {
-                if let Some((open_byte, is_plain, has_child_plain)) = stack.pop()
-                    && is_plain
-                    && !has_child_plain
-                {
-                    leaf_groups.push((open_byte, tok.span.end as usize));
-                }
-            }
-            _ => {}
-        }
-    }
-    if !had_nested {
-        return media_feature_names(params);
-    }
-    let mut out = Vec::new();
-    for (g_start, g_end) in leaf_groups {
-        for (s, e) in media_feature_names(&params[g_start..g_end]) {
-            out.push((g_start + s, g_start + e));
-        }
-    }
-    out
-}
-
 impl Rule for MediaFeatureNameDisallowedList {
     fn name(&self) -> &'static str {
         Self::NAME
     }
 
     fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
-        if !at_rule.name.name.eq_ignore_ascii_case("media") {
-            return;
-        }
-        let Some(prelude) = at_rule_prelude_span(ctx.source, at_rule) else {
-            return;
-        };
-        let params = ctx.slice(prelude);
-        for (start, end) in collect_feature_names(params) {
-            let name = &params[start..end];
-            if !options_matches(&self.disallowed, name) {
-                continue;
+        for_each_at_rule_media_feature_name(ctx.source, at_rule, |name, span| {
+            if options_matches(&self.disallowed, name) {
+                ctx.report(Self::NAME, span, rejected_message(name));
             }
-            ctx.report(
-                self.name(),
-                Span {
-                    start: prelude.start + start as u32,
-                    end: prelude.start + end as u32,
-                },
-                rejected_message(name),
-            );
-        }
+        });
     }
 }
 

@@ -1,101 +1,20 @@
 //! Disallows specified attribute names in attribute selectors (`selector-attribute-name-disallowed-list`).
-//!
-//! # Checked Constructs
-//!
-//! 1. **Attribute selectors in standard CSS rules**: Inspects every attribute
-//!    selector (`[...]`) inside standard style rules (`isStandardSyntaxRule`)
-//!    and checks its `qualifiedAttribute` name (including any namespace prefix
-//!    such as `xml|lang`) against the configured disallowed patterns.
-//! 2. **Non-standard syntax exclusions**: Skips rules with non-standard
-//!    preprocessor selectors (such as SCSS `%placeholder` selectors,
-//!    interpolations `#{...}` / `@{...}`, and Less mixin definitions).
+
+use oxc_css_parser::ast::QualifiedRule;
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, is_standard_syntax_selector, options_matches, parse_primary_option_matchers,
-        selector_attribute_blocks,
+        OptionMatcher, for_each_selector_attribute_name, options_matches,
+        parse_primary_option_matchers,
     },
 };
-use oxc_css_parser::{Span, ast::QualifiedRule};
 
 /// Formats the diagnostic message when a disallowed attribute name is used.
 #[must_use]
 pub fn rejected_message(name: &str) -> String {
     format!("Disallowed name \"{name}\"")
-}
-
-/// Advances `idx` past a backslash escape sequence in `s`.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
-
-/// Extracts the byte range `(start, end)` of the `qualifiedAttribute` name inside
-/// an attribute selector block `(block_start, block_end)`.
-fn attribute_name(selector: &str, (start, end): (usize, usize)) -> Option<(usize, usize)> {
-    let bytes = selector.as_bytes();
-    let mut i = start;
-
-    // Skip leading whitespace and comments inside `[`
-    while i < end {
-        if bytes[i].is_ascii_whitespace() {
-            i += 1;
-        } else if i + 1 < end && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = if i + 1 < end { i + 2 } else { end };
-        } else {
-            break;
-        }
-    }
-
-    let name_start = i;
-    while i < end {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(selector, i).min(end);
-            continue;
-        }
-        // Stop at comment start `/*`
-        if b == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
-            break;
-        }
-        // Allow universal namespace prefix `*|` at the start of the qualified attribute
-        if b == b'*' && i == name_start && i + 1 < end && bytes[i + 1] == b'|' {
-            i += 2;
-            continue;
-        }
-        // Allow namespace separator `|` unless it is the `|=` operator
-        if b == b'|' {
-            if i + 1 < end && bytes[i + 1] == b'=' {
-                break;
-            }
-            i += 1;
-            continue;
-        }
-        if b.is_ascii_whitespace() || matches!(b, b'~' | b'^' | b'$' | b'*' | b'=') {
-            break;
-        }
-        i += 1;
-    }
-
-    if i == name_start {
-        None
-    } else {
-        Some((name_start, i.min(end)))
-    }
 }
 
 crate::define_stx_lint! {
@@ -122,32 +41,6 @@ impl SelectorAttributeNameDisallowedList {
             disallowed: parse_primary_option_matchers(primary),
         }
     }
-
-    /// Checks all attribute selectors within `selector_span`.
-    fn check_selector_span(&self, selector_span: Span, ctx: &mut LintContext<'_>) {
-        let raw = ctx.slice(selector_span);
-        if raw.trim_end().ends_with(':') || !is_standard_syntax_selector(raw) {
-            return;
-        }
-
-        for block in selector_attribute_blocks(raw) {
-            let Some((start, end)) = attribute_name(raw, block) else {
-                continue;
-            };
-            let name = &raw[start..end];
-            if !options_matches(&self.disallowed, name) {
-                continue;
-            }
-            ctx.report(
-                self.name(),
-                Span {
-                    start: selector_span.start + start as u32,
-                    end: selector_span.start + end as u32,
-                },
-                rejected_message(name),
-            );
-        }
-    }
 }
 
 impl Rule for SelectorAttributeNameDisallowedList {
@@ -156,7 +49,12 @@ impl Rule for SelectorAttributeNameDisallowedList {
     }
 
     fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
-        self.check_selector_span(rule.selector.span, ctx);
+        let raw = ctx.slice(rule.selector.span);
+        for_each_selector_attribute_name(raw, rule.selector.span.start, |name, span| {
+            if options_matches(&self.disallowed, name) {
+                ctx.report(Self::NAME, span, rejected_message(name));
+            }
+        });
     }
 }
 
