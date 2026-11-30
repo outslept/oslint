@@ -1,7 +1,18 @@
-//! Port of Stylelint's `assignDisabledRanges` + `isDisabledOnLine`.
+//! Port of Stylelint's `assignDisabledRanges` + `isDisabledOnLine`, extended with
+//! custom `configurationComment`, usage tracking, and `report*Disables` diagnostics.
 
-use crate::{line_index::LineIndex, utils::is_configuration_comment};
-use oxc_css_parser::token::{Comment, CommentKind};
+use std::{cell::Cell, collections::HashSet};
+
+use oxc_css_parser::{
+    Span,
+    token::{Comment, CommentKind},
+};
+
+use crate::{
+    config::DisableReportSetting,
+    diagnostic::{Diagnostic, Severity},
+    line_index::LineIndex,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Range {
@@ -9,28 +20,104 @@ struct Range {
     end: Option<usize>,
 }
 
+/// Command kind of a parsed disable comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisableCommand {
+    Disable,
+    DisableLine,
+    DisableNextLine,
+}
+
+impl DisableCommand {
+    /// Returns the Stylelint command suffix.
+    #[inline]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disable => "disable",
+            Self::DisableLine => "disable-line",
+            Self::DisableNextLine => "disable-next-line",
+        }
+    }
+}
+
+/// Metadata for a single rule (or `all`) entry inside a disable comment.
+#[derive(Debug, Clone)]
+pub struct DisableDirectiveEntry {
+    /// Byte span of the comment that introduced this directive.
+    pub span: Span,
+    /// Directive command kind.
+    pub command: DisableCommand,
+    /// Scoped rule name, or `None` when the directive applies to `all` rules.
+    pub rule: Option<String>,
+    /// 1-based starting line where suppression begins.
+    pub start_line: usize,
+    /// 1-based ending line where suppression ends (`None` until closed or EOF).
+    pub end_line: Cell<Option<usize>>,
+    /// Whether the comment included a non-empty `-- description`.
+    pub has_description: bool,
+    /// Set to `true` when at least one diagnostic is suppressed by this directive.
+    pub used: Cell<bool>,
+}
+
+/// Configuration for reporting disable-comment violations (`report*Disables`).
+#[derive(Debug, Clone)]
+pub struct DisableReportConfig<'a> {
+    pub needless: Option<&'a DisableReportSetting>,
+    pub invalid_scope: Option<&'a DisableReportSetting>,
+    pub descriptionless: Option<&'a DisableReportSetting>,
+    pub unscoped: Option<&'a DisableReportSetting>,
+    /// Set of rule names enabled in the current configuration (used by `reportInvalidScopeDisables`).
+    pub enabled_rules: &'a HashSet<String>,
+    /// Set of rule names that have `reportDisables: true` in their secondary options.
+    pub report_disables_rules: &'a HashSet<String>,
+}
+
 /// Disabled ranges keyed by rule name; `None` is the `all` entry and is always first.
 #[derive(Debug, Default)]
 pub struct DisableDirectives {
     ranges: Vec<(Option<String>, Vec<Range>)>,
+    directives: Vec<DisableDirectiveEntry>,
+    ignore_disables: bool,
 }
 
 impl DisableDirectives {
+    /// Parses disable directives using the default `"stylelint"` / `"oslint"` comment prefixes.
+    #[must_use]
     pub fn parse(comments: &[Comment<'_>], source: &str, line_index: &LineIndex) -> Self {
+        Self::parse_with_options(comments, source, line_index, None, false)
+    }
+
+    /// Parses disable directives with an optional custom `configurationComment` prefix
+    /// and `ignoreDisables` flag.
+    #[must_use]
+    pub fn parse_with_options(
+        comments: &[Comment<'_>],
+        source: &str,
+        line_index: &LineIndex,
+        configuration_comment: Option<&str>,
+        ignore_disables: bool,
+    ) -> Self {
         let mut this = Self {
             ranges: vec![(None, Vec::new())],
+            directives: Vec::new(),
+            ignore_disables,
         };
+        let custom_prefix = configuration_comment.filter(|s| !s.is_empty());
         let line = |offset: u32| line_index.line_col(source, offset).0;
         let mut i = 0;
+
         while i < comments.len() {
             let c = &comments[i];
             let mut text = c.content.trim().to_string();
             let start_line = line(c.span.start);
             let mut end_line = line(c.span.end.saturating_sub(1));
+            let mut span = c.span;
             i += 1;
+
             // Merge a `//` directive with the following `//` lines of its multi-line description.
             if c.kind == CommentKind::Line
-                && is_configuration_comment(&text)
+                && is_config_comment_with_prefix(&text, custom_prefix)
                 && let Some(next) = comments.get(i)
                 && next.kind == CommentKind::Line
                 && adjacent(source, c, next)
@@ -40,7 +127,7 @@ impl DisableDirectives {
                 while let Some(cur) = comments.get(i) {
                     let cur_line = line(cur.span.end.saturating_sub(1));
                     if cur.kind != CommentKind::Line
-                        || is_configuration_comment(cur.content)
+                        || is_config_comment_with_prefix(cur.content.trim(), custom_prefix)
                         || !adjacent(source, prev, cur)
                         || cur_line != end_line + 1
                     {
@@ -49,34 +136,103 @@ impl DisableDirectives {
                     text.push('\n');
                     text.push_str(cur.content.trim());
                     end_line = cur_line;
+                    span.end = cur.span.end;
                     prev = cur;
                     i += 1;
                 }
             }
-            this.check_comment(&text, start_line, end_line);
+            this.check_comment(&text, span, start_line, end_line, custom_prefix);
         }
         this
     }
 
-    fn check_comment(&mut self, text: &str, start_line: usize, end_line: usize) {
-        let Some((command, rules)) = split_command(text) else {
+    fn check_comment(
+        &mut self,
+        text: &str,
+        span: Span,
+        start_line: usize,
+        end_line: usize,
+        custom_prefix: Option<&str>,
+    ) {
+        let Some((command, rest)) = split_command_with_prefix(text, custom_prefix) else {
             return;
         };
-        let rules = rule_list(rules);
+        let has_description = rest
+            .split_once("--")
+            .is_some_and(|(_, desc)| !desc.trim().is_empty());
+        let rules = rule_list(rest);
+
         match command {
-            "disable-line" => rules
-                .into_iter()
-                .for_each(|r| self.disable_line(start_line, r)),
-            "disable-next-line" => rules
-                .into_iter()
-                .for_each(|r| self.disable_line(end_line + 1, r)),
-            "disable" => rules.into_iter().for_each(|r| self.disable(start_line, r)),
-            _ => rules.into_iter().for_each(|r| self.enable(end_line, r)),
+            "disable-line" => {
+                for r in rules {
+                    self.record_directive(
+                        span,
+                        DisableCommand::DisableLine,
+                        r,
+                        start_line,
+                        Some(start_line),
+                        has_description,
+                    );
+                    self.disable_line(start_line, r);
+                }
+            }
+            "disable-next-line" => {
+                let target_line = end_line + 1;
+                for r in rules {
+                    self.record_directive(
+                        span,
+                        DisableCommand::DisableNextLine,
+                        r,
+                        target_line,
+                        Some(target_line),
+                        has_description,
+                    );
+                    self.disable_line(target_line, r);
+                }
+            }
+            "disable" => {
+                for r in rules {
+                    self.record_directive(
+                        span,
+                        DisableCommand::Disable,
+                        r,
+                        start_line,
+                        None,
+                        has_description,
+                    );
+                    self.disable(start_line, r);
+                }
+            }
+            _ => {
+                for r in rules {
+                    self.enable(end_line, r);
+                }
+            }
         }
     }
 
+    fn record_directive(
+        &mut self,
+        span: Span,
+        command: DisableCommand,
+        rule: Option<&str>,
+        start_line: usize,
+        end_line: Option<usize>,
+        has_description: bool,
+    ) {
+        self.directives.push(DisableDirectiveEntry {
+            span,
+            command,
+            rule: rule.map(str::to_owned),
+            start_line,
+            end_line: Cell::new(end_line),
+            has_description,
+            used: Cell::new(false),
+        });
+    }
+
     // shortcut: Stylelint throws on invalid sequences ("already disabled", "not disabled");
-    // STX ignores the offending command. Report it once disable-reporting is implemented.
+    // STX ignores the offending command.
     fn disable_line(&mut self, line: usize, rule: Option<&str>) {
         if self.is_disabled(None) {
             return;
@@ -127,6 +283,11 @@ impl DisableDirectives {
                     last.end = Some(line);
                 }
             }
+            for entry in self.directives.iter().rev() {
+                if entry.command == DisableCommand::Disable && entry.end_line.get().is_none() {
+                    entry.end_line.set(Some(line));
+                }
+            }
             return;
         };
         if self.is_disabled(None) && self.position(name).is_none() {
@@ -137,6 +298,15 @@ impl DisableDirectives {
         }
         if let Some(last) = self.entry(name).last_mut() {
             last.end = Some(line);
+        }
+        for entry in self.directives.iter().rev() {
+            if entry.command == DisableCommand::Disable
+                && entry.end_line.get().is_none()
+                && (entry.rule.as_deref() == Some(name) || entry.rule.is_none())
+            {
+                entry.end_line.set(Some(line));
+                break;
+            }
         }
     }
 
@@ -164,13 +334,124 @@ impl DisableDirectives {
         ranges.is_some_and(|r| last_open(r))
     }
 
+    /// Returns `true` if `rule_name` is suppressed at 1-based `line`, marking matching
+    /// directive entries as used.
     pub fn is_suppressed(&self, rule_name: &str, line: usize) -> bool {
+        if self.ignore_disables {
+            return false;
+        }
         let ranges = self
             .position(rule_name)
             .map_or(&self.ranges[0].1, |i| &self.ranges[i].1);
-        ranges
+        let suppressed = ranges
             .iter()
-            .any(|r| r.start <= line && r.end.is_none_or(|end| end >= line))
+            .any(|r| r.start <= line && r.end.is_none_or(|end| end >= line));
+
+        if suppressed {
+            for entry in &self.directives {
+                let matches_rule = entry.rule.is_none() || entry.rule.as_deref() == Some(rule_name);
+                let in_line_range =
+                    entry.start_line <= line && entry.end_line.get().is_none_or(|end| end >= line);
+                if matches_rule && in_line_range {
+                    entry.used.set(true);
+                }
+            }
+        }
+
+        suppressed
+    }
+
+    /// Returns all parsed disable directive entries in source order.
+    #[inline]
+    #[must_use]
+    pub fn directives(&self) -> &[DisableDirectiveEntry] {
+        &self.directives
+    }
+
+    /// Evaluates Stylelint's `reportNeedlessDisables`, `reportInvalidScopeDisables`,
+    /// `reportDescriptionlessDisables`, `reportUnscopedDisables`, and per-rule `reportDisables`.
+    #[must_use]
+    pub fn collect_disable_diagnostics(
+        &self,
+        report_cfg: &DisableReportConfig<'_>,
+    ) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+
+        for entry in &self.directives {
+            let rule_key = entry.rule.as_deref().unwrap_or("all");
+
+            // 1. Per-rule `reportDisables: true`
+            if let Some(rule_name) = entry.rule.as_deref()
+                && report_cfg.report_disables_rules.contains(rule_name)
+            {
+                out.push(Diagnostic {
+                    rule: "--report-disables",
+                    severity: Severity::Error,
+                    span: entry.span,
+                    message: format!("Rule \"{rule_name}\" may not be disabled"),
+                    fix: None,
+                });
+            }
+
+            // 2. `reportUnscopedDisables`
+            if entry.rule.is_none()
+                && let Some(setting) = report_cfg.unscoped
+                && setting.should_report_rule("all")
+            {
+                out.push(Diagnostic {
+                    rule: "--report-unscoped-disables",
+                    severity: setting.severity,
+                    span: entry.span,
+                    message: "Configuration comment must be scoped to a rule".to_string(),
+                    fix: None,
+                });
+            }
+
+            // 3. `reportDescriptionlessDisables`
+            if !entry.has_description
+                && let Some(setting) = report_cfg.descriptionless
+                && setting.should_report_rule(rule_key)
+            {
+                out.push(Diagnostic {
+                    rule: "--report-descriptionless-disables",
+                    severity: setting.severity,
+                    span: entry.span,
+                    message: format!("Disable for \"{rule_key}\" is missing a description"),
+                    fix: None,
+                });
+            }
+
+            // 4. `reportInvalidScopeDisables`
+            if let Some(rule_name) = entry.rule.as_deref()
+                && let Some(setting) = report_cfg.invalid_scope
+                && setting.should_report_rule(rule_name)
+                && !report_cfg.enabled_rules.contains(rule_name)
+            {
+                out.push(Diagnostic {
+                    rule: "--report-invalid-scope-disables",
+                    severity: setting.severity,
+                    span: entry.span,
+                    message: format!("Rule \"{rule_name}\" isn't enabled"),
+                    fix: None,
+                });
+            }
+
+            // 5. `reportNeedlessDisables`
+            if !entry.used.get()
+                && let Some(setting) = report_cfg.needless
+                && setting.should_report_rule(rule_key)
+            {
+                out.push(Diagnostic {
+                    rule: "--report-needless-disables",
+                    severity: setting.severity,
+                    span: entry.span,
+                    message: format!("Needless disable for \"{rule_key}\""),
+                    fix: None,
+                });
+            }
+        }
+
+        out
     }
 }
 
@@ -184,10 +465,20 @@ fn adjacent(source: &str, a: &Comment<'_>, b: &Comment<'_>) -> bool {
         .is_some_and(|gap| gap.trim().is_empty())
 }
 
-fn split_command(text: &str) -> Option<(&'static str, &str)> {
-    let rest = text
-        .strip_prefix("stylelint-")
-        .or_else(|| text.strip_prefix("oslint-"))?;
+fn is_config_comment_with_prefix(text: &str, custom_prefix: Option<&str>) -> bool {
+    split_command_with_prefix(text, custom_prefix).is_some()
+}
+
+fn split_command_with_prefix<'a>(
+    text: &'a str,
+    custom_prefix: Option<&str>,
+) -> Option<(&'static str, &'a str)> {
+    let rest = if let Some(prefix) = custom_prefix {
+        text.strip_prefix(prefix)?.strip_prefix('-')?
+    } else {
+        text.strip_prefix("stylelint-")
+            .or_else(|| text.strip_prefix("oslint-"))?
+    };
     ["disable-next-line", "disable-line", "disable", "enable"]
         .into_iter()
         .find_map(|cmd| {
@@ -212,6 +503,7 @@ fn rule_list(rest: &str) -> Vec<Option<&str>> {
 mod tests {
     use super::*;
     use oxc_css_parser::{Allocator, ParserBuilder, Syntax, ast::Stylesheet};
+    use serde_json::json;
 
     type Expected<'a> = &'a [(&'a str, &'a [(usize, Option<usize>)])];
 
@@ -568,9 +860,49 @@ mod tests {
         assert!(!d.is_suppressed("bar", 6));
         assert!(d.is_suppressed("foo", 2) && d.is_suppressed("foo", 3));
         assert!(!d.is_suppressed("foo", 4));
-
         let d = parse("a {} /* stylelint-disable-line foo */\nb {}", Syntax::Css);
         assert!(d.is_suppressed("foo", 1));
         assert!(!d.is_suppressed("foo", 2) && !d.is_suppressed("bar", 1));
+    }
+
+    #[test]
+    fn custom_configuration_comment_and_disable_reporting() {
+        let source = "/* my-lint-disable-next-line block-no-empty, unknown-rule */\na {}\n/* my-lint-disable -- has description */\nb { color: red; }\n";
+        let alloc = Allocator::default();
+        let mut parser = ParserBuilder::new(&alloc, source)
+            .syntax(Syntax::Css)
+            .comments()
+            .build();
+        let _ = parser.parse::<Stylesheet>();
+        let d = DisableDirectives::parse_with_options(
+            parser.comments(),
+            source,
+            &LineIndex::new(source),
+            Some("my-lint"),
+            false,
+        );
+
+        // `block-no-empty` is suppressed on line 2 (marks that entry as used)
+        assert!(d.is_suppressed("block-no-empty", 2));
+
+        let enabled_rules: HashSet<String> = ["block-no-empty".to_string()].into_iter().collect();
+        let report_disables_rules: HashSet<String> = HashSet::new();
+        let setting =
+            DisableReportSetting::from_json_value(&json!(true), Severity::Warning).unwrap();
+
+        let diags = d.collect_disable_diagnostics(&DisableReportConfig {
+            needless: Some(&setting),
+            invalid_scope: Some(&setting),
+            descriptionless: Some(&setting),
+            unscoped: Some(&setting),
+            enabled_rules: &enabled_rules,
+            report_disables_rules: &report_disables_rules,
+        });
+
+        let rules_reported: Vec<&str> = diags.iter().map(|diag| diag.rule).collect();
+        assert!(rules_reported.contains(&"--report-invalid-scope-disables"));
+        assert!(rules_reported.contains(&"--report-needless-disables"));
+        assert!(rules_reported.contains(&"--report-descriptionless-disables"));
+        assert!(rules_reported.contains(&"--report-unscoped-disables"));
     }
 }
