@@ -17,15 +17,17 @@
 
 use std::borrow::Cow;
 
+use oxc_css_parser::{Span, ast::QualifiedRule};
+
 use crate::{
     context::LintContext,
     fix::Fix,
     rules::{Rule, function_url_quotes::UrlQuoteMode},
     utils::{
         SelectorItemKind, is_standard_syntax_selector, is_valid_identifier, scan_selector_items,
+        skip_comment, skip_escape, skip_ws_and_comments_bounded,
     },
 };
-use oxc_css_parser::{Span, ast::QualifiedRule};
 
 /// Formats the diagnostic message when quotes are expected around an attribute value.
 #[must_use]
@@ -39,47 +41,11 @@ pub fn rejected_message(value: &str) -> String {
     format!("Expected no quotes around \"{value}\"")
 }
 
-/// Advances `idx` past a backslash escape sequence in `s`.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
-
-/// Advances `*pos` past ASCII whitespace and `/* ... */` comments.
-fn skip_ws_and_comments(bytes: &[u8], pos: &mut usize) {
-    while *pos < bytes.len() {
-        if bytes[*pos].is_ascii_whitespace() {
-            *pos += 1;
-        } else if *pos + 1 < bytes.len() && bytes[*pos] == b'/' && bytes[*pos + 1] == b'*' {
-            *pos += 2;
-            while *pos + 1 < bytes.len() && !(bytes[*pos] == b'*' && bytes[*pos + 1] == b'/') {
-                *pos += 1;
-            }
-            *pos = if *pos + 1 < bytes.len() {
-                *pos + 2
-            } else {
-                bytes.len()
-            };
-        } else {
-            break;
-        }
-    }
-}
-
 /// Extracts the byte range `(val_start, val_end)` and whether it is framed by quotes
 /// inside the attribute inner content `raw_inner`.
 fn parse_attribute_value(raw_inner: &str) -> Option<(usize, usize, bool)> {
     let bytes = raw_inner.as_bytes();
     let mut i = 0usize;
-
     // 1. Find the unescaped, uncommented `=` of the operator
     let mut eq_pos = None;
     while i < bytes.len() {
@@ -88,15 +54,7 @@ fn parse_attribute_value(raw_inner: &str) -> Option<(usize, usize, bool)> {
                 i = skip_escape(raw_inner, i);
             }
             b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = if i + 1 < bytes.len() {
-                    i + 2
-                } else {
-                    bytes.len()
-                };
+                i = skip_comment(bytes, i);
             }
             b'=' => {
                 eq_pos = Some(i);
@@ -107,16 +65,13 @@ fn parse_attribute_value(raw_inner: &str) -> Option<(usize, usize, bool)> {
             }
         }
     }
-
-    let mut pos = eq_pos? + 1;
-    skip_ws_and_comments(bytes, &mut pos);
+    let pos = skip_ws_and_comments_bounded(bytes, eq_pos? + 1, bytes.len());
     if pos >= bytes.len() {
         return None;
     }
-
     let val_start = pos;
     let first = bytes[val_start];
-
+    let mut pos = val_start;
     // 2. Quoted value (`"..."` or `'...'`)
     if first == b'"' || first == b'\'' {
         pos += 1;
@@ -132,7 +87,6 @@ fn parse_attribute_value(raw_inner: &str) -> Option<(usize, usize, bool)> {
         }
         return None;
     }
-
     // 3. Unquoted value token (stops at unescaped whitespace or `/*` comment)
     while pos < bytes.len() {
         if bytes[pos] == b'\\' {
@@ -145,7 +99,6 @@ fn parse_attribute_value(raw_inner: &str) -> Option<(usize, usize, bool)> {
             pos += 1;
         }
     }
-
     if pos > val_start {
         Some((val_start, pos, false))
     } else {
@@ -186,7 +139,6 @@ crate::define_stx_lint! {
     ///
     /// Example: `"always"` changes `[href=\'test\'] {}` to `[href="'test'"] {}`.
     "selector-attribute-quotes", style, fix = fix;
-
     #[derive(Debug, Clone, Copy)]
     pub struct SelectorAttributeQuotes {
         /// Whether quotes are required (`Always`) or disallowed (`Never`).
@@ -209,7 +161,6 @@ impl SelectorAttributeQuotes {
         if selector.trim_end().ends_with(':') || !is_standard_syntax_selector(selector) {
             return;
         }
-
         let items = scan_selector_items(ctx.source, selector_span);
         for item in items {
             let SelectorItemKind::Attribute { inner_span } = item.kind else {
@@ -219,13 +170,11 @@ impl SelectorAttributeQuotes {
             let Some((rel_start, rel_end, is_quoted)) = parse_attribute_value(raw_inner) else {
                 continue;
             };
-
             let val_part = &raw_inner[rel_start..rel_end];
             let val_span = Span {
                 start: inner_span.start + rel_start as u32,
                 end: inner_span.start + rel_end as u32,
             };
-
             match self.mode {
                 UrlQuoteMode::Always => {
                     if !is_quoted {

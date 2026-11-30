@@ -29,7 +29,11 @@ use oxc_css_parser::{
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{has_interpolation, is_standard_syntax_rule, is_standard_syntax_selector},
+    utils::{
+        find_matching_paren_escaped, has_interpolation, is_standard_syntax_rule,
+        is_standard_syntax_selector, skip_comment, skip_escape, skip_ident_with_escapes,
+        skip_quoted, skip_selector_attribute_brackets, strip_selector_span,
+    },
 };
 
 /// Element-backed pseudo-elements that may be followed by another pseudo-element.
@@ -59,6 +63,13 @@ pub fn rejected_message(selector: &str, reason: &str) -> String {
     }
 }
 
+/// Finds the byte index of the matching `)` for an opening `(` at `open_idx`.
+#[inline]
+fn find_close_paren(s: &str, open_idx: usize) -> Option<usize> {
+    let close = find_matching_paren_escaped(s, open_idx);
+    (close < s.len()).then_some(close)
+}
+
 crate::define_stx_lint! {
     /// Reports malformed selector syntax and invalid selector constructs.
     ///
@@ -68,7 +79,6 @@ crate::define_stx_lint! {
     ///
     /// Example: `:dir(foo) {}` is invalid because `:dir()` expects `ltr` or `rtl`.
     "selector-no-invalid", correctness;
-
     #[derive(Debug, Default, Clone, Copy)]
     pub struct SelectorNoInvalid;
 }
@@ -77,6 +87,7 @@ impl Rule for SelectorNoInvalid {
     fn name(&self) -> &'static str {
         Self::NAME
     }
+
     fn check_stylesheet<'a>(
         &self,
         ast: &'a oxc_css_parser::ast::Stylesheet<'a>,
@@ -95,6 +106,7 @@ impl Rule for SelectorNoInvalid {
             );
         }
     }
+
     fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
         if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
             return;
@@ -108,6 +120,7 @@ impl Rule for SelectorNoInvalid {
         };
         self.check_prelude(prelude_span, ctx);
     }
+
     fn check_unknown_qualified_rule<'a>(
         &self,
         rule: &'a UnknownQualifiedRule<'a>,
@@ -188,7 +201,6 @@ fn syntax_error(selector: &str) -> Option<(&'static str, Option<usize>)> {
     let mut quote = 0u8;
     let mut i = 0usize;
     let mut comma_needs_selector = true;
-
     while i < bytes.len() {
         let byte = bytes[i];
         if quote != 0 {
@@ -203,7 +215,7 @@ fn syntax_error(selector: &str) -> Option<(&'static str, Option<usize>)> {
             continue;
         }
         if byte == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(selector, i);
+            i = skip_comment(bytes, i);
             continue;
         }
         if byte == b'\\' {
@@ -285,7 +297,7 @@ fn syntax_error(selector: &str) -> Option<(&'static str, Option<usize>)> {
                 } else {
                     1
                 };
-                let name_end = selector_ident_end(selector, name_start);
+                let name_end = skip_ident_with_escapes(selector, name_start);
                 if name_end == name_start {
                     return Some(("identifier is expected", Some(name_start)));
                 }
@@ -299,7 +311,7 @@ fn syntax_error(selector: &str) -> Option<(&'static str, Option<usize>)> {
                         | "nth-col"
                         | "nth-last-col"
                 ) && bytes.get(name_end) == Some(&b'(')
-                    && let Some(close_paren) = find_matching_paren(selector, name_end)
+                    && let Some(close_paren) = find_close_paren(selector, name_end)
                 {
                     let arg = selector[name_end + 1..close_paren].trim_end();
                     if arg.ends_with('+') || arg.ends_with('-') {
@@ -311,7 +323,6 @@ fn syntax_error(selector: &str) -> Option<(&'static str, Option<usize>)> {
         comma_needs_selector = false;
         i += 1;
     }
-
     if brackets > 0 || parens > 0 {
         return Some(("unexpected input", None));
     }
@@ -355,7 +366,6 @@ fn check_top_level_selector(selector: &str, complain: &mut impl FnMut(String)) {
     if !selector.contains("::") || has_top_level_nesting_selector(selector) {
         return;
     }
-
     let bytes = selector.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -363,7 +373,6 @@ fn check_top_level_selector(selector: &str, complain: &mut impl FnMut(String)) {
     let mut prev_pseudo_element: Option<PseudoToken<'_>> = None;
     let mut seen_selector_token = false;
     let mut pending_whitespace = false;
-
     while i < len {
         let b = bytes[i];
         if b.is_ascii_whitespace() {
@@ -374,10 +383,9 @@ fn check_top_level_selector(selector: &str, complain: &mut impl FnMut(String)) {
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(selector, i);
+            i = skip_comment(bytes, i);
             continue;
         }
-
         // Explicit combinators at top level.
         if matches!(b, b'>' | b'+' | b'~') || (b == b'|' && bytes.get(i + 1) == Some(&b'|')) {
             if let Some(pe) = &last_pseudo_element {
@@ -393,7 +401,6 @@ fn check_top_level_selector(selector: &str, complain: &mut impl FnMut(String)) {
             i += if b == b'|' { 2 } else { 1 };
             continue;
         }
-
         // Descendant combinator (whitespace before the next top-level selector token).
         if pending_whitespace {
             if let Some(pe) = &last_pseudo_element {
@@ -406,7 +413,6 @@ fn check_top_level_selector(selector: &str, complain: &mut impl FnMut(String)) {
             prev_pseudo_element = None;
             pending_whitespace = false;
         }
-
         if b == b'\\' {
             i = skip_escape(selector, i);
             prev_pseudo_element = None;
@@ -414,7 +420,7 @@ fn check_top_level_selector(selector: &str, complain: &mut impl FnMut(String)) {
             continue;
         }
         if b == b'[' {
-            i = skip_brackets(selector, i);
+            i = skip_selector_attribute_brackets(selector, i);
             prev_pseudo_element = None;
             seen_selector_token = true;
             continue;
@@ -422,22 +428,20 @@ fn check_top_level_selector(selector: &str, complain: &mut impl FnMut(String)) {
         if b == b':' {
             let is_double = bytes.get(i + 1) == Some(&b':');
             let name_start = i + if is_double { 2 } else { 1 };
-            let name_end = selector_ident_end(selector, name_start);
+            let name_end = skip_ident_with_escapes(selector, name_start);
             let name = &selector[name_start..name_end];
             let (args, next_i) = if bytes.get(name_end) == Some(&b'(')
-                && let Some(close) = find_matching_paren(selector, name_end)
+                && let Some(close) = find_close_paren(selector, name_end)
             {
                 (Some(&selector[name_end + 1..close]), close + 1)
             } else {
                 (None, name_end.max(i + 1))
             };
-
             let token = PseudoToken {
                 is_element: is_double,
                 name,
                 args,
             };
-
             if is_double {
                 if let Some(prev) = &prev_pseudo_element
                     && is_invalid_sub_pseudo_element(prev.name, token.name)
@@ -458,7 +462,6 @@ fn check_top_level_selector(selector: &str, complain: &mut impl FnMut(String)) {
             i = next_i;
             continue;
         }
-
         prev_pseudo_element = None;
         seen_selector_token = true;
         i += selector[i..].chars().next().map_or(1, char::len_utf8);
@@ -522,7 +525,6 @@ fn scan_pseudos_into<'a>(selector: &'a str, out: &mut Vec<PseudoToken<'a>>) {
     let bytes = selector.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
-
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
@@ -530,25 +532,25 @@ fn scan_pseudos_into<'a>(selector: &'a str, out: &mut Vec<PseudoToken<'a>>) {
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(selector, i);
+            i = skip_comment(bytes, i);
             continue;
         }
         if b == b'\'' || b == b'"' {
-            i = skip_string(selector, i);
+            i = skip_quoted(bytes, i);
             continue;
         }
         if b == b'[' {
-            i = skip_brackets(selector, i);
+            i = skip_selector_attribute_brackets(selector, i);
             continue;
         }
         if b == b':' {
             let is_double = bytes.get(i + 1) == Some(&b':');
             let name_start = i + if is_double { 2 } else { 1 };
-            let name_end = selector_ident_end(selector, name_start);
+            let name_end = skip_ident_with_escapes(selector, name_start);
             if name_end > name_start {
                 let name = &selector[name_start..name_end];
                 if bytes.get(name_end) == Some(&b'(')
-                    && let Some(close) = find_matching_paren(selector, name_end)
+                    && let Some(close) = find_close_paren(selector, name_end)
                 {
                     let args = &selector[name_end + 1..close];
                     out.push(PseudoToken {
@@ -578,7 +580,6 @@ fn has_argument_pseudo_element(args: &str) -> bool {
     let bytes = args.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
-
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
@@ -586,24 +587,24 @@ fn has_argument_pseudo_element(args: &str) -> bool {
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(args, i);
+            i = skip_comment(bytes, i);
             continue;
         }
         if b == b'\'' || b == b'"' {
-            i = skip_string(args, i);
+            i = skip_quoted(bytes, i);
             continue;
         }
         if b == b'[' {
-            i = skip_brackets(args, i);
+            i = skip_selector_attribute_brackets(args, i);
             continue;
         }
         if b == b':' {
             if bytes.get(i + 1) == Some(&b':') {
                 return true;
             }
-            let name_end = selector_ident_end(args, i + 1);
+            let name_end = skip_ident_with_escapes(args, i + 1);
             if bytes.get(name_end) == Some(&b'(')
-                && let Some(close) = find_matching_paren(args, name_end)
+                && let Some(close) = find_close_paren(args, name_end)
             {
                 // Skip nested functional pseudo-classes (`walk.skip` in Stylelint).
                 i = close + 1;
@@ -631,7 +632,6 @@ fn has_top_level_combinator(args: &str) -> bool {
     let mut i = 0usize;
     let mut seen_token = false;
     let mut pending_space = false;
-
     while i < len {
         let b = bytes[i];
         if b.is_ascii_whitespace() {
@@ -642,7 +642,7 @@ fn has_top_level_combinator(args: &str) -> bool {
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(args, i);
+            i = skip_comment(bytes, i);
             continue;
         }
         if matches!(b, b'>' | b'+' | b'~') || (b == b'|' && bytes.get(i + 1) == Some(&b'|')) {
@@ -657,17 +657,17 @@ fn has_top_level_combinator(args: &str) -> bool {
             continue;
         }
         if b == b'\'' || b == b'"' {
-            i = skip_string(args, i);
+            i = skip_quoted(bytes, i);
             seen_token = true;
             continue;
         }
         if b == b'[' {
-            i = skip_brackets(args, i);
+            i = skip_selector_attribute_brackets(args, i);
             seen_token = true;
             continue;
         }
         if b == b'('
-            && let Some(close) = find_matching_paren(args, i)
+            && let Some(close) = find_close_paren(args, i)
         {
             i = close + 1;
             seen_token = true;
@@ -684,7 +684,6 @@ fn has_top_level_nesting_selector(selector: &str) -> bool {
     let bytes = selector.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
-
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
@@ -692,19 +691,19 @@ fn has_top_level_nesting_selector(selector: &str) -> bool {
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(selector, i);
+            i = skip_comment(bytes, i);
             continue;
         }
         if b == b'\'' || b == b'"' {
-            i = skip_string(selector, i);
+            i = skip_quoted(bytes, i);
             continue;
         }
         if b == b'[' {
-            i = skip_brackets(selector, i);
+            i = skip_selector_attribute_brackets(selector, i);
             continue;
         }
         if b == b'('
-            && let Some(close) = find_matching_paren(selector, i)
+            && let Some(close) = find_close_paren(selector, i)
         {
             i = close + 1;
             continue;
@@ -725,7 +724,6 @@ fn split_top_level_selectors(source: &str, list_span: Span) -> Vec<(Span, &str)>
     let mut out = Vec::new();
     let mut seg_start = 0usize;
     let mut i = 0usize;
-
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
@@ -733,19 +731,19 @@ fn split_top_level_selectors(source: &str, list_span: Span) -> Vec<(Span, &str)>
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(raw, i);
+            i = skip_comment(bytes, i);
             continue;
         }
         if b == b'\'' || b == b'"' {
-            i = skip_string(raw, i);
+            i = skip_quoted(bytes, i);
             continue;
         }
         if b == b'[' {
-            i = skip_brackets(raw, i);
+            i = skip_selector_attribute_brackets(raw, i);
             continue;
         }
         if b == b'('
-            && let Some(close) = find_matching_paren(raw, i)
+            && let Some(close) = find_close_paren(raw, i)
         {
             i = close + 1;
             continue;
@@ -760,60 +758,12 @@ fn split_top_level_selectors(source: &str, list_span: Span) -> Vec<(Span, &str)>
         }
         i += 1;
     }
-
     let last_span = Span {
         start: list_span.start + seg_start as u32,
         end: list_span.end,
     };
     out.push(strip_selector_span(source, last_span));
     out
-}
-
-/// Strips leading/trailing whitespace and `/* ... */` comments from `span`.
-fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
-    let raw = &source[span.start as usize..span.end as usize];
-    let bytes = raw.as_bytes();
-    let len = bytes.len();
-    let mut start = 0usize;
-    loop {
-        while start < len && bytes[start].is_ascii_whitespace() {
-            start += 1;
-        }
-        if start + 1 < len
-            && bytes[start] == b'/'
-            && bytes[start + 1] == b'*'
-            && let Some(close) = raw[start + 2..].find("*/")
-        {
-            start += 2 + close + 2;
-            continue;
-        }
-        break;
-    }
-
-    let mut end = len;
-    loop {
-        while end > start && bytes[end - 1].is_ascii_whitespace() {
-            end -= 1;
-        }
-        if end >= start + 4
-            && bytes[end - 2] == b'*'
-            && bytes[end - 1] == b'/'
-            && let Some(open) = raw[start..end - 2].rfind("/*")
-        {
-            end = start + open;
-            continue;
-        }
-        break;
-    }
-
-    let slice = &raw[start..end];
-    (
-        Span {
-            start: span.start + start as u32,
-            end: span.start + end as u32,
-        },
-        slice,
-    )
 }
 
 /// Strips leading/trailing whitespace and `/* ... */` comments from a string slice.
@@ -828,133 +778,11 @@ fn strip_comments_and_whitespace(s: &str) -> &str {
     .1
 }
 
-/// Finds the matching `)` for an opening `(` at `open_idx`.
-fn find_matching_paren(s: &str, open_idx: usize) -> Option<usize> {
-    let bytes = s.as_bytes();
-    let mut depth = 1usize;
-    let mut i = open_idx + 1;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(s, i);
-            continue;
-        }
-        if b == b'\'' || b == b'"' {
-            i = skip_string(s, i);
-            continue;
-        }
-        if b == b'(' {
-            depth += 1;
-        } else if b == b')' {
-            depth -= 1;
-            if depth == 0 {
-                return Some(i);
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Skips a `[...]` attribute group starting at `open_idx`, returning the index after `]`.
-fn skip_brackets(s: &str, open_idx: usize) -> usize {
-    let bytes = s.as_bytes();
-    let mut depth = 1usize;
-    let mut i = open_idx + 1;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_comment(s, i);
-            continue;
-        }
-        if b == b'\'' || b == b'"' {
-            i = skip_string(s, i);
-            continue;
-        }
-        if b == b'[' {
-            depth += 1;
-        } else if b == b']' {
-            depth -= 1;
-            if depth == 0 {
-                return i + 1;
-            }
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-/// Skips a quoted string starting at `quote_idx`.
-fn skip_string(s: &str, quote_idx: usize) -> usize {
-    let bytes = s.as_bytes();
-    let quote = bytes[quote_idx];
-    let mut i = quote_idx + 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if bytes[i] == quote {
-            return i + 1;
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-/// Skips a `/* ... */` block comment starting at `open_idx`.
-fn skip_comment(s: &str, open_idx: usize) -> usize {
-    if let Some(close) = s[open_idx + 2..].find("*/") {
-        open_idx + 2 + close + 2
-    } else {
-        s.len()
-    }
-}
-
-/// Skips a backslash escape at `backslash_idx` without splitting multi-byte UTF-8 characters.
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
-
 /// Returns `true` if `bytes[start..]` starts with a valid CSS selector identifier character.
 fn has_selector_ident(bytes: &[u8], start: usize) -> bool {
     bytes.get(start).is_some_and(|byte| {
         byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'-' | b'\\') || *byte >= 0x80
     })
-}
-
-/// Scans to the end of a CSS identifier starting at `i`.
-fn selector_ident_end(s: &str, mut i: usize) -> usize {
-    let bytes = s.as_bytes();
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i = skip_escape(s, i);
-        } else if bytes[i].is_ascii_alphanumeric()
-            || matches!(bytes[i], b'-' | b'_')
-            || bytes[i] >= 0x80
-        {
-            i += s[i..].chars().next().map_or(1, char::len_utf8);
-        } else {
-            break;
-        }
-    }
-    i
 }
 
 #[cfg(test)]

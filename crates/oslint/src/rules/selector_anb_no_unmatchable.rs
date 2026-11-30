@@ -14,8 +14,16 @@
 //!    expressions that fail CSSTree parsing (e.g. `3n + - 6`) as well as
 //!    non-standard preprocessor rules (`isStandardSyntaxRule`).
 
-use crate::{context::LintContext, rules::Rule, utils::is_standard_syntax_selector};
 use oxc_css_parser::{Span, ast::QualifiedRule};
+
+use crate::{
+    context::LintContext,
+    rules::Rule,
+    utils::{
+        find_matching_paren_escaped, is_standard_syntax_selector, skip_comment, skip_escape,
+        skip_quoted, skip_ws_and_comments_bounded,
+    },
+};
 
 /// Formats the diagnostic message when an unmatchable `An+B` pseudo-class is found.
 #[must_use]
@@ -23,42 +31,13 @@ pub fn rejected_message(pseudo_class: &str) -> String {
     format!("Unmatchable An+B selector \"{pseudo_class}\"")
 }
 
-/// Advances `idx` past a backslash escape sequence in `s`.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
-
 /// Advances `*pos` past any ASCII whitespace and `/* ... */` comments.
 /// Returns `true` if at least one byte was skipped.
 fn skip_ws_and_comments(bytes: &[u8], pos: &mut usize) -> bool {
-    let start = *pos;
-    while *pos < bytes.len() {
-        if bytes[*pos].is_ascii_whitespace() {
-            *pos += 1;
-        } else if *pos + 1 < bytes.len() && bytes[*pos] == b'/' && bytes[*pos + 1] == b'*' {
-            *pos += 2;
-            while *pos + 1 < bytes.len() && !(bytes[*pos] == b'*' && bytes[*pos + 1] == b'/') {
-                *pos += 1;
-            }
-            if *pos + 1 < bytes.len() {
-                *pos += 2;
-            } else {
-                *pos = bytes.len();
-            }
-        } else {
-            break;
-        }
-    }
-    *pos > start
+    let next = skip_ws_and_comments_bounded(bytes, *pos, bytes.len());
+    let skipped = next > *pos;
+    *pos = next;
+    skipped
 }
 
 /// Returns `Some(allows_of)` if `name` is one of the six `An+B` pseudo-classes.
@@ -82,37 +61,30 @@ fn classify_nth_pseudo_class(name: &str) -> Option<bool> {
 fn is_unmatchable_anb(arg: &str, allows_of: bool) -> bool {
     let bytes = arg.as_bytes();
     let mut pos = 0usize;
-
     skip_ws_and_comments(bytes, &mut pos);
     if pos >= bytes.len() {
         return false;
     }
-
     // Optional leading sign attached directly to A or B
     if matches!(bytes[pos], b'+' | b'-') {
         pos += 1;
     }
-
     let a_digits_start = pos;
     while pos < bytes.len() && bytes[pos].is_ascii_digit() {
         pos += 1;
     }
     let a_digits = &arg[a_digits_start..pos];
-
     // Both `0` and `0n...` require the leading digit sequence to be `"0"`
     if a_digits != "0" {
         return false;
     }
-
     if pos < bytes.len() && bytes[pos].eq_ignore_ascii_case(&b'n') {
         pos += 1;
         skip_ws_and_comments(bytes, &mut pos);
-
         // Optional `+ 0` or `- 0` offset after `0n`
         if pos < bytes.len() && matches!(bytes[pos], b'+' | b'-') {
             pos += 1;
             skip_ws_and_comments(bytes, &mut pos);
-
             let b_digits_start = pos;
             while pos < bytes.len() && bytes[pos].is_ascii_digit() {
                 pos += 1;
@@ -123,12 +95,10 @@ fn is_unmatchable_anb(arg: &str, allows_of: bool) -> bool {
             }
         }
     }
-
     let had_sep = skip_ws_and_comments(bytes, &mut pos);
     if pos == bytes.len() {
         return true;
     }
-
     if allows_of
         && had_sep
         && pos + 2 <= bytes.len()
@@ -140,65 +110,7 @@ fn is_unmatchable_anb(arg: &str, allows_of: bool) -> bool {
         }
         return pos < bytes.len();
     }
-
     false
-}
-
-/// Finds the byte index of the matching closing `)` starting from the byte after `(`,
-/// skipping nested parentheses, strings, and comments.
-fn find_matching_paren(selector: &str, open_paren_after: usize) -> Option<usize> {
-    let bytes = selector.as_bytes();
-    let mut i = open_paren_after;
-    let mut depth = 1usize;
-
-    while i < bytes.len() {
-        match bytes[i] {
-            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = if i + 1 < bytes.len() {
-                    i + 2
-                } else {
-                    bytes.len()
-                };
-            }
-            b'"' | b'\'' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(selector, i);
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'\\' => {
-                i = skip_escape(selector, i);
-            }
-            b'(' => {
-                depth += 1;
-                i += 1;
-            }
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-                i += 1;
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-
-    None
 }
 
 crate::define_stx_lint! {
@@ -209,7 +121,6 @@ crate::define_stx_lint! {
     ///
     /// Example: `li:nth-child(0) {}` cannot match a child.
     "selector-anb-no-unmatchable", correctness, recommended = true;
-
     #[derive(Debug, Default, Clone, Copy)]
     pub struct SelectorAnbNoUnmatchable;
 }
@@ -221,36 +132,15 @@ impl SelectorAnbNoUnmatchable {
         if selector.trim_end().ends_with(':') || !is_standard_syntax_selector(selector) {
             return;
         }
-
         let bytes = selector.as_bytes();
         let mut i = 0usize;
-
         while i < bytes.len() {
             match bytes[i] {
                 b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                    i += 2;
-                    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        i += 1;
-                    }
-                    i = if i + 1 < bytes.len() {
-                        i + 2
-                    } else {
-                        bytes.len()
-                    };
+                    i = skip_comment(bytes, i);
                 }
                 b'"' | b'\'' => {
-                    let quote = bytes[i];
-                    i += 1;
-                    while i < bytes.len() {
-                        if bytes[i] == b'\\' {
-                            i = skip_escape(selector, i);
-                        } else if bytes[i] == quote {
-                            i += 1;
-                            break;
-                        } else {
-                            i += 1;
-                        }
-                    }
+                    i = skip_quoted(bytes, i);
                 }
                 b'\\' => {
                     i = skip_escape(selector, i);
@@ -267,22 +157,24 @@ impl SelectorAnbNoUnmatchable {
                     if let Some(allows_of) = classify_nth_pseudo_class(name)
                         && i < bytes.len()
                         && bytes[i] == b'('
-                        && let Some(close_paren) = find_matching_paren(selector, i + 1)
                     {
-                        let arg = &selector[i + 1..close_paren];
-                        if is_unmatchable_anb(arg, allows_of) {
-                            let full_pseudo = &selector[pseudo_start..=close_paren];
-                            ctx.report(
-                                self.name(),
-                                Span {
-                                    start: selector_span.start + pseudo_start as u32,
-                                    end: selector_span.start + (close_paren + 1) as u32,
-                                },
-                                rejected_message(full_pseudo),
-                            );
+                        let close_paren = find_matching_paren_escaped(selector, i);
+                        if close_paren < bytes.len() {
+                            let arg = &selector[i + 1..close_paren];
+                            if is_unmatchable_anb(arg, allows_of) {
+                                let full_pseudo = &selector[pseudo_start..=close_paren];
+                                ctx.report(
+                                    self.name(),
+                                    Span {
+                                        start: selector_span.start + pseudo_start as u32,
+                                        end: selector_span.start + (close_paren + 1) as u32,
+                                    },
+                                    rejected_message(full_pseudo),
+                                );
+                            }
+                            // Continue scanning after `(` so any nested selectors inside `of ...` are also visited
+                            i += 1;
                         }
-                        // Continue scanning after `(` so any nested selectors inside `of ...` are also visited
-                        i += 1;
                     }
                 }
                 _ => {

@@ -21,38 +21,16 @@ use regex::Regex;
 use crate::{
     context::{AstParent, LintContext},
     rules::Rule,
-    utils::{has_interpolation, is_standard_syntax_rule, secondary_bool},
+    utils::{
+        compile_pattern, has_interpolation, is_standard_syntax_rule, secondary_bool,
+        strip_selector_span,
+    },
 };
 
 /// Formats the diagnostic message when a nested selector does not match the configured pattern.
 #[must_use]
 pub fn expected_message(selector: &str, pattern: &str) -> String {
     format!("Expected \"{selector}\" to match pattern \"{pattern}\"")
-}
-
-/// Compiles a primary pattern option (string or `/regex/flags`) into a [`Regex`] and its raw display string.
-fn compile(primary: &serde_json::Value) -> Option<(Regex, String)> {
-    let raw = primary.as_str()?;
-    if raw.starts_with('/')
-        && let Some(last) = raw.rfind('/')
-        && last > 0
-    {
-        let pattern = &raw[1..last];
-        let flags = &raw[last + 1..];
-        let mut flag_prefix = String::new();
-        for flag in ['i', 'm', 's'] {
-            if flags.contains(flag) {
-                flag_prefix.push(flag);
-            }
-        }
-        let pat = if flag_prefix.is_empty() {
-            pattern.to_string()
-        } else {
-            format!("(?{flag_prefix}){pattern}")
-        };
-        return Regex::new(&pat).ok().map(|r| (r, raw.to_string()));
-    }
-    Regex::new(raw).ok().map(|r| (r, raw.to_string()))
 }
 
 crate::define_stx_lint! {
@@ -64,7 +42,6 @@ crate::define_stx_lint! {
     ///
     /// Example: `a { b {} }` does not match `"/^[A-Z]+$/"` because `b` is lowercase.
     "selector-nested-pattern", style;
-
     #[derive(Debug, Default, Clone)]
     pub struct SelectorNestedPattern {
         /// Compiled regular expression for the nested selector pattern.
@@ -83,8 +60,10 @@ impl SelectorNestedPattern {
         primary: &serde_json::Value,
         secondary: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Self {
-        let (regex, raw) =
-            compile(primary).unwrap_or_else(|| (Regex::new(".*").unwrap(), primary.to_string()));
+        let (regex, raw) = primary
+            .as_str()
+            .and_then(|s| compile_pattern(s).map(|re| (re, s.to_string())))
+            .unwrap_or_else(|| (Regex::new(".*").unwrap(), primary.to_string()));
         Self {
             regex: Some(regex),
             raw,
@@ -118,7 +97,6 @@ impl Rule for SelectorNestedPattern {
         if !is_standard_syntax_rule(ctx.source, rule) {
             return;
         }
-
         if self.split_list {
             for sel in &rule.selector.selectors {
                 let (stripped_span, stripped) = strip_selector_span(ctx.source, sel.span);
@@ -140,55 +118,6 @@ fn strip_whitespace_span(source: &str, span: Span) -> (Span, &str) {
     let start = span.start + leading as u32;
     let end = start + trimmed.len() as u32;
     (Span { start, end }, trimmed)
-}
-
-/// Strips leading/trailing whitespace and `/* ... */` comments from a selector span (`getStrippedSelectorSource`).
-fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
-    let raw = &source[span.start as usize..span.end as usize];
-    let bytes = raw.as_bytes();
-    let len = bytes.len();
-    let mut start = 0usize;
-    loop {
-        while start < len && bytes[start].is_ascii_whitespace() {
-            start += 1;
-        }
-        if start + 1 < len
-            && bytes[start] == b'/'
-            && bytes[start + 1] == b'*'
-            && let Some(close) = raw[start + 2..].find("*/")
-        {
-            start += 2 + close + 2;
-            continue;
-        }
-        break;
-    }
-
-    let mut end = len;
-    loop {
-        while end > start && bytes[end - 1].is_ascii_whitespace() {
-            end -= 1;
-        }
-        if end >= start + 4
-            && bytes[end - 2] == b'*'
-            && bytes[end - 1] == b'/'
-            && let Some(open) = raw[start..end - 2].rfind("/*")
-        {
-            end = start + open;
-            continue;
-        }
-        break;
-    }
-
-    let slice = &raw[start..end];
-    let new_start = span.start + start as u32;
-    let new_end = span.start + end as u32;
-    (
-        Span {
-            start: new_start,
-            end: new_end,
-        },
-        slice,
-    )
 }
 
 #[cfg(test)]
