@@ -109,7 +109,6 @@ mod tests {
     #[test]
     fn top_level_src_entries_match_layers() {
         const TOP_LEVEL: &[&str] = &[
-            "bin",
             "cli.rs",
             "config",
             "diagnostic.rs",
