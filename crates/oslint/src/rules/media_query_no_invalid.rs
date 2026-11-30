@@ -21,8 +21,10 @@ use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        PatternMatcher, RANGE_TYPE_MEDIA_FEATURE_NAMES, ValueToken, ValueTokenKind,
-        is_math_function, tokenize_value,
+        PatternMatcher, RANGE_TYPE_MEDIA_FEATURE_NAMES, ScannedMediaFeature, ValueToken,
+        ValueTokenKind, is_math_function, is_math_or_env_ratio_operand,
+        scan_plain_or_range_media_feature, single_function_name, skip_block_comment_bounded,
+        skip_comment, skip_quoted, skip_string_bounded, split_ratio_tokens, tokenize_value,
     },
 };
 
@@ -53,7 +55,6 @@ crate::define_stx_lint! {
     "media-query-no-invalid", correctness,
     recommended = true,
     short_description = "Disallow invalid media queries";
-
     #[derive(Default)]
     pub struct MediaQueryNoInvalid {
         /// Function name matchers configured via `ignoreFunctions`.
@@ -84,7 +85,6 @@ impl MediaQueryNoInvalid {
             };
             ignore_functions.push(PatternMatcher::new(Some(&pattern)));
         };
-
         if let Some(val) = secondary.and_then(|m| m.get("ignoreFunctions")) {
             match val {
                 serde_json::Value::String(s) => push_str(s),
@@ -112,27 +112,11 @@ impl MediaQueryNoInvalid {
         while i < len {
             let b = bytes[i];
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
+                i = skip_comment(bytes, i);
                 continue;
             }
             if b == b'\'' || b == b'"' {
-                let quote = b;
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = (i + 2).min(len);
-                        continue;
-                    }
-                    if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
+                i = skip_quoted(bytes, i);
                 continue;
             }
             if b.is_ascii_alphabetic() || b == b'_' || b == b'-' {
@@ -193,7 +177,6 @@ impl MediaQueryNoInvalid {
         if items.is_empty() {
             return;
         }
-
         let starts_as_condition = match &items[0] {
             TopItem::Paren { .. } => true,
             TopItem::Word { text } if text.eq_ignore_ascii_case("not") => {
@@ -205,7 +188,6 @@ impl MediaQueryNoInvalid {
             self.validate_media_condition(src, &items, q_span, q_str, true, ctx);
             return;
         }
-
         let mut idx = 0;
         if let TopItem::Word { text } = &items[idx]
             && (text.eq_ignore_ascii_case("not") || text.eq_ignore_ascii_case("only"))
@@ -232,7 +214,6 @@ impl MediaQueryNoInvalid {
         if idx == items.len() {
             return;
         }
-
         while idx < items.len() {
             match &items[idx] {
                 TopItem::Word { text } if text.eq_ignore_ascii_case("and") => {
@@ -306,7 +287,6 @@ impl MediaQueryNoInvalid {
             }
             return;
         }
-
         let mut idx = 0;
         let mut combinator: Option<&str> = None;
         loop {
@@ -384,7 +364,6 @@ impl MediaQueryNoInvalid {
                 }
             }
         }
-
         for item in items {
             if let TopItem::Paren { start, end } = item {
                 self.validate_media_in_parens(src, *start, *end, full_query_str, ctx);
@@ -413,7 +392,6 @@ impl MediaQueryNoInvalid {
             }
             return;
         }
-
         if let Some(inner_items) = lex_top_level_items(src, inner_start, inner_end) {
             let is_nested_cond = match inner_items.first() {
                 Some(TopItem::Paren { .. }) => true,
@@ -427,7 +405,6 @@ impl MediaQueryNoInvalid {
                 return;
             }
         }
-
         let inner_span = Span {
             start: inner_start as u32,
             end: inner_end as u32,
@@ -481,128 +458,22 @@ fn classify_media_feature<'a>(tokens: &[ValueToken<'a>]) -> FeatureKind<'a> {
     if tokens.is_empty() {
         return FeatureKind::GeneralEnclosed;
     }
-
     if let [single] = tokens {
         if single.kind == ValueTokenKind::Ident && is_valid_feature_name(single.raw) {
             return FeatureKind::Boolean { name: single.raw };
         }
         return FeatureKind::GeneralEnclosed;
     }
-
-    let mut depth = 0usize;
-    let mut colons = Vec::new();
-    let mut ops: Vec<(usize, usize, &'static str)> = Vec::new();
-    let mut i = 0usize;
-
-    while i < tokens.len() {
-        let tok = &tokens[i];
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::Other if tok.raw == "(" => {
-                if depth == 0 {
-                    return FeatureKind::GeneralEnclosed;
-                }
-                depth += 1;
-            }
-            ValueTokenKind::CloseParen => {
-                if depth == 0 {
-                    return FeatureKind::GeneralEnclosed;
-                }
-                depth -= 1;
-            }
-            ValueTokenKind::Colon if depth == 0 => colons.push(i),
-            ValueTokenKind::Other if depth == 0 && matches!(tok.raw, "<" | ">" | "=") => {
-                if matches!(tok.raw, "<" | ">")
-                    && i + 1 < tokens.len()
-                    && tokens[i + 1].kind == ValueTokenKind::Other
-                    && tokens[i + 1].raw == "="
-                    && tok.span.end == tokens[i + 1].span.start
-                {
-                    let op = if tok.raw == "<" { "<=" } else { ">=" };
-                    ops.push((i, i + 2, op));
-                    i += 2;
-                    continue;
-                }
-                if i + 1 < tokens.len()
-                    && tokens[i + 1].kind == ValueTokenKind::Other
-                    && matches!(tokens[i + 1].raw, "<" | ">" | "=")
-                {
-                    // Invalid combined operator such as `=>`, `==`, `=<`, `<>`
-                    return FeatureKind::GeneralEnclosed;
-                }
-                let op = match tok.raw {
-                    "<" => "<",
-                    ">" => ">",
-                    _ => "=",
-                };
-                ops.push((i, i + 1, op));
-            }
-            _ => {}
+    let is_name =
+        |tok: &ValueToken<'a>| tok.kind == ValueTokenKind::Ident && is_valid_feature_name(tok.raw);
+    match scan_plain_or_range_media_feature(tokens, is_name, is_valid_mf_value) {
+        Some(ScannedMediaFeature::Plain { name_tok, .. }) => {
+            FeatureKind::Plain { name: name_tok.raw }
         }
-        i += 1;
-    }
-
-    if depth != 0 {
-        return FeatureKind::GeneralEnclosed;
-    }
-
-    // Plain media feature: `<mf-name> : <mf-value>`
-    if !colons.is_empty() {
-        if colons.len() != 1 || !ops.is_empty() || colons[0] != 1 {
-            return FeatureKind::GeneralEnclosed;
+        Some(ScannedMediaFeature::Range { name_tok, .. }) => {
+            FeatureKind::Range { name: name_tok.raw }
         }
-        let name_tok = &tokens[0];
-        let val_tokens = &tokens[2..];
-        if name_tok.kind == ValueTokenKind::Ident
-            && is_valid_feature_name(name_tok.raw)
-            && is_valid_mf_value(val_tokens)
-        {
-            return FeatureKind::Plain { name: name_tok.raw };
-        }
-        return FeatureKind::GeneralEnclosed;
-    }
-
-    // Range media feature
-    match *ops.as_slice() {
-        [(op_start, op_end, _op)] => {
-            let left = &tokens[..op_start];
-            let right = &tokens[op_end..];
-            if let [name_tok] = left
-                && name_tok.kind == ValueTokenKind::Ident
-                && is_valid_feature_name(name_tok.raw)
-                && is_valid_mf_value(right)
-            {
-                return FeatureKind::Range { name: name_tok.raw };
-            }
-            if let [name_tok] = right
-                && name_tok.kind == ValueTokenKind::Ident
-                && is_valid_feature_name(name_tok.raw)
-                && is_valid_mf_value(left)
-            {
-                return FeatureKind::Range { name: name_tok.raw };
-            }
-            FeatureKind::GeneralEnclosed
-        }
-        [(op1_start, op1_end, op1), (op2_start, op2_end, op2)] => {
-            let same_dir = (matches!(op1, "<" | "<=") && matches!(op2, "<" | "<="))
-                || (matches!(op1, ">" | ">=") && matches!(op2, ">" | ">="));
-            if !same_dir {
-                return FeatureKind::GeneralEnclosed;
-            }
-            let left = &tokens[..op1_start];
-            let mid = &tokens[op1_end..op2_start];
-            let right = &tokens[op2_end..];
-            if let [name_tok] = mid
-                && name_tok.kind == ValueTokenKind::Ident
-                && is_valid_feature_name(name_tok.raw)
-                && is_valid_mf_value(left)
-                && is_valid_mf_value(right)
-            {
-                return FeatureKind::Range { name: name_tok.raw };
-            }
-            FeatureKind::GeneralEnclosed
-        }
-        _ => FeatureKind::GeneralEnclosed,
+        None => FeatureKind::GeneralEnclosed,
     }
 }
 
@@ -625,63 +496,9 @@ fn is_valid_mf_value(tokens: &[ValueToken<'_>]) -> bool {
     if let Some(fn_name) = single_function_name(tokens) {
         return fn_name.eq_ignore_ascii_case("env") || is_math_function(fn_name);
     }
-    // Ratio: `<left> / <right>` where both operands are numbers or math/`env()` functions
-    let mut depth = 0usize;
-    let mut slash_idx = None;
-    for (i, tok) in tokens.iter().enumerate() {
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::Other if tok.raw == "(" => depth += 1,
-            ValueTokenKind::CloseParen => depth = depth.saturating_sub(1),
-            ValueTokenKind::Slash if depth == 0 => {
-                if slash_idx.is_some() {
-                    return false;
-                }
-                slash_idx = Some(i);
-            }
-            _ => {}
-        }
-    }
-    if let Some(idx) = slash_idx {
-        let left = &tokens[..idx];
-        let right = &tokens[idx + 1..];
-        return is_ratio_operand(left) && is_ratio_operand(right);
-    }
-    false
-}
-
-/// Returns `true` if `tokens` is a valid `<ratio>` operand (a number, `env()`, or math function).
-fn is_ratio_operand(tokens: &[ValueToken<'_>]) -> bool {
-    matches!(tokens, [single] if single.kind == ValueTokenKind::Number)
-        || single_function_name(tokens)
-            .is_some_and(|fn_name| fn_name.eq_ignore_ascii_case("env") || is_math_function(fn_name))
-}
-
-/// If `tokens` is a single balanced function call `[Function, ..., CloseParen]`, returns its name.
-fn single_function_name<'a>(tokens: &[ValueToken<'a>]) -> Option<&'a str> {
-    let first = tokens.first()?;
-    if first.kind != ValueTokenKind::Function {
-        return None;
-    }
-    let name = &first.raw[..first.raw.len() - 1];
-    if tokens.len() == 1 {
-        return Some(name);
-    }
-    let mut depth = 0usize;
-    for (i, tok) in tokens.iter().enumerate() {
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::Other if tok.raw == "(" => depth += 1,
-            ValueTokenKind::CloseParen => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return (i + 1 == tokens.len()).then_some(name);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    split_ratio_tokens(tokens).is_some_and(|(left, right)| {
+        is_math_or_env_ratio_operand(left) && is_math_or_env_ratio_operand(right)
+    })
 }
 
 impl Rule for MediaQueryNoInvalid {
@@ -707,27 +524,11 @@ fn scan_media_preludes(src: &str) -> Vec<(usize, usize)> {
     while i < len {
         let b = bytes[i];
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
+            i = skip_comment(bytes, i);
             continue;
         }
         if b == b'\'' || b == b'"' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = (i + 2).min(len);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
+            i = skip_quoted(bytes, i);
             continue;
         }
         if b == b'@' && i + 6 <= len && src[i + 1..i + 6].eq_ignore_ascii_case("media") {
@@ -741,27 +542,11 @@ fn scan_media_preludes(src: &str) -> Vec<(usize, usize)> {
                 while j < len {
                     let c = bytes[j];
                     if c == b'/' && j + 1 < len && bytes[j + 1] == b'*' {
-                        j += 2;
-                        while j + 1 < len && !(bytes[j] == b'*' && bytes[j + 1] == b'/') {
-                            j += 1;
-                        }
-                        j = (j + 2).min(len);
+                        j = skip_comment(bytes, j);
                         continue;
                     }
                     if c == b'\'' || c == b'"' {
-                        let quote = c;
-                        j += 1;
-                        while j < len {
-                            if bytes[j] == b'\\' {
-                                j = (j + 2).min(len);
-                                continue;
-                            }
-                            if bytes[j] == quote {
-                                j += 1;
-                                break;
-                            }
-                            j += 1;
-                        }
+                        j = skip_quoted(bytes, j);
                         continue;
                     }
                     match c {
@@ -799,11 +584,7 @@ fn lex_top_level_items<'a>(src: &'a str, start: usize, end: usize) -> Option<Vec
             continue;
         }
         if bytes[i] == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(end);
+            i = skip_block_comment_bounded(bytes, i, end);
             continue;
         }
         if bytes[i] == b'(' {
@@ -812,27 +593,11 @@ fn lex_top_level_items<'a>(src: &'a str, start: usize, end: usize) -> Option<Vec
             i += 1;
             while i < end && depth > 0 {
                 if bytes[i] == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
-                    i += 2;
-                    while i + 1 < end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        i += 1;
-                    }
-                    i = (i + 2).min(end);
+                    i = skip_block_comment_bounded(bytes, i, end);
                     continue;
                 }
                 if bytes[i] == b'\'' || bytes[i] == b'"' {
-                    let quote = bytes[i];
-                    i += 1;
-                    while i < end {
-                        if bytes[i] == b'\\' {
-                            i = (i + 2).min(end);
-                            continue;
-                        }
-                        if bytes[i] == quote {
-                            i += 1;
-                            break;
-                        }
-                        i += 1;
-                    }
+                    i = skip_string_bounded(bytes, i, end);
                     continue;
                 }
                 if bytes[i] == b'(' {
@@ -881,27 +646,11 @@ fn split_top_level_commas(src: &str, start: usize, end: usize) -> Vec<(usize, us
     let mut i = start;
     while i < end {
         if bytes[i] == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(end);
+            i = skip_block_comment_bounded(bytes, i, end);
             continue;
         }
         if bytes[i] == b'\'' || bytes[i] == b'"' {
-            let quote = bytes[i];
-            i += 1;
-            while i < end {
-                if bytes[i] == b'\\' {
-                    i = (i + 2).min(end);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
+            i = skip_string_bounded(bytes, i, end);
             continue;
         }
         match bytes[i] {

@@ -1,6 +1,5 @@
 //! Specify context or prefix notation for media feature ranges (`media-feature-range-notation`).
 //!
-
 //!
 //! # Checked Constructs
 //!
@@ -24,8 +23,9 @@ use crate::{
     fix::Fix,
     rules::Rule,
     utils::{
-        RANGE_TYPE_MEDIA_FEATURE_NAMES, ValueToken, ValueTokenKind, at_rule_prelude_span,
-        tokenize_value,
+        RANGE_TYPE_MEDIA_FEATURE_NAMES, ScannedMediaFeature, ValueToken, ValueTokenKind,
+        at_rule_prelude_span, scan_plain_or_range_media_feature, single_function_name,
+        split_ratio_tokens, tokenize_value,
     },
 };
 
@@ -57,7 +57,6 @@ crate::define_stx_lint! {
     fix = conditional,
     recommended = false,
     short_description = "Specify context or prefix notation for media feature ranges";
-
     #[derive(Debug, Clone, Copy)]
     pub struct MediaFeatureRangeNotation {
         /// Primary notation mode (`"context"` or `"prefix"`).
@@ -74,20 +73,6 @@ pub fn expected_message(expected: &str) -> String {
     format!("Expected \"{expected}\" media feature range notation")
 }
 
-/// Parsed representation of a plain or range media feature inside `( ... )`.
-enum ParsedFeature<'a> {
-    /// `<mf-name> : <mf-value>`
-    Plain {
-        name_tok: &'a ValueToken<'a>,
-        colon_tok: &'a ValueToken<'a>,
-    },
-    /// `<mf-name> <op> <mf-value>`, `<mf-value> <op> <mf-name>`, or `<mf-value> <op> <mf-name> <op> <mf-value>`
-    Range {
-        name_tok: &'a ValueToken<'a>,
-        exact_operator: bool,
-    },
-}
-
 impl MediaFeatureRangeNotation {
     /// Checks a single media feature `( ... )` token group.
     fn check_feature_group(
@@ -97,31 +82,29 @@ impl MediaFeatureRangeNotation {
         inner_tokens: &[ValueToken<'_>],
         ctx: &mut LintContext<'_>,
     ) {
-        let Some(parsed) = parse_plain_or_range_feature(inner_tokens) else {
+        let Some(parsed) =
+            scan_plain_or_range_media_feature(inner_tokens, is_ident, is_valid_mf_value)
+        else {
             return;
         };
-
         let (name_tok, is_plain, exact_op) = match parsed {
-            ParsedFeature::Plain {
+            ScannedMediaFeature::Plain {
                 name_tok,
                 colon_tok: _,
             } => (name_tok, true, false),
-            ParsedFeature::Range {
+            ScannedMediaFeature::Range {
                 name_tok,
                 exact_operator,
             } => (name_tok, false, exact_operator),
         };
-
         let feature_name = name_tok.raw.to_ascii_lowercase();
         let unprefixed = feature_name
             .strip_prefix("min-")
             .or_else(|| feature_name.strip_prefix("max-"))
             .unwrap_or(&feature_name);
-
         if !RANGE_TYPE_MEDIA_FEATURE_NAMES.contains(&unprefixed) {
             return;
         }
-
         let mut expected = self.mode;
         if self.except_exact_value {
             let plain_unprefixed = is_plain && feature_name.len() == unprefixed.len();
@@ -132,13 +115,12 @@ impl MediaFeatureRangeNotation {
                 };
             }
         }
-
         let fix = match (expected, parsed) {
-            (MediaRangeMode::Prefix, ParsedFeature::Plain { .. })
-            | (MediaRangeMode::Context, ParsedFeature::Range { .. }) => return,
+            (MediaRangeMode::Prefix, ScannedMediaFeature::Plain { .. })
+            | (MediaRangeMode::Context, ScannedMediaFeature::Range { .. }) => return,
             (
                 MediaRangeMode::Context,
-                ParsedFeature::Plain {
+                ScannedMediaFeature::Plain {
                     name_tok,
                     colon_tok,
                 },
@@ -160,9 +142,8 @@ impl MediaFeatureRangeNotation {
                     format!("{unprefixed}{after}{op}"),
                 ))
             }
-            (MediaRangeMode::Prefix, ParsedFeature::Range { .. }) => None,
+            (MediaRangeMode::Prefix, ScannedMediaFeature::Range { .. }) => None,
         };
-
         let full_span = Span {
             start: open_paren.span.start,
             end: close_paren.span.end,
@@ -186,188 +167,23 @@ fn is_valid_mf_value(tokens: &[ValueToken<'_>]) -> bool {
     if tokens.is_empty() {
         return false;
     }
-    // Single token: Ident, Number, or Dimension
     if let [single] = tokens {
         return matches!(
             single.kind,
             ValueTokenKind::Ident | ValueTokenKind::Number | ValueTokenKind::Dimension { .. }
         );
     }
-    // Single function call: `[Function, ..., CloseParen]`
-    if is_single_function(tokens) {
+    if single_function_name(tokens).is_some() {
         return true;
     }
-    // Ratio: `<left> / <right>` at depth 0
-    let mut depth = 0usize;
-    let mut slash_idx = None;
-    for (i, tok) in tokens.iter().enumerate() {
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::Other if tok.raw == "(" => depth += 1,
-            ValueTokenKind::CloseParen => depth = depth.saturating_sub(1),
-            ValueTokenKind::Slash if depth == 0 => {
-                if slash_idx.is_some() {
-                    return false;
-                }
-                slash_idx = Some(i);
-            }
-            _ => {}
-        }
-    }
-    if let Some(idx) = slash_idx {
-        let left = &tokens[..idx];
-        let right = &tokens[idx + 1..];
-        return is_ratio_operand(left) && is_ratio_operand(right);
-    }
-    false
+    split_ratio_tokens(tokens)
+        .is_some_and(|(left, right)| is_ratio_operand(left) && is_ratio_operand(right))
 }
 
 /// Returns `true` if `tokens` is a valid `<ratio>` operand (number or function).
 fn is_ratio_operand(tokens: &[ValueToken<'_>]) -> bool {
     matches!(tokens, [single] if single.kind == ValueTokenKind::Number)
-        || is_single_function(tokens)
-}
-
-/// Returns `true` if `tokens` forms a single balanced CSS function call.
-fn is_single_function(tokens: &[ValueToken<'_>]) -> bool {
-    let Some(first) = tokens.first() else {
-        return false;
-    };
-    if first.kind != ValueTokenKind::Function {
-        return false;
-    }
-    if tokens.len() == 1 {
-        return true;
-    }
-    let mut depth = 0usize;
-    for (i, tok) in tokens.iter().enumerate() {
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::Other if tok.raw == "(" => depth += 1,
-            ValueTokenKind::CloseParen => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return i + 1 == tokens.len();
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// Parses the tokens inside `( ... )` as a `MediaFeaturePlain` or `MediaFeatureRange`.
-fn parse_plain_or_range_feature<'a>(tokens: &'a [ValueToken<'a>]) -> Option<ParsedFeature<'a>> {
-    if tokens.is_empty() {
-        return None;
-    }
-
-    let mut depth = 0usize;
-    let mut colons = Vec::new();
-    let mut ops: Vec<(usize, usize, &'static str)> = Vec::new();
-    let mut i = 0usize;
-
-    while i < tokens.len() {
-        let tok = &tokens[i];
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::Other if tok.raw == "(" => {
-                if depth == 0 {
-                    // Nested media condition parens inside `( ... )`
-                    return None;
-                }
-                depth += 1;
-            }
-            ValueTokenKind::CloseParen => depth = depth.saturating_sub(1),
-            ValueTokenKind::Colon if depth == 0 => colons.push(i),
-            ValueTokenKind::Other if depth == 0 && matches!(tok.raw, "<" | ">" | "=") => {
-                if matches!(tok.raw, "<" | ">")
-                    && i + 1 < tokens.len()
-                    && tokens[i + 1].kind == ValueTokenKind::Other
-                    && tokens[i + 1].raw == "="
-                    && tok.span.end == tokens[i + 1].span.start
-                {
-                    let op = if tok.raw == "<" { "<=" } else { ">=" };
-                    ops.push((i, i + 2, op));
-                    i += 2;
-                    continue;
-                }
-                let op = match tok.raw {
-                    "<" => "<",
-                    ">" => ">",
-                    _ => "=",
-                };
-                ops.push((i, i + 1, op));
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-
-    if !colons.is_empty() {
-        if colons.len() != 1 || !ops.is_empty() || colons[0] != 1 {
-            return None;
-        }
-        let name_tok = &tokens[0];
-        let colon_tok = &tokens[1];
-        let val_tokens = &tokens[2..];
-        if !is_ident(name_tok) || !is_valid_mf_value(val_tokens) {
-            return None;
-        }
-        return Some(ParsedFeature::Plain {
-            name_tok,
-            colon_tok,
-        });
-    }
-
-    match *ops.as_slice() {
-        [(op_start, op_end, op)] => {
-            let left = &tokens[..op_start];
-            let right = &tokens[op_end..];
-            let exact_operator = op == "=";
-            if let [name_tok] = left
-                && is_ident(name_tok)
-                && is_valid_mf_value(right)
-            {
-                return Some(ParsedFeature::Range {
-                    name_tok,
-                    exact_operator,
-                });
-            }
-            if let [name_tok] = right
-                && is_ident(name_tok)
-                && is_valid_mf_value(left)
-            {
-                return Some(ParsedFeature::Range {
-                    name_tok,
-                    exact_operator,
-                });
-            }
-            None
-        }
-        [(op1_start, op1_end, op1), (op2_start, op2_end, op2)] => {
-            let same_dir = (matches!(op1, "<" | "<=") && matches!(op2, "<" | "<="))
-                || (matches!(op1, ">" | ">=") && matches!(op2, ">" | ">="));
-            if !same_dir {
-                return None;
-            }
-            let left = &tokens[..op1_start];
-            let mid = &tokens[op1_end..op2_start];
-            let right = &tokens[op2_end..];
-            if let [name_tok] = mid
-                && is_ident(name_tok)
-                && is_valid_mf_value(left)
-                && is_valid_mf_value(right)
-            {
-                return Some(ParsedFeature::Range {
-                    name_tok,
-                    exact_operator: false,
-                });
-            }
-            None
-        }
-        _ => None,
-    }
+        || single_function_name(tokens).is_some()
 }
 
 /// Walks a single `<media-query>` token slice and visits each valid parenthesized feature group.
@@ -379,7 +195,6 @@ fn walk_media_query(
     if tokens.is_empty() || is_media_query_invalid(tokens) {
         return;
     }
-
     // Track `(` tokens: `true` for plain `(`, `false` for `Function(`.
     let mut stack: Vec<(usize, bool)> = Vec::new();
     for (idx, tok) in tokens.iter().enumerate() {
@@ -409,7 +224,6 @@ fn is_media_query_invalid(tokens: &[ValueToken<'_>]) -> bool {
     let mut saw_not_before_parens = false;
     let mut saw_parens_after_not = false;
     let mut combinator_kind: Option<&str> = None;
-
     for tok in tokens {
         match tok.kind {
             ValueTokenKind::Function => depth += 1,
@@ -464,7 +278,6 @@ impl Rule for MediaFeatureRangeNotation {
             return;
         };
         let params = ctx.slice(p_span);
-
         // Upstream prefilter, skipped when `except: ["exact-value"]` is enabled.
         if !self.except_exact_value {
             let lower = params.to_ascii_lowercase();
@@ -476,11 +289,9 @@ impl Rule for MediaFeatureRangeNotation {
                 return;
             }
         }
-
         let tokens = tokenize_value(ctx.source, p_span);
         let mut depth = 0usize;
         let mut query_start = 0usize;
-
         for (i, tok) in tokens.iter().enumerate() {
             match tok.kind {
                 ValueTokenKind::Function => depth += 1,

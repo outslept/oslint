@@ -1,7 +1,6 @@
 //! Limits the number of values for a list of properties within declarations
 //! (`declaration-property-max-values`).
 //!
-
 //!
 //! # Checked Constructs
 //!
@@ -18,7 +17,10 @@ use oxc_css_parser::{Span, ast::Declaration};
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{OptionMatcher, decl_value_span, ident_name, is_standard_syntax_value},
+    utils::{
+        OptionMatcher, decl_value_span, ident_name, is_standard_syntax_value, skip_comment,
+        skip_escape, skip_quoted,
+    },
 };
 
 crate::define_stx_lint! {
@@ -89,7 +91,6 @@ impl Rule for DeclarationPropertyMaxValues {
         if (count_value_nodes(value) as u64) <= max {
             return;
         }
-
         let end = if ctx.source.as_bytes().get(decl.span.end as usize) == Some(&b';') {
             decl.span.end + 1
         } else {
@@ -106,55 +107,11 @@ impl Rule for DeclarationPropertyMaxValues {
     }
 }
 
-/// Advances past a backslash escape sequence starting at `backslash_idx`,
-/// respecting UTF-8 character boundaries.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    let next = backslash_idx + 1;
-    if next >= s.len() {
-        return s.len();
-    }
-    match s[next..].chars().next() {
-        Some(ch) => next + ch.len_utf8(),
-        None => s.len(),
-    }
-}
-
-/// Advances past a quoted string starting at `quote_idx`.
-#[inline]
-fn skip_quoted(s: &str, quote_idx: usize) -> usize {
-    let bytes = s.as_bytes();
-    let quote = bytes[quote_idx];
-    let mut i = quote_idx + 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i = skip_escape(s, i),
-            b if b == quote => return i + 1,
-            _ => i += 1,
-        }
-    }
-    bytes.len()
-}
-
-/// Advances past a `/* ... */` block comment starting at `start_idx`.
-#[inline]
-fn skip_block_comment(bytes: &[u8], start_idx: usize) -> usize {
-    let mut i = start_idx + 2;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-            return i + 2;
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
 /// Advances past a parenthesized group `(...)` starting at `open_paren_idx`.
 #[inline]
 fn skip_parenthesized(s: &str, open_paren_idx: usize, is_url: bool) -> usize {
     let bytes = s.as_bytes();
     let mut i = open_paren_idx + 1;
-
     if is_url {
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
             i += 1;
@@ -170,14 +127,13 @@ fn skip_parenthesized(s: &str, open_paren_idx: usize, is_url: bool) -> usize {
             return bytes.len();
         }
     }
-
     let mut depth = 1usize;
     while i < bytes.len() && depth > 0 {
         match bytes[i] {
             b'\\' => i = skip_escape(s, i),
-            b'"' | b'\'' => i = skip_quoted(s, i),
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
             b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(bytes, i);
+                i = skip_comment(bytes, i);
             }
             b'(' => {
                 depth += 1;
@@ -201,21 +157,20 @@ fn count_value_nodes(value: &str) -> usize {
     let len = bytes.len();
     let mut i = 0;
     let mut count = 0;
-
     while i < len {
         match bytes[i] {
             b' ' | b'\t' | b'\n' | b'\r' | 0x0c => {
                 i += 1;
             }
             b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(bytes, i);
+                i = skip_comment(bytes, i);
             }
             b',' | b':' | b'/' => {
                 i += 1;
             }
             b'"' | b'\'' => {
                 count += 1;
-                i = skip_quoted(value, i);
+                i = skip_quoted(bytes, i);
             }
             b'(' => {
                 count += 1;
@@ -244,7 +199,6 @@ fn count_value_nodes(value: &str) -> usize {
             }
         }
     }
-
     count
 }
 

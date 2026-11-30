@@ -1,6 +1,5 @@
 //! Disallow unknown values for media features (`media-feature-name-value-no-unknown`).
 //!
-
 //!
 //! # Checked Constructs
 //!
@@ -33,8 +32,9 @@ use crate::{
     utils::{
         LENGTH_UNITS, MEDIA_FEATURE_NAMES, OptionMatcher, RESOLUTION_UNITS, ValueToken,
         ValueTokenKind, at_rule_prelude_span, in_set_ignore_case, is_math_function,
-        media_feature_name_allowed_value_keywords, media_feature_name_allowed_value_types,
-        options_matches, parse_primary_option_matchers, unprefixed,
+        is_math_or_env_ratio_operand, media_feature_name_allowed_value_keywords,
+        media_feature_name_allowed_value_types, options_matches, parse_primary_option_matchers,
+        single_function_name, split_ratio_tokens, unprefixed,
     },
 };
 
@@ -55,7 +55,6 @@ crate::define_stx_lint! {
     "media-feature-name-value-no-unknown", correctness,
     recommended = true,
     short_description = "Disallow unknown values for media features";
-
     #[derive(Debug, Default)]
     pub struct MediaFeatureNameValueNoUnknown {
         /// Configured `(feature_name_matcher, keyword_value_matchers)` ignore entries.
@@ -86,11 +85,11 @@ impl MediaFeatureNameValueNoUnknown {
     fn accepts_value(&self, name: &str, tokens: &[ValueToken<'_>]) -> bool {
         let types = media_feature_name_allowed_value_types(name).unwrap_or_default();
         let has = |ty| types.contains(&ty);
-
         if let Some((left, right)) = split_ratio_tokens(tokens) {
-            return has("ratio") && is_ratio_part(left) && is_ratio_part(right);
+            return has("ratio")
+                && is_math_or_env_ratio_operand(left)
+                && is_math_or_env_ratio_operand(right);
         }
-
         if let Some(function) = single_function_name(tokens) {
             return function.eq_ignore_ascii_case("env")
                 || (is_math_function(function)
@@ -98,11 +97,9 @@ impl MediaFeatureNameValueNoUnknown {
                         .iter()
                         .any(|ty| has(ty)));
         }
-
         let [first] = tokens else {
             return true;
         };
-
         match first.kind {
             ValueTokenKind::Ident if !first.raw.starts_with(['$', '@']) => {
                 let lower = first.raw.to_ascii_lowercase();
@@ -138,66 +135,6 @@ pub fn rejected_message(name: &str, value: &str) -> String {
     format!("Unknown media feature value \"{value}\" for name \"{name}\"")
 }
 
-/// If `tokens` represents a single CSS function call, returns the function name without `(`.
-fn single_function_name<'a>(tokens: &[ValueToken<'a>]) -> Option<&'a str> {
-    let first = tokens.first()?;
-    if first.kind != ValueTokenKind::Function {
-        return None;
-    }
-    let name = &first.raw[..first.raw.len() - 1];
-    if tokens.len() == 1 {
-        return Some(name);
-    }
-    let mut depth = 0usize;
-    for (idx, tok) in tokens.iter().enumerate() {
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::Other if tok.raw == "(" => depth += 1,
-            ValueTokenKind::CloseParen => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return (idx + 1 == tokens.len()).then_some(name);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Splits `tokens` around a single top-level `/` if one is present.
-fn split_ratio_tokens<'a>(
-    tokens: &'a [ValueToken<'a>],
-) -> Option<(&'a [ValueToken<'a>], &'a [ValueToken<'a>])> {
-    let mut depth = 0usize;
-    let mut slash_idx = None;
-    for (idx, tok) in tokens.iter().enumerate() {
-        match tok.kind {
-            ValueTokenKind::Function => depth += 1,
-            ValueTokenKind::Other if tok.raw == "(" => depth += 1,
-            ValueTokenKind::CloseParen => depth = depth.saturating_sub(1),
-            ValueTokenKind::Slash if depth == 0 => {
-                if slash_idx.is_some() {
-                    return None;
-                }
-                slash_idx = Some(idx);
-            }
-            _ => {}
-        }
-    }
-    let idx = slash_idx?;
-    let left = &tokens[..idx];
-    let right = &tokens[idx + 1..];
-    (!left.is_empty() && !right.is_empty()).then_some((left, right))
-}
-
-/// Returns `true` if `tokens` is a valid `<ratio>` operand (a number, `env()`, or math function).
-fn is_ratio_part(tokens: &[ValueToken<'_>]) -> bool {
-    matches!(tokens, [tok] if tok.kind == ValueTokenKind::Number)
-        || single_function_name(tokens)
-            .is_some_and(|name| name.eq_ignore_ascii_case("env") || is_math_function(name))
-}
-
 impl Rule for MediaFeatureNameValueNoUnknown {
     fn name(&self) -> &'static str {
         Self::NAME
@@ -210,7 +147,6 @@ impl Rule for MediaFeatureNameValueNoUnknown {
         let Some(prelude) = at_rule_prelude_span(ctx.source, at_rule) else {
             return;
         };
-
         for_each_media_feature(ctx.source, prelude, |name, values| {
             let lower = name.raw.to_ascii_lowercase();
             let normalized = unprefixed(&lower);
@@ -221,7 +157,6 @@ impl Rule for MediaFeatureNameValueNoUnknown {
                 .strip_prefix("min-")
                 .or_else(|| normalized.strip_prefix("max-"))
                 .unwrap_or(normalized);
-
             for &tokens in values {
                 if self.accepts_value(base, tokens) {
                     continue;
