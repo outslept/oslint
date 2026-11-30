@@ -5,6 +5,7 @@
 //! span ends are exclusive. These are lexical scans, not CSS grammar validators.
 
 use crate::utils::{
+    is_valid_hex,
     reference::{LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, in_set_ignore_case},
     text::{skip_comment, skip_quoted, trim_subslice},
 };
@@ -1624,6 +1625,434 @@ where
             i = if j < end { j + 1 } else { end };
         }
     }
+}
+
+/// Scans declaration values in `source` (including preprocessor variable declarations)
+/// for valid 3-, 4-, 6-, and 8-digit hex color word tokens outside `url(...)` arguments,
+/// invoking `on_hex(word, span)` for each match.
+pub fn for_each_hex_color_in_declarations<'a>(
+    source: &'a str,
+    mut on_hex: impl FnMut(&'a str, Span),
+) {
+    if !source.contains('#') {
+        return;
+    }
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut pos = 0usize;
+    let mut paren_depth = 0usize;
+    let mut colon_pos: Option<usize> = None;
+    let mut at_stmt_start = true;
+    let mut is_at_rule_stmt = false;
+
+    while pos < len {
+        let b = bytes[pos];
+        if b.is_ascii_whitespace() {
+            pos += 1;
+            continue;
+        }
+        if b == b'\\' {
+            at_stmt_start = false;
+            pos = (pos + 2).min(len);
+            continue;
+        }
+        if let Some(next) =
+            skip_any_comment(bytes, pos, len).or_else(|| skip_comment_or_string(bytes, pos, len))
+        {
+            if matches!(b, b'"' | b'\'') {
+                at_stmt_start = false;
+            }
+            pos = next;
+            continue;
+        }
+        if at_stmt_start && paren_depth == 0 {
+            is_at_rule_stmt = b == b'@';
+            at_stmt_start = false;
+        }
+        if b == b'(' {
+            paren_depth += 1;
+            pos += 1;
+            continue;
+        }
+        if b == b')' {
+            paren_depth = paren_depth.saturating_sub(1);
+            pos += 1;
+            continue;
+        }
+        if paren_depth == 0 {
+            if b == b':' && colon_pos.is_none() && !is_at_rule_stmt {
+                colon_pos = Some(pos);
+                pos += 1;
+                continue;
+            }
+            if b == b'{' {
+                if pos > 0
+                    && bytes[pos - 1] == b'#'
+                    && let Some(next) = skip_interpolation_brace(bytes, pos, len)
+                {
+                    pos = next;
+                    continue;
+                }
+                colon_pos = None;
+                at_stmt_start = true;
+                is_at_rule_stmt = false;
+                pos += 1;
+                continue;
+            }
+            if b == b';' || b == b'}' {
+                if let Some(colon) = colon_pos {
+                    scan_hex_colors_in_value_range(source, colon + 1, pos, &mut on_hex);
+                }
+                colon_pos = None;
+                at_stmt_start = true;
+                is_at_rule_stmt = false;
+                pos += 1;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+
+    if let Some(colon) = colon_pos {
+        scan_hex_colors_in_value_range(source, colon + 1, len, &mut on_hex);
+    }
+}
+
+fn scan_hex_colors_in_value_range<'a>(
+    source: &'a str,
+    val_start: usize,
+    val_end: usize,
+    on_hex: &mut impl FnMut(&'a str, Span),
+) {
+    let bytes = source.as_bytes();
+    let mut i = val_start;
+    while i < val_end {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() || matches!(b, b',' | b':' | b'(' | b')' | b';') {
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < val_end && bytes[i + 1] == b'*' {
+            i = skip_comment(&bytes[..val_end], i);
+            continue;
+        }
+        if b == b'/'
+            && i + 1 < val_end
+            && bytes[i + 1] == b'/'
+            && (i == val_start || bytes[i - 1] != b':')
+        {
+            i += 2;
+            while i < val_end && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' {
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            i = skip_quoted(&bytes[..val_end], i);
+            continue;
+        }
+        let word_start = i;
+        while i < val_end {
+            let cur = bytes[i];
+            if cur == b'\\' {
+                i = (i + 2).min(val_end);
+                continue;
+            }
+            if cur == b'#'
+                && i + 1 < val_end
+                && bytes[i + 1] == b'{'
+                && let Some(next) = skip_interpolation_brace(bytes, i + 1, val_end)
+            {
+                i = next;
+                continue;
+            }
+            if cur.is_ascii_whitespace()
+                || matches!(
+                    cur,
+                    b',' | b'/' | b'(' | b')' | b'{' | b'}' | b';' | b':' | b'"' | b'\''
+                )
+            {
+                break;
+            }
+            i += 1;
+        }
+        let word_end = i;
+        if word_start == word_end {
+            i += 1;
+            continue;
+        }
+        let word = &source[word_start..word_end];
+        if word_end < val_end && bytes[word_end] == b'(' {
+            if word.eq_ignore_ascii_case("url") {
+                i = find_matching_paren_in_range(bytes, word_end, val_end)
+                    .map_or(val_end, |close| close + 1);
+            } else {
+                i = word_end + 1;
+            }
+            continue;
+        }
+        if crate::utils::is_valid_hex(word) {
+            on_hex(
+                word,
+                Span {
+                    start: word_start as u32,
+                    end: word_end as u32,
+                },
+            );
+        }
+    }
+}
+
+#[must_use]
+fn find_matching_paren_in_range(bytes: &[u8], open_paren_pos: usize, len: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut pos = open_paren_pos;
+    while pos < len {
+        let b = bytes[pos];
+        if b == b'\\' {
+            pos = (pos + 2).min(len);
+            continue;
+        }
+        if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+            pos = skip_comment(&bytes[..len], pos);
+            continue;
+        }
+        if b == b'/'
+            && pos + 1 < len
+            && bytes[pos + 1] == b'/'
+            && (pos == open_paren_pos || bytes[pos - 1] != b':')
+        {
+            pos += 2;
+            while pos < len && bytes[pos] != b'\n' {
+                pos += 1;
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            pos = skip_quoted(&bytes[..len], pos);
+            continue;
+        }
+        if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(pos);
+            }
+        }
+        pos += 1;
+    }
+    None
+}
+
+/// A parsed `postcss-value-parser` word or function node with byte offsets relative
+/// to the declaration value slice.
+#[derive(Debug, Clone)]
+pub enum ValueNode {
+    /// A `word` node with byte offsets `start..end` in the declaration value slice.
+    Word {
+        /// Start byte offset in the declaration value slice.
+        start: usize,
+        /// End byte offset in the declaration value slice.
+        end: usize,
+    },
+    /// A `function` node (including unnamed parenthesized blocks) and its child nodes.
+    Function {
+        /// Start byte offset of the function name in the declaration value slice.
+        name_start: usize,
+        /// End byte offset of the function name in the declaration value slice.
+        name_end: usize,
+        /// Start byte offset of the full function expression in the declaration value slice.
+        full_start: usize,
+        /// End byte offset of the full function expression in the declaration value slice.
+        full_end: usize,
+        /// Child nodes inside the function's parentheses.
+        children: Vec<ValueNode>,
+    },
+}
+
+/// Parses a declaration value string into a tree of [`ValueNode`] items.
+#[must_use]
+pub fn parse_declaration_value_nodes(s: &str) -> Vec<ValueNode> {
+    let bytes = s.as_bytes();
+    let (nodes, _) = parse_declaration_value_slice(s, bytes, 0, bytes.len(), false);
+    nodes
+}
+
+#[inline]
+#[must_use]
+fn skip_escape_bounded(s: &str, i: usize, limit: usize) -> usize {
+    if i + 1 >= limit {
+        return limit;
+    }
+    let next_char_len = s[i + 1..limit].chars().next().map_or(1, char::len_utf8);
+    (i + 1 + next_char_len).min(limit)
+}
+
+fn parse_declaration_value_slice(
+    s: &str,
+    bytes: &[u8],
+    mut i: usize,
+    limit: usize,
+    stop_at_close_paren: bool,
+) -> (Vec<ValueNode>, usize) {
+    let mut nodes = Vec::new();
+    while i < limit {
+        let b = bytes[i];
+        if stop_at_close_paren && b == b')' {
+            return (nodes, i + 1);
+        }
+        if b.is_ascii_whitespace() || matches!(b, b',' | b'/' | b':') {
+            if b == b'/' && i + 1 < limit && bytes[i + 1] == b'*' {
+                i = skip_comment(&bytes[..limit], i);
+                continue;
+            }
+            if b == b'/' && i + 1 < limit && bytes[i + 1] == b'/' {
+                i += 2;
+                while i < limit && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            i = skip_quoted(&bytes[..limit], i);
+            continue;
+        }
+        if b == b'(' {
+            let full_start = i;
+            let (children, next_i) = parse_declaration_value_slice(s, bytes, i + 1, limit, true);
+            nodes.push(ValueNode::Function {
+                name_start: full_start,
+                name_end: full_start,
+                full_start,
+                full_end: next_i,
+                children,
+            });
+            i = next_i;
+            continue;
+        }
+
+        let word_start = i;
+        while i < limit {
+            let c = bytes[i];
+            if c == b'\\' {
+                i = skip_escape_bounded(s, i, limit);
+                continue;
+            }
+            if (c == b'#' || c == b'@') && i + 1 < limit && bytes[i + 1] == b'{' {
+                i += 2;
+                let mut depth = 1usize;
+                while i < limit && depth > 0 {
+                    match bytes[i] {
+                        b'{' => depth += 1,
+                        b'}' => depth -= 1,
+                        b'\\' => {
+                            i = skip_escape_bounded(s, i, limit);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            if c.is_ascii_whitespace()
+                || matches!(c, b',' | b'/' | b':' | b'(' | b')' | b'\'' | b'"')
+            {
+                break;
+            }
+            i += 1;
+        }
+        let word_end = i;
+        if i < limit && bytes[i] == b'(' {
+            let func_name = &s[word_start..word_end];
+            if func_name.to_ascii_lowercase().ends_with("url") {
+                let (children, next_i) = parse_url_value_args(s, bytes, i + 1, limit);
+                nodes.push(ValueNode::Function {
+                    name_start: word_start,
+                    name_end: word_end,
+                    full_start: word_start,
+                    full_end: next_i,
+                    children,
+                });
+                i = next_i;
+            } else {
+                let (children, next_i) =
+                    parse_declaration_value_slice(s, bytes, i + 1, limit, true);
+                nodes.push(ValueNode::Function {
+                    name_start: word_start,
+                    name_end: word_end,
+                    full_start: word_start,
+                    full_end: next_i,
+                    children,
+                });
+                i = next_i;
+            }
+        } else if word_end > word_start {
+            nodes.push(ValueNode::Word {
+                start: word_start,
+                end: word_end,
+            });
+        } else {
+            i += 1;
+        }
+    }
+    (nodes, i)
+}
+
+fn parse_url_value_args(
+    s: &str,
+    bytes: &[u8],
+    mut i: usize,
+    limit: usize,
+) -> (Vec<ValueNode>, usize) {
+    while i < limit && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i < limit && (bytes[i] == b'\'' || bytes[i] == b'"') {
+        i = skip_quoted(&bytes[..limit], i);
+        while i < limit && bytes[i] != b')' {
+            i += 1;
+        }
+        let end = if i < limit && bytes[i] == b')' {
+            i + 1
+        } else {
+            i
+        };
+        return (Vec::new(), end);
+    }
+    let arg_start = i;
+    while i < limit && bytes[i] != b')' {
+        if bytes[i] == b'\\' {
+            i = skip_escape_bounded(s, i, limit);
+            continue;
+        }
+        i += 1;
+    }
+    let mut arg_end = i;
+    while arg_end > arg_start && bytes[arg_end - 1].is_ascii_whitespace() {
+        arg_end -= 1;
+    }
+    let next_i = if i < limit && bytes[i] == b')' {
+        i + 1
+    } else {
+        i
+    };
+    let mut children = Vec::new();
+    if arg_end > arg_start {
+        children.push(ValueNode::Word {
+            start: arg_start,
+            end: arg_end,
+        });
+    }
+    (children, next_i)
 }
 
 #[cfg(test)]

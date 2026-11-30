@@ -13,8 +13,8 @@ use crate::{
         COLOR_PROPERTIES, FONT_FAMILY_KEYWORDS, NAMED_COLORS_KEYWORDS, OptionMatcher,
         SYSTEM_COLORS_KEYWORDS, UNITS, ValueToken, ValueTokenKind, decl_value_span, function_ident,
         ident_name, in_set_ignore_case, is_custom_property, is_math_function,
-        is_standard_syntax_value, is_valid_hex, options_matches, parse_primary_option_matchers,
-        tokenize_value,
+        is_standard_syntax_value, options_matches, parse_primary_option_matchers,
+        syntax::is_valid_hex, tokenize_value,
     },
 };
 

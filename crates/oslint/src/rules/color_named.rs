@@ -20,13 +20,18 @@
 //!    preprocessor variables (`$var`, `@var`), interpolations (`#{...}`,
 //!    `@{...}`, `${...}`), and parenthesized non-function lists/maps.
 
-use crate::context::LintContext;
-use crate::diagnostic::Severity;
-use crate::rules::Rule;
-use crate::utils::ast::decl_value_raw;
-use oxc_css_parser::Span;
-use oxc_css_parser::ast::Declaration;
-use regex::Regex;
+use crate::{
+    context::LintContext,
+    diagnostic::Severity,
+    rules::Rule,
+    utils::{
+        ast::decl_value_raw,
+        scan::{ValueNode, parse_declaration_value_nodes},
+        syntax::{is_standard_syntax_function, is_standard_syntax_value},
+        text::{StringOrRegex, strip_vendor_prefix},
+    },
+};
+use oxc_css_parser::{Span, ast::Declaration};
 use serde_json::{Map, Value};
 
 /// Primary mode for `color-named`.
@@ -38,54 +43,6 @@ pub enum Mode {
     AlwaysWherePossible,
 }
 
-/// Matcher supporting exact strings or `/pattern/flags` regular expressions.
-#[derive(Debug, Clone)]
-enum StringOrRegex {
-    /// Exact case-sensitive string match.
-    Exact(String),
-    /// Compiled regular expression match.
-    Regex(Regex),
-}
-
-impl StringOrRegex {
-    /// Parses a JSON string into either a slash-delimited regex or an exact string matcher.
-    #[must_use]
-    fn parse(s: &str) -> Option<Self> {
-        if s.starts_with('/')
-            && s.len() >= 2
-            && let Some(last_slash) = s[1..].rfind('/')
-        {
-            let pattern = &s[1..=last_slash];
-            let flags = &s[last_slash + 2..];
-            let mut prefix = String::new();
-            for flag in ['i', 'm', 's'] {
-                if flags.contains(flag) {
-                    prefix.push(flag);
-                }
-            }
-            let full_pattern = if prefix.is_empty() {
-                pattern.to_string()
-            } else {
-                format!("(?{prefix}){pattern}")
-            };
-            if let Ok(re) = Regex::new(&full_pattern) {
-                return Some(Self::Regex(re));
-            }
-        }
-        Some(Self::Exact(s.to_string()))
-    }
-
-    /// Returns `true` if `candidate` matches this matcher.
-    #[inline]
-    #[must_use]
-    fn is_match(&self, candidate: &str) -> bool {
-        match self {
-            Self::Exact(s) => s == candidate,
-            Self::Regex(re) => re.is_match(candidate),
-        }
-    }
-}
-
 crate::define_stx_lint! {
     /// Require or disallow named colors.
     ///
@@ -95,7 +52,6 @@ crate::define_stx_lint! {
     /// `ignoreProperties`, and `ignoreFunctions` filters.
     "color-named", style,
     short_description = "Require or disallow named colors.";
-
     pub struct ColorNamed {
         /// Configured primary mode (`"never"` or `"always-where-possible"`).
         pub mode: Mode,
@@ -123,11 +79,9 @@ impl ColorNamed {
             "always-where-possible" => Mode::AlwaysWherePossible,
             _ => return None,
         };
-
         let mut ignore_inside_function = false;
         let mut ignore_properties = Vec::new();
         let mut ignore_functions = Vec::new();
-
         if let Some(sec) = secondary {
             if let Some(ignore_val) = sec.get("ignore") {
                 if ignore_val.as_str() == Some("inside-function") {
@@ -140,16 +94,13 @@ impl ColorNamed {
                     }
                 }
             }
-
             if let Some(props_val) = sec.get("ignoreProperties") {
-                Self::collect_matchers(props_val, &mut ignore_properties);
+                StringOrRegex::collect_from_json(props_val, &mut ignore_properties);
             }
-
             if let Some(funcs_val) = sec.get("ignoreFunctions") {
-                Self::collect_matchers(funcs_val, &mut ignore_functions);
+                StringOrRegex::collect_from_json(funcs_val, &mut ignore_functions);
             }
         }
-
         Some(Self {
             mode,
             ignore_inside_function,
@@ -157,23 +108,6 @@ impl ColorNamed {
             ignore_functions,
             severity,
         })
-    }
-
-    /// Collects `StringOrRegex` matchers from a string or array JSON value.
-    fn collect_matchers(val: &Value, out: &mut Vec<StringOrRegex>) {
-        if let Some(s) = val.as_str() {
-            if let Some(matcher) = StringOrRegex::parse(s) {
-                out.push(matcher);
-            }
-        } else if let Some(arr) = val.as_array() {
-            for item in arr {
-                if let Some(s) = item.as_str()
-                    && let Some(matcher) = StringOrRegex::parse(s)
-                {
-                    out.push(matcher);
-                }
-            }
-        }
     }
 
     /// Returns `true` if `prop` matches `ignoreProperties`.
@@ -214,18 +148,13 @@ impl Rule for ColorNamed {
         let prop = ctx
             .slice_range(decl.span.start, decl.colon_span.start)
             .trim();
-        if accepts_custom_idents(prop) {
+        if accepts_custom_idents(prop) || self.is_ignored_property(prop) {
             return;
         }
-        if self.is_ignored_property(prop) {
-            return;
-        }
-
         let Some((val_raw, val_span)) = decl_value_raw(ctx.source, decl) else {
             return;
         };
-
-        let nodes = parse_value_nodes(val_raw);
+        let nodes = parse_declaration_value_nodes(val_raw);
         self.walk_nodes(&nodes, val_raw, val_span.start, ctx);
     }
 }
@@ -279,19 +208,12 @@ impl ColorNamed {
                     children,
                 } => {
                     let func_name = &raw_source[*name_start..*name_end];
-                    // Returning `false` in `valueParser.walk` skips children as well.
-                    if self.ignore_inside_function {
+                    if self.ignore_inside_function
+                        || self.is_ignored_function(func_name)
+                        || !is_standard_syntax_function(func_name)
+                    {
                         continue;
                     }
-                    if self.is_ignored_function(func_name) {
-                        continue;
-                    }
-                    if !is_standard_syntax_function(func_name) {
-                        continue;
-                    }
-
-                    // Returning `undefined` for `!isStandardSyntaxValue(value)` only skips
-                    // checking the function node itself while still walking its children.
                     if is_standard_syntax_value(func_name) && self.mode == Mode::AlwaysWherePossible
                     {
                         let raw_color_string = &raw_source[*full_start..*full_end];
@@ -306,7 +228,6 @@ impl ColorNamed {
                             ctx.report(self.name(), span, expected_msg(&color_string, named));
                         }
                     }
-
                     self.walk_nodes(children, raw_source, base_offset, ctx);
                 }
             }
@@ -343,314 +264,6 @@ fn accepts_custom_idents(prop: &str) -> bool {
             | "view-transition-name"
             | "will-change"
     )
-}
-
-/// Strips a standard vendor prefix (e.g. `-webkit-`, `-moz-`) if present.
-#[inline]
-#[must_use]
-fn strip_vendor_prefix(s: &str) -> &str {
-    if let Some(rest) = s.strip_prefix('-')
-        && !rest.starts_with('-')
-        && let Some(idx) = rest.find('-')
-    {
-        return &rest[idx + 1..];
-    }
-    s
-}
-
-/// Mirrors Stylelint's `isStandardSyntaxFunction(node)`.
-#[inline]
-#[must_use]
-fn is_standard_syntax_function(name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    if name.starts_with("#{") || name.starts_with("${") || name.starts_with('`') {
-        return false;
-    }
-    true
-}
-
-/// Mirrors Stylelint's `isStandardSyntaxValue(value)`.
-#[must_use]
-fn is_standard_syntax_value(value: &str) -> bool {
-    if value.is_empty() {
-        return false;
-    }
-
-    let normalized = if matches!(value.as_bytes()[0], b'-' | b'+' | b'*' | b'/') {
-        &value[1..]
-    } else {
-        value
-    };
-
-    if normalized.starts_with('$') || normalized.starts_with('@') {
-        return false;
-    }
-
-    if has_interpolation(normalized) {
-        return false;
-    }
-
-    if value.starts_with("__MSG_")
-        && value.ends_with("__")
-        && value.len() > 8
-        && !value[6..value.len() - 2].chars().any(char::is_whitespace)
-    {
-        return false;
-    }
-
-    true
-}
-
-/// Returns `true` if `s` contains SCSS, Less, PostCSS Simple Vars, or template interpolation.
-#[inline]
-#[must_use]
-fn has_interpolation(s: &str) -> bool {
-    if let Some(open) = s.find('{')
-        && let Some(close_rel) = s[open + 1..].find('}')
-        && close_rel > 0
-    {
-        return true;
-    }
-    if let Some(open) = s.find("$(")
-        && let Some(close_rel) = s[open + 2..].find(')')
-        && close_rel > 0
-    {
-        return true;
-    }
-    false
-}
-
-/// A parsed `postcss-value-parser` word or function node.
-#[derive(Debug)]
-enum ValueNode {
-    /// A `word` node with byte offsets in the declaration value slice.
-    Word { start: usize, end: usize },
-    /// A `function` node (including unnamed parenthesized blocks) and its child nodes.
-    Function {
-        name_start: usize,
-        name_end: usize,
-        full_start: usize,
-        full_end: usize,
-        children: Vec<ValueNode>,
-    },
-}
-
-/// Parses a declaration value string into a tree of `ValueNode` items.
-#[must_use]
-fn parse_value_nodes(s: &str) -> Vec<ValueNode> {
-    let bytes = s.as_bytes();
-    let (nodes, _) = parse_value_slice(s, bytes, 0, bytes.len(), false);
-    nodes
-}
-
-/// Advances past an escape sequence starting at `i` (where `bytes[i] == b'\\'`),
-/// respecting UTF-8 character boundaries.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, i: usize, limit: usize) -> usize {
-    if i + 1 >= limit {
-        return limit;
-    }
-    let next_char_len = s[i + 1..limit].chars().next().map_or(1, char::len_utf8);
-    (i + 1 + next_char_len).min(limit)
-}
-
-/// Recursively parses a slice of a declaration value into `ValueNode` items.
-fn parse_value_slice(
-    s: &str,
-    bytes: &[u8],
-    mut i: usize,
-    limit: usize,
-    stop_at_close_paren: bool,
-) -> (Vec<ValueNode>, usize) {
-    let mut nodes = Vec::new();
-    while i < limit {
-        let b = bytes[i];
-        if stop_at_close_paren && b == b')' {
-            return (nodes, i + 1);
-        }
-
-        // Whitespace, dividers, or comments
-        if b.is_ascii_whitespace() || matches!(b, b',' | b'/' | b':') {
-            if b == b'/' && i + 1 < limit && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < limit && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(limit);
-                continue;
-            }
-            if b == b'/' && i + 1 < limit && bytes[i + 1] == b'/' {
-                i += 2;
-                while i < limit && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-
-        // Quoted strings
-        if b == b'\'' || b == b'"' {
-            let quote = b;
-            i += 1;
-            while i < limit {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i, limit);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-
-        // Parenthesized block without function name (e.g. Sass map/list)
-        if b == b'(' {
-            let full_start = i;
-            let (children, next_i) = parse_value_slice(s, bytes, i + 1, limit, true);
-            nodes.push(ValueNode::Function {
-                name_start: full_start,
-                name_end: full_start,
-                full_start,
-                full_end: next_i,
-                children,
-            });
-            i = next_i;
-            continue;
-        }
-
-        // Word or function name
-        let word_start = i;
-        while i < limit {
-            let c = bytes[i];
-            if c == b'\\' {
-                i = skip_escape(s, i, limit);
-                continue;
-            }
-            // Keep #{...} and @{...} interpolations attached to the current word/function name
-            if (c == b'#' || c == b'@') && i + 1 < limit && bytes[i + 1] == b'{' {
-                i += 2;
-                let mut depth = 1usize;
-                while i < limit && depth > 0 {
-                    match bytes[i] {
-                        b'{' => depth += 1,
-                        b'}' => depth -= 1,
-                        b'\\' => {
-                            i = skip_escape(s, i, limit);
-                            continue;
-                        }
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                continue;
-            }
-            if c.is_ascii_whitespace()
-                || matches!(c, b',' | b'/' | b':' | b'(' | b')' | b'\'' | b'"')
-            {
-                break;
-            }
-            i += 1;
-        }
-        let word_end = i;
-
-        if i < limit && bytes[i] == b'(' {
-            let func_name = &s[word_start..word_end];
-            if func_name.eq_ignore_ascii_case("url") {
-                let (children, next_i) = parse_url_args(s, bytes, i + 1, limit);
-                nodes.push(ValueNode::Function {
-                    name_start: word_start,
-                    name_end: word_end,
-                    full_start: word_start,
-                    full_end: next_i,
-                    children,
-                });
-                i = next_i;
-            } else {
-                let (children, next_i) = parse_value_slice(s, bytes, i + 1, limit, true);
-                nodes.push(ValueNode::Function {
-                    name_start: word_start,
-                    name_end: word_end,
-                    full_start: word_start,
-                    full_end: next_i,
-                    children,
-                });
-                i = next_i;
-            }
-        } else if word_end > word_start {
-            nodes.push(ValueNode::Word {
-                start: word_start,
-                end: word_end,
-            });
-        } else {
-            i += 1;
-        }
-    }
-    (nodes, i)
-}
-
-/// Parses the argument of a `url(...)` function call as a single unquoted word or quoted string.
-fn parse_url_args(s: &str, bytes: &[u8], mut i: usize, limit: usize) -> (Vec<ValueNode>, usize) {
-    while i < limit && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    if i < limit && (bytes[i] == b'\'' || bytes[i] == b'"') {
-        let quote = bytes[i];
-        i += 1;
-        while i < limit {
-            if bytes[i] == b'\\' {
-                i = skip_escape(s, i, limit);
-                continue;
-            }
-            if bytes[i] == quote {
-                i += 1;
-                break;
-            }
-            i += 1;
-        }
-        while i < limit && bytes[i] != b')' {
-            i += 1;
-        }
-        let end = if i < limit && bytes[i] == b')' {
-            i + 1
-        } else {
-            i
-        };
-        return (Vec::new(), end);
-    }
-
-    let arg_start = i;
-    while i < limit && bytes[i] != b')' {
-        if bytes[i] == b'\\' {
-            i = skip_escape(s, i, limit);
-            continue;
-        }
-        i += 1;
-    }
-    let mut arg_end = i;
-    while arg_end > arg_start && bytes[arg_end - 1].is_ascii_whitespace() {
-        arg_end -= 1;
-    }
-    let next_i = if i < limit && bytes[i] == b')' {
-        i + 1
-    } else {
-        i
-    };
-    let mut children = Vec::new();
-    if arg_end > arg_start {
-        children.push(ValueNode::Word {
-            start: arg_start,
-            end: arg_end,
-        });
-    }
-    (children, next_i)
 }
 
 #[must_use]

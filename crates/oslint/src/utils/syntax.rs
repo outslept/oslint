@@ -279,13 +279,16 @@ pub fn is_numbery(value: &str) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty() && trimmed.parse::<f64>().is_ok_and(|n| n.is_finite())
 }
-/// Returns `true` if `value` is a valid 3-, 4-, 6-, or 8-digit hexadecimal color literal.
+
+/// Returns `true` if `value` is a valid 3-, 4-, 6-, or 8-digit CSS hex color starting with `#`.
+#[must_use]
 pub fn is_valid_hex(value: &str) -> bool {
     let Some(hex) = value.strip_prefix('#') else {
         return false;
     };
-    matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|ch| ch.is_ascii_hexdigit())
 }
+
 /// Checks an identifier using ASCII name rules after trimming whitespace and
 /// skipping hex and single-byte backslash escapes.
 ///

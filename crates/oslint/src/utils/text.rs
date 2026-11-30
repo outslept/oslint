@@ -506,6 +506,71 @@ pub fn normalize_combinator(value: &str) -> String {
     out
 }
 
+/// Matcher supporting exact case-sensitive strings or `/pattern/flags` regular expressions.
+#[derive(Debug, Clone)]
+pub enum StringOrRegex {
+    /// Exact case-sensitive string match.
+    Exact(String),
+    /// Compiled regular expression match.
+    Regex(Regex),
+}
+
+impl StringOrRegex {
+    /// Parses a string into either a slash-delimited regex or an exact string matcher.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        if s.starts_with('/')
+            && s.len() >= 2
+            && let Some(last_slash) = s[1..].rfind('/')
+        {
+            let pattern = &s[1..=last_slash];
+            let flags = &s[last_slash + 2..];
+            let mut prefix = String::new();
+            for flag in ['i', 'm', 's'] {
+                if flags.contains(flag) {
+                    prefix.push(flag);
+                }
+            }
+            let full_pattern = if prefix.is_empty() {
+                pattern.to_string()
+            } else {
+                format!("(?{prefix}){pattern}")
+            };
+            if let Ok(re) = Regex::new(&full_pattern) {
+                return Some(Self::Regex(re));
+            }
+        }
+        Some(Self::Exact(s.to_string()))
+    }
+
+    /// Collects [`StringOrRegex`] matchers from a JSON string or array of strings.
+    pub fn collect_from_json(val: &serde_json::Value, out: &mut Vec<Self>) {
+        if let Some(s) = val.as_str() {
+            if let Some(matcher) = Self::parse(s) {
+                out.push(matcher);
+            }
+        } else if let Some(arr) = val.as_array() {
+            for item in arr {
+                if let Some(s) = item.as_str()
+                    && let Some(matcher) = Self::parse(s)
+                {
+                    out.push(matcher);
+                }
+            }
+        }
+    }
+
+    /// Returns `true` if `candidate` matches this matcher.
+    #[inline]
+    #[must_use]
+    pub fn is_match(&self, candidate: &str) -> bool {
+        match self {
+            Self::Exact(s) => s == candidate,
+            Self::Regex(re) => re.is_match(candidate),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
