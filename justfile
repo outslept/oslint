@@ -5,6 +5,7 @@
 # mean the same thing.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
+set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
 default:
     @just --list
@@ -15,11 +16,11 @@ default:
 fmt:
     cargo fmt --all
 
-# Exactly what CI checks today (note: `src/` is not formatted yet, only `napi/`).
+# Match CI: check formatting across the whole Rust workspace.
 fmt-check:
-    cargo fmt --check -p oslint-napi
+    cargo fmt --all --check
 
-# Warnings off the table locally; CI does not pass -D warnings yet.
+# Non-strict diagnostics; the full quality gate uses `clippy-strict`.
 clippy:
     cargo clippy --locked --workspace --all-targets --all-features
 
@@ -29,10 +30,28 @@ clippy-strict:
 test:
     cargo test --locked --workspace --all-targets --all-features
 
-# The CI `rust` job, runnable locally.
-check: fmt-check
-    cargo clippy --locked --workspace --all-targets --all-features
-    cargo test --locked --workspace --all-targets --all-features
+# Install hygiene tools used by CI (one-time local setup; needs Cargo).
+hygiene-install:
+    cargo install --locked cargo-shear typos-cli
+
+# Check for unused Rust dependencies.
+shear:
+    cargo shear --locked --deny-warnings
+
+# Check spelling while preserving intentional malformed CSS fixtures.
+typos:
+    typos --config .typos.toml
+
+# Run Stylelint conformance suite and update snapshots (or filter: `just conformance color -v`).
+conformance *args:
+    cargo run --locked --release -p oslint-conformance -- {{args}}
+
+# Verify Stylelint conformance snapshots match disk and zero panics occur.
+conformance-check:
+    cargo run --locked --release -p oslint-conformance -- --check
+
+# The full CI Rust quality gate, runnable locally.
+check: check-versions fmt-check clippy-strict test conformance-check shear typos
 
 # --- Build and run -----------------------------------------------------------
 
@@ -43,20 +62,19 @@ build:
 run *args:
     cargo run --locked --quiet --bin oslint -- {{args}}
 
-# The differential harness: reads JSON lines on stdin, one response per line.
-audit-build:
-    cargo build --locked --bin oslint-audit
-
 # --- Node-API package --------------------------------------------------------
 
+[working-directory: 'napi']
 napi-install:
-    cd napi && npm ci --ignore-scripts --no-audit --no-fund
+    npm ci --ignore-scripts --no-audit --no-fund
 
+[working-directory: 'napi']
 napi-build:
-    cd napi && npm run build
+    npm run build
 
+[working-directory: 'napi']
 napi-test:
-    cd napi && npm test
+    npm test
 
 # Node-API tests never build without the .node binary, so chain the install.
 napi: napi-install napi-build napi-test
@@ -68,18 +86,9 @@ example:
 
 # --- Release hygiene ---------------------------------------------------------
 
-# The same check the CI `rust` job runs before anything else.
+# The same check the CI `rust` job runs before anything else (cross-platform via Node).
 check-versions:
-    #!/usr/bin/env bash
-    npm_version=$(jq -er .version napi/package.json)
-    cargo_version=$(cargo metadata --locked --no-deps --format-version 1 \
-        | jq -er '.packages[] | select(.name == "oslint") | .version')
-    if [[ "$npm_version" != "$cargo_version" ]]; then
-        printf 'npm version %s does not match Cargo version %s\n' \
-            "$npm_version" "$cargo_version" >&2
-        exit 1
-    fi
-    printf 'versions agree: %s\n' "$npm_version"
+    node -e "const fs = require('fs'); const npmVer = JSON.parse(fs.readFileSync('napi/package.json', 'utf8')).version; const cargoVer = fs.readFileSync('Cargo.toml', 'utf8').match(/^version\s*=\s*\x22([^\x22]+)\x22/m)[1]; if (npmVer !== cargoVer) { console.error('npm version ' + npmVer + ' does not match Cargo version ' + cargoVer); process.exit(1); } console.log('versions agree: ' + npmVer);"
 
 # Advisory, license, ban and source checks. Needs `cargo install cargo-deny`.
 deny:
@@ -87,7 +96,7 @@ deny:
 
 clean:
     cargo clean
-    rm -f napi/*.node napi/index.js napi/index.d.ts
+    node -e "const fs = require('fs'); for (const f of fs.readdirSync('napi')) if (f.endsWith('.node') || f === 'index.js' || f === 'index.d.ts') fs.rmSync('napi/' + f, { force: true });"
 
 alias b := build
 alias c := check
