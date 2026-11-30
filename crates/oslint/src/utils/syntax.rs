@@ -4,35 +4,29 @@
 //! constructs; they do not validate the CSS grammar. The URL, media feature, and
 //! selector scanners return zero-based byte ranges relative to the input fragment,
 //! with exclusive ends.
-
-use std::borrow::Cow;
-
 use crate::utils::scan::{ValueToken, ValueTokenKind, tokenize_value};
-
+use crate::utils::text::{skip_comment, skip_quoted};
+use std::borrow::Cow;
 /// Returns `true` if `s` contains Less variable interpolation (`@{...}`).
 #[inline]
 pub fn has_less_interpolation(s: &str) -> bool {
     has_delimited(s, "@{", b'}')
 }
-
 /// Returns `true` if `s` contains SCSS/Sass interpolation (`#{...}`).
 #[inline]
 pub fn has_scss_interpolation(s: &str) -> bool {
     has_delimited(s, "#{", b'}')
 }
-
 /// Returns `true` if `s` contains PostCSS simple-vars interpolation (`$(...)`).
 #[inline]
 pub fn has_psv_interpolation(s: &str) -> bool {
     has_delimited(s, "$(", b')')
 }
-
 /// Returns `true` if `s` contains template literal or brace interpolation (`{...}`).
 #[inline]
 pub fn has_tpl_interpolation(s: &str) -> bool {
     has_delimited(s, "{", b'}')
 }
-
 /// Returns `true` if `s` contains any supported preprocessor or template interpolation.
 ///
 /// These are delimiter checks, not a parser: they look for a closing delimiter
@@ -44,13 +38,11 @@ pub fn has_interpolation(s: &str) -> bool {
         || has_psv_interpolation(s)
         || has_tpl_interpolation(s)
 }
-
 fn has_delimited(s: &str, open: &str, close: u8) -> bool {
     s.find(open)
         .and_then(|i| s.as_bytes().get(i + open.len() + 1..))
         .is_some_and(|rest| rest.contains(&close))
 }
-
 /// Replaces contiguous runs of interpolation sigils (`#`, `@`, `{`, `}`) with `replacement`.
 pub fn blur_interpolation(source: &str, replacement: &str) -> String {
     let mut out = String::with_capacity(source.len());
@@ -68,37 +60,31 @@ pub fn blur_interpolation(source: &str, replacement: &str) -> String {
     }
     out
 }
-
 /// Returns `true` if `property` is a SCSS variable (`$var`) or namespaced variable (`ns.$var`).
 #[inline]
 pub fn is_scss_variable(property: &str) -> bool {
     property.starts_with('$') || property.contains(".$")
 }
-
 /// Returns `true` if `prop` is a CSS custom property (`--*`).
 #[inline]
 pub fn is_custom_property(prop: &str) -> bool {
     prop.starts_with("--")
 }
-
 /// Returns `true` if `func` is a custom CSS function (`--*`).
 #[inline]
 pub fn is_custom_function(func: &str) -> bool {
     func.starts_with("--")
 }
-
 /// Returns `true` if `media_query` is a custom media query (`--*`).
 #[inline]
 pub fn is_custom_media_query(media_query: &str) -> bool {
     media_query.starts_with("--")
 }
-
 /// Returns `true` if `selector` is a custom selector (`:--*`).
 #[inline]
 pub fn is_custom_selector(selector: &str) -> bool {
     selector.starts_with(":--")
 }
-
 /// Returns `true` if `word` starts with `var(`, ignoring ASCII case.
 /// Does not trim the input or check for a closing parenthesis.
 ///
@@ -110,19 +96,16 @@ pub fn is_custom_selector(selector: &str) -> bool {
 pub fn is_variable(word: &str) -> bool {
     word.len() >= 4 && word[..4].eq_ignore_ascii_case("var(")
 }
-
 /// Returns `true` if `name` is an ASCII case-insensitive `url` function identifier.
 #[inline]
 pub fn is_url_function(name: &str) -> bool {
     name.eq_ignore_ascii_case("url")
 }
-
 /// Returns `true` if `name` is an ASCII case-insensitive `var` function identifier.
 #[inline]
 pub fn is_var_function(name: &str) -> bool {
     name.eq_ignore_ascii_case("var")
 }
-
 /// Returns `true` if `prop` is a standard CSS property name.
 ///
 /// Rejects SCSS variables (`$foo`, `ns.$foo`), Less variables (`@foo`), Less property
@@ -136,7 +119,6 @@ pub fn is_standard_syntax_property(prop: &str) -> bool {
     }
     !has_interpolation(prop)
 }
-
 /// Returns `true` if `value` is a standard CSS value token or expression.
 ///
 /// Rejects preprocessor variables, namespaced SCSS members, interpolations, and
@@ -188,7 +170,6 @@ pub fn is_standard_syntax_value(value: &str) -> bool {
     }
     true
 }
-
 /// Returns `true` if `raw` is a standard CSS selector combinator rather than a reference
 /// combinator such as `/deep/`.
 #[inline]
@@ -196,7 +177,6 @@ pub fn is_standard_syntax_combinator(raw: &str) -> bool {
     let trimmed = raw.trim();
     !(trimmed.starts_with('/') || trimmed.ends_with('/'))
 }
-
 /// Returns `true` if `name` is a standard CSS function name.
 #[inline]
 pub fn is_standard_syntax_function(name: &str) -> bool {
@@ -206,20 +186,17 @@ pub fn is_standard_syntax_function(name: &str) -> bool {
         && !name.starts_with('`')
         && !has_interpolation(name)
 }
-
 /// Returns `true` if `hex` is a standard hex color token rather than a Less map lookup
 /// (e.g. `#colors[primary]`).
 #[inline]
 pub fn is_standard_syntax_hex_color(hex: &str) -> bool {
     !hex.contains('[')
 }
-
 /// Returns `true` if `keyframes_name` is free of preprocessor interpolation.
 #[inline]
 pub fn is_standard_syntax_keyframes_name(keyframes_name: &str) -> bool {
     !has_interpolation(keyframes_name)
 }
-
 /// Returns `true` if `selector` is a standard CSS selector string.
 ///
 /// Rejects interpolations, SCSS placeholder selectors (`%foo`), nested property prefixes,
@@ -249,7 +226,6 @@ pub fn is_standard_syntax_selector(selector: &str) -> bool {
     }
     true
 }
-
 /// Returns `true` if `url` is a standard CSS `url(...)` argument free of preprocessor
 /// variables and interpolations.
 pub fn is_standard_syntax_url(url: &str) -> bool {
@@ -297,14 +273,12 @@ pub fn is_standard_syntax_url(url: &str) -> bool {
                 )
         }))
 }
-
 /// Returns `true` if `value` can be parsed as a finite floating-point number.
 #[inline]
 pub fn is_numbery(value: &str) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty() && trimmed.parse::<f64>().is_ok_and(|n| n.is_finite())
 }
-
 /// Returns `true` if `value` is a valid 3-, 4-, 6-, or 8-digit hexadecimal color literal.
 pub fn is_valid_hex(value: &str) -> bool {
     let Some(hex) = value.strip_prefix('#') else {
@@ -312,7 +286,6 @@ pub fn is_valid_hex(value: &str) -> bool {
     };
     matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
-
 /// Checks an identifier using ASCII name rules after trimming whitespace and
 /// skipping hex and single-byte backslash escapes.
 ///
@@ -369,7 +342,6 @@ pub fn is_valid_identifier(ident: &str) -> bool {
     }
     true
 }
-
 /// Extracts the ASCII-lowercase scheme from a raw URL, without quotes or `url()`.
 ///
 /// The scheme must start with an ASCII letter and may contain ASCII letters,
@@ -408,7 +380,6 @@ pub fn get_scheme_from_url(url_str: &str) -> Option<String> {
     }
     Some(scheme_raw.to_ascii_lowercase())
 }
-
 /// Splits a numeric word token into `(number_literal, unit_suffix)` after stripping
 /// legacy IE backslash hacks (`\0`, `\9`) and interpolation sigils.
 ///
@@ -474,7 +445,73 @@ pub fn get_dimension(word: &str) -> Option<(String, String)> {
     let unit = blurred[i..].to_string();
     Some((number, unit))
 }
-
+fn find_closing_paren(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut i = open + 1;
+    let mut depth = 1usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+fn skip_balanced_paren(bytes: &[u8], open: usize) -> usize {
+    find_closing_paren(bytes, open).map_or(bytes.len(), |close| close + 1)
+}
+fn find_closing_bracket(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut i = open + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
+            b']' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+fn skip_attribute_block(bytes: &[u8], open: usize) -> usize {
+    let mut i = open + 1;
+    let mut depth = 1usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+fn skip_selector_inert(bytes: &[u8], i: usize, skip_parens: bool) -> Option<usize> {
+    match bytes[i] {
+        b'/' if bytes.get(i + 1) == Some(&b'*') => Some(skip_comment(bytes, i)),
+        b'(' if skip_parens => Some(skip_balanced_paren(bytes, i)),
+        b'[' => Some(skip_attribute_block(bytes, i)),
+        b'"' | b'\'' => Some(skip_quoted(bytes, i)),
+        _ => None,
+    }
+}
 /// Returns the byte ranges of the arguments inside each `url(...)` call in `raw`.
 ///
 /// Matches `url(` ASCII case-insensitively and skips calls with no closing
@@ -491,95 +528,54 @@ pub fn url_arguments(raw: &str) -> Vec<(usize, usize)> {
             .is_some_and(|name| name.eq_ignore_ascii_case("url"))
             && bytes[i + 3] == b'('
             && (i == 0 || !is_url_ident_byte(bytes[i - 1]))
+            && let Some(close) = find_closing_paren(bytes, i + 3)
         {
-            let start = i + 4;
-            let mut j = start;
-            let mut depth = 1usize;
-            let mut quote = 0u8;
-            while j < len {
-                let b = bytes[j];
-                if quote != 0 {
-                    if b == b'\\' {
-                        j += 2;
-                        continue;
-                    }
-                    if b == quote {
-                        quote = 0;
-                    }
-                } else if b == b'"' || b == b'\'' {
-                    quote = b;
-                } else if b == b'(' {
-                    depth += 1;
-                } else if b == b')' {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                j += 1;
-            }
-            if j < len {
-                out.push((start, j));
-                i = j + 1;
-                continue;
-            }
+            out.push((i + 4, close));
+            i = close + 1;
+            continue;
         }
         i += 1;
     }
     out
 }
-
 #[inline]
 fn is_url_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
 }
-
 /// Returns `(start, end)` byte ranges (relative to `params`) of media feature
 /// names inside top-level `(...)` groups.
 pub fn media_feature_names(params: &str) -> Vec<(usize, usize)> {
-    let bytes = params.as_bytes();
-    let len = bytes.len();
     let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < len {
-        if bytes[i] != b'(' {
-            i += 1;
-            continue;
-        }
-        if i > 0 && is_media_ident_byte(bytes[i - 1]) {
-            i += 1;
-            continue;
-        }
-        let open = i;
-        let mut j = i + 1;
-        let mut depth = 1usize;
-        let mut quote = 0u8;
-        while j < len {
-            let b = bytes[j];
-            if quote != 0 {
-                if b == b'\\' {
-                    j += 2;
-                    continue;
-                }
-                if b == quote {
-                    quote = 0;
-                }
-            } else if b == b'"' || b == b'\'' {
-                quote = b;
-            } else if b == b'(' {
-                depth += 1;
-            } else if b == b')' {
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
+    for_each_media_group(params, |offset, top| {
+        for (idx, token) in top.iter().enumerate() {
+            if is_media_feature_name(top, idx) {
+                out.push((
+                    offset + token.span.start as usize,
+                    offset + token.span.end as usize,
+                ));
             }
-            j += 1;
         }
-        if j >= len {
+    });
+    out
+}
+fn is_media_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
+}
+fn is_range_operator(token: &ValueToken<'_>) -> bool {
+    token.kind == ValueTokenKind::Other && matches!(token.raw, "<" | ">" | "=")
+}
+fn for_each_media_group<'a>(params: &'a str, mut f: impl FnMut(usize, &[ValueToken<'a>])) {
+    let bytes = params.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'(' || (i > 0 && is_media_ident_byte(bytes[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let Some(close) = find_closing_paren(bytes, i) else {
             break;
-        }
-        let inner = &params[open + 1..j];
+        };
+        let inner = &params[i + 1..close];
         let tokens = tokenize_value(
             inner,
             oxc_css_parser::Span {
@@ -587,9 +583,9 @@ pub fn media_feature_names(params: &str) -> Vec<(usize, usize)> {
                 end: inner.len() as u32,
             },
         );
-        let mut top: Vec<&ValueToken<'_>> = Vec::new();
+        let mut top = Vec::new();
         let mut nested = 0usize;
-        for token in &tokens {
+        for token in tokens {
             match token.kind {
                 ValueTokenKind::Function => {
                     if nested == 0 {
@@ -598,52 +594,35 @@ pub fn media_feature_names(params: &str) -> Vec<(usize, usize)> {
                     nested += 1;
                 }
                 ValueTokenKind::CloseParen => nested = nested.saturating_sub(1),
-                _ => {
-                    if nested == 0 {
-                        top.push(token);
-                    }
-                }
+                _ if nested == 0 => top.push(token),
+                _ => {}
             }
         }
-        for (k, token) in top.iter().enumerate() {
-            if token.kind != ValueTokenKind::Ident {
-                continue;
-            }
-            let name = token.raw;
-            if name.starts_with("--")
-                || name.starts_with('$')
-                || name.starts_with('@')
-                || name.starts_with('#')
-            {
-                continue;
-            }
-            let prev = k.checked_sub(1).map(|idx| top[idx]);
-            let next = top.get(k + 1).copied();
-            let prev_range = prev.is_some_and(is_range_operator);
-            let next_range = next.is_some_and(is_range_operator);
-            let colon_form =
-                prev.is_none() && next.is_some_and(|t| t.kind == ValueTokenKind::Colon);
-            let boolean_form = prev.is_none() && next.is_none();
-            if prev_range || next_range || colon_form || boolean_form {
-                out.push((
-                    open + 1 + token.span.start as usize,
-                    open + 1 + token.span.end as usize,
-                ));
-            }
-        }
-        i = j + 1;
+        f(i + 1, &top);
+        i = close + 1;
     }
-    out
 }
-
-fn is_media_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
+fn is_media_feature_name(top: &[ValueToken<'_>], idx: usize) -> bool {
+    let token = &top[idx];
+    if token.kind != ValueTokenKind::Ident {
+        return false;
+    }
+    let name = token.raw;
+    if name.starts_with("--")
+        || name.starts_with('$')
+        || name.starts_with('@')
+        || name.starts_with('#')
+    {
+        return false;
+    }
+    let prev = idx.checked_sub(1).map(|p| &top[p]);
+    let next = top.get(idx + 1);
+    let prev_range = prev.is_some_and(is_range_operator);
+    let next_range = next.is_some_and(is_range_operator);
+    let colon_form = prev.is_none() && next.is_some_and(|t| t.kind == ValueTokenKind::Colon);
+    let boolean_form = prev.is_none() && next.is_none();
+    prev_range || next_range || colon_form || boolean_form
 }
-
-fn is_range_operator(token: &ValueToken<'_>) -> bool {
-    token.kind == ValueTokenKind::Other && matches!(token.raw, "<" | ">" | "=")
-}
-
 /// Tokens in one media feature group, with byte offsets relative to the media
 /// parameters and exclusive range ends.
 pub struct MediaFeatureGroup {
@@ -658,7 +637,6 @@ pub struct MediaFeatureGroup {
     /// percentages, and dimensions. Dimensions appear in both lists.
     pub values: Vec<(usize, usize)>,
 }
-
 /// Finds feature groups in the raw media query parameters, without `@media` or its block.
 ///
 /// Returns one entry per recognized parenthesized group, in source order. Each
@@ -675,98 +653,10 @@ pub struct MediaFeatureGroup {
 /// assert_eq!(group.values, [(12, 17)]);
 /// ```
 pub fn media_feature_groups(params: &str) -> Vec<MediaFeatureGroup> {
-    let bytes = params.as_bytes();
-    let len = bytes.len();
     let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < len {
-        if bytes[i] != b'(' || (i > 0 && is_media_ident_byte(bytes[i - 1])) {
-            i += 1;
-            continue;
-        }
-        let open = i;
-        let mut j = i + 1;
-        let mut depth = 1usize;
-        let mut quote = 0u8;
-        while j < len {
-            let b = bytes[j];
-            if quote != 0 {
-                if b == b'\\' {
-                    j += 2;
-                    continue;
-                }
-                if b == quote {
-                    quote = 0;
-                }
-            } else if b == b'"' || b == b'\'' {
-                quote = b;
-            } else if b == b'(' {
-                depth += 1;
-            } else if b == b')' {
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-            j += 1;
-        }
-        if j >= len {
-            break;
-        }
-        let inner = &params[open + 1..j];
-        let tokens = tokenize_value(
-            inner,
-            oxc_css_parser::Span {
-                start: 0,
-                end: inner.len() as u32,
-            },
-        );
-        let mut top: Vec<&ValueToken<'_>> = Vec::new();
-        let mut nested = 0usize;
-        for token in &tokens {
-            match token.kind {
-                ValueTokenKind::Function => {
-                    if nested == 0 {
-                        top.push(token);
-                    }
-                    nested += 1;
-                }
-                ValueTokenKind::CloseParen => nested = nested.saturating_sub(1),
-                _ => {
-                    if nested == 0 {
-                        top.push(token);
-                    }
-                }
-            }
-        }
-        let mut name_index = None;
-        for (idx, token) in top.iter().enumerate() {
-            if token.kind != ValueTokenKind::Ident {
-                continue;
-            }
-            let name = token.raw;
-            if name.starts_with("--")
-                || name.starts_with('$')
-                || name.starts_with('@')
-                || name.starts_with('#')
-            {
-                continue;
-            }
-            let prev = idx.checked_sub(1).map(|p| top[p]);
-            let next = top.get(idx + 1).copied();
-            let prev_range = prev.is_some_and(is_range_operator);
-            let next_range = next.is_some_and(is_range_operator);
-            let colon_form =
-                prev.is_none() && next.is_some_and(|t| t.kind == ValueTokenKind::Colon);
-            let boolean_form = prev.is_none() && next.is_none();
-            if prev_range || next_range || colon_form || boolean_form {
-                name_index = Some(idx);
-                break;
-            }
-        }
-        let Some(name_index) = name_index else {
-            i = j + 1;
-            continue;
+    for_each_media_group(params, |offset, top| {
+        let Some(name_index) = (0..top.len()).find(|&idx| is_media_feature_name(top, idx)) else {
+            return;
         };
         let mut dimensions = Vec::new();
         let mut values = Vec::new();
@@ -774,138 +664,102 @@ pub fn media_feature_groups(params: &str) -> Vec<MediaFeatureGroup> {
             if idx == name_index {
                 continue;
             }
+            let start = offset + token.span.start as usize;
+            let end = offset + token.span.end as usize;
             match token.kind {
                 ValueTokenKind::Dimension { num_len } => {
-                    let start = open + 1 + token.span.start as usize;
-                    let end = open + 1 + token.span.end as usize;
                     dimensions.push((start, end, start + num_len));
                     values.push((start, end));
                 }
                 ValueTokenKind::Ident | ValueTokenKind::Number | ValueTokenKind::Percentage => {
-                    values.push((
-                        open + 1 + token.span.start as usize,
-                        open + 1 + token.span.end as usize,
-                    ));
+                    values.push((start, end));
                 }
                 _ => {}
             }
         }
-        let name_token = top[name_index];
+        let name_token = &top[name_index];
         out.push(MediaFeatureGroup {
-            name_start: open + 1 + name_token.span.start as usize,
-            name_end: open + 1 + name_token.span.end as usize,
+            name_start: offset + name_token.span.start as usize,
+            name_end: offset + name_token.span.end as usize,
             dimensions,
             values,
         });
-        i = j + 1;
-    }
+    });
     out
 }
-
 /// Returns `(inner_start, inner_end)` byte ranges inside closed `[...]` attribute
 /// blocks, excluding brackets and skipping blocks inside parentheses.
 pub fn selector_attribute_blocks(selector: &str) -> Vec<(usize, usize)> {
+    collect_attribute_blocks(selector, /* skip_parens */ true)
+}
+/// Returns the half-open byte ranges inside closed `[...]` blocks in `selector`,
+/// including blocks inside pseudo arguments, in source order.
+///
+/// Unlike [`selector_attribute_blocks`], this scans inside parentheses.
+pub fn selector_attribute_blocks_nested(selector: &str) -> Vec<(usize, usize)> {
+    collect_attribute_blocks(selector, /* skip_parens */ false)
+}
+fn collect_attribute_blocks(selector: &str, skip_parens: bool) -> Vec<(usize, usize)> {
     let bytes = selector.as_bytes();
-    let len = bytes.len();
     let mut out = Vec::new();
     let mut i = 0usize;
-    while i < len {
-        if bytes[i] == b'(' {
-            i = skip_balanced_paren(selector, i);
-            continue;
-        }
-        if bytes[i] == b'[' {
-            let start = i + 1;
-            let mut j = start;
-            let mut quote = 0u8;
-            while j < len {
-                let b = bytes[j];
-                if quote != 0 {
-                    if b == b'\\' {
-                        j += 2;
-                        continue;
-                    }
-                    if b == quote {
-                        quote = 0;
-                    }
-                } else if b == b'"' || b == b'\'' {
-                    quote = b;
-                } else if b == b']' {
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' if skip_parens => i = skip_balanced_paren(bytes, i),
+            b'"' | b'\'' if !skip_parens => i = skip_quoted(bytes, i),
+            b'[' => {
+                let Some(close) = find_closing_bracket(bytes, i) else {
                     break;
-                }
-                j += 1;
+                };
+                out.push((i + 1, close));
+                i = close + 1;
             }
-            if j < len {
-                out.push((start, j));
-                i = j + 1;
-                continue;
-            }
+            _ => i += 1,
         }
-        i += 1;
     }
     out
 }
-
 /// Returns `(start, end, normalized_value)` for each combinator in `selector`,
 /// skipping parenthesized arguments, attribute blocks, and slash-delimited combinators.
 /// The range covers only the operator or whitespace run. A descendant combinator
 /// is normalized to one ASCII space.
 pub fn selector_combinators(selector: &str) -> Vec<(usize, usize, String)> {
+    collect_selector_combinators(selector, /* skip_parens */ true)
+}
+/// Returns `(start, end, normalized_value)` for combinators in raw selector
+/// text, including inside parentheses, in source order.
+///
+/// The half-open byte range covers only the operator or the whitespace run.
+/// Descendant whitespace normalizes to `" "`; slash-delimited combinators such
+/// as `/deep/` are skipped.
+pub fn selector_combinators_nested(selector: &str) -> Vec<(usize, usize, String)> {
+    collect_selector_combinators(selector, /* skip_parens */ false)
+}
+fn collect_selector_combinators(selector: &str, skip_parens: bool) -> Vec<(usize, usize, String)> {
     let bytes = selector.as_bytes();
     let len = bytes.len();
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < len {
+        if let Some(next) = skip_selector_inert(bytes, i, skip_parens) {
+            i = next;
+            continue;
+        }
         let b = bytes[i];
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b'(' {
-            i = skip_balanced_paren(selector, i);
-            continue;
-        }
-        if b == b'[' {
-            let mut j = i + 1;
-            let mut quote = 0u8;
-            while j < len {
-                let c = bytes[j];
-                if quote != 0 {
-                    if c == b'\\' {
-                        j += 2;
-                        continue;
-                    }
-                    if c == quote {
-                        quote = 0;
-                    }
-                } else if c == b'"' || c == b'\'' {
-                    quote = c;
-                } else if c == b']' {
-                    break;
-                }
-                j += 1;
-            }
-            i = (j + 1).min(len);
-            continue;
-        }
         if b == b'/' {
             if let Some(close) = selector[i + 1..].find('/') {
                 i = i + 1 + close + 1;
-                continue;
+            } else {
+                i += 1;
             }
-            i += 1;
             continue;
         }
-        if b == b'>' || b == b'+' || b == b'~' {
+        if matches!(b, b'>' | b'+' | b'~') {
             out.push((i, i + 1, (b as char).to_string()));
             i += 1;
             continue;
         }
-        if b == b'|' && i + 1 < len && bytes[i + 1] == b'|' {
+        if b == b'|' && bytes.get(i + 1) == Some(&b'|') {
             out.push((i, i + 2, "||".to_string()));
             i += 2;
             continue;
@@ -925,102 +779,53 @@ pub fn selector_combinators(selector: &str) -> Vec<(usize, usize, String)> {
                 prev.is_some_and(|c| matches!(c, b'>' | b'+' | b'~' | b'|' | b'/' | b'('));
             let next_blocks =
                 next.is_some_and(|c| matches!(c, b'>' | b'+' | b'~' | b'|' | b'/' | b')'));
-            if prev.is_none() || next.is_none() || prev_blocks || next_blocks {
-                continue;
+            if prev.is_some() && next.is_some() && !prev_blocks && !next_blocks {
+                out.push((start, end, " ".to_string()));
             }
-            out.push((start, end, " ".to_string()));
             continue;
         }
         i += 1;
     }
     out
 }
-
-fn skip_balanced_paren(selector: &str, open: usize) -> usize {
-    let bytes = selector.as_bytes();
-    let len = bytes.len();
-    let mut i = open + 1;
-    let mut depth = 1usize;
-    let mut quote = 0u8;
-    while i < len {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                quote = 0;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = b;
-        } else if b == b'(' {
-            depth += 1;
-        } else if b == b')' {
-            depth -= 1;
-            if depth == 0 {
-                return i + 1;
-            }
-        }
-        i += 1;
-    }
-    len
-}
-
 /// Returns `(value_start, value_end, name_start, name_end, is_element)` for each
 /// pseudo selector outside parentheses and attribute blocks. `value` includes
 /// the leading colon(s) but excludes arguments; `name` excludes the colons.
 /// `is_element` is true only for `::`, not for legacy single-colon spellings.
 pub fn selector_pseudos(selector: &str) -> Vec<(usize, usize, usize, usize, bool)> {
+    collect_selector_pseudos(selector, /* skip_parens */ true)
+}
+/// Returns `(value_start, value_end, name_start, name_end, is_element)` for
+/// pseudo selectors in source order, including those inside pseudo arguments.
+///
+/// The value range includes the leading colon(s); the name range excludes them.
+/// Neither range includes arguments. `is_element` means the prefix was `::`,
+/// so `:before` has `is_element == false`. This scan does not consume escapes
+/// as part of pseudo names.
+pub fn selector_pseudos_nested(selector: &str) -> Vec<(usize, usize, usize, usize, bool)> {
+    collect_selector_pseudos(selector, /* skip_parens */ false)
+}
+fn collect_selector_pseudos(
+    selector: &str,
+    skip_parens: bool,
+) -> Vec<(usize, usize, usize, usize, bool)> {
     let bytes = selector.as_bytes();
     let len = bytes.len();
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < len {
-        let b = bytes[i];
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
+        if let Some(next) = skip_selector_inert(bytes, i, skip_parens) {
+            i = next;
             continue;
         }
-        if b == b'(' {
-            i = skip_balanced_paren(selector, i);
-            continue;
-        }
-        if b == b'[' {
-            let mut j = i + 1;
-            let mut quote = 0u8;
-            while j < len {
-                let c = bytes[j];
-                if quote != 0 {
-                    if c == b'\\' {
-                        j += 2;
-                        continue;
-                    }
-                    if c == quote {
-                        quote = 0;
-                    }
-                } else if c == b'"' || c == b'\'' {
-                    quote = c;
-                } else if c == b']' {
-                    break;
-                }
-                j += 1;
-            }
-            i = (j + 1).min(len);
-            continue;
-        }
-        if b == b':' {
-            let is_element = i + 1 < len && bytes[i + 1] == b':';
+        if bytes[i] == b':' {
+            let is_element = bytes.get(i + 1) == Some(&b':');
             let name_start = i + if is_element { 2 } else { 1 };
             let mut j = name_start;
             while j < len {
                 let c = bytes[j];
-                if c == b'\\' {
-                    j += 2;
+                if skip_parens && c == b'\\' {
+                    j = (j + 2).min(len);
                     continue;
                 }
                 if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || c >= 0x80 {
@@ -1032,73 +837,32 @@ pub fn selector_pseudos(selector: &str) -> Vec<(usize, usize, usize, usize, bool
             if j > name_start {
                 out.push((i, j, name_start, j, is_element));
                 i = j;
-                continue;
+            } else {
+                i = name_start;
             }
-            i = name_start;
             continue;
         }
         i += 1;
     }
     out
 }
-
-fn scan_selector<F: FnMut(usize, u8, &mut usize, &mut u8)>(selector: &str, mut f: F) {
+fn scan_selector<F: FnMut(usize, u8)>(selector: &str, mut f: F) {
     let bytes = selector.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
-    let mut in_attr = 0usize;
-    let mut quote = 0u8;
     while i < len {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                quote = 0;
-            }
-            i += 1;
+        if let Some(next) = skip_selector_inert(bytes, i, false) {
+            i = next;
             continue;
         }
-        if in_attr > 0 {
-            if b == b'"' || b == b'\'' {
-                quote = b;
-            } else if b == b'[' {
-                in_attr += 1;
-            } else if b == b']' {
-                in_attr -= 1;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
+        if bytes[i] == b'\\' {
             i = (i + 2).min(len);
             continue;
         }
-        if b == b'\\' {
-            i += 2;
-            continue;
-        }
-        if b == b'[' {
-            in_attr += 1;
-            i += 1;
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            quote = b;
-            i += 1;
-            continue;
-        }
-        f(i, b, &mut in_attr, &mut quote);
+        f(i, bytes[i]);
         i += 1;
     }
 }
-
 /// Counts class occurrences in raw selector text, including inside pseudo arguments.
 ///
 /// Skips comments, attribute blocks, quoted strings, and escaped dots. A dot
@@ -1106,7 +870,7 @@ fn scan_selector<F: FnMut(usize, u8, &mut usize, &mut u8)>(selector: &str, mut f
 pub fn count_selector_classes(selector: &str) -> usize {
     let bytes = selector.as_bytes();
     let mut count = 0;
-    scan_selector(selector, |i, b, _, _| {
+    scan_selector(selector, |i, b| {
         if b == b'.'
             && i + 1 < bytes.len()
             && (bytes[i + 1].is_ascii_alphabetic()
@@ -1119,249 +883,17 @@ pub fn count_selector_classes(selector: &str) -> usize {
     });
     count
 }
-
 /// Counts unescaped `*` bytes in raw selector text, including inside pseudo
 /// arguments, but excluding comments, attribute blocks, and quoted strings.
 pub fn count_selector_universals(selector: &str) -> usize {
     let mut count = 0;
-    scan_selector(selector, |_, b, _, _| {
+    scan_selector(selector, |_, b| {
         if b == b'*' {
             count += 1;
         }
     });
     count
 }
-
-/// Returns the half-open byte ranges inside closed `[...]` blocks in `selector`,
-/// including blocks inside pseudo arguments, in source order.
-///
-/// Unlike [`selector_attribute_blocks`], this scans inside parentheses.
-pub fn selector_attribute_blocks_nested(selector: &str) -> Vec<(usize, usize)> {
-    let bytes = selector.as_bytes();
-    let len = bytes.len();
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    let mut quote = 0u8;
-    while i < len {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                quote = 0;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            quote = b;
-            i += 1;
-            continue;
-        }
-        if b == b'[' {
-            let start = i + 1;
-            let mut j = start;
-            let mut q = 0u8;
-            while j < len {
-                let c = bytes[j];
-                if q != 0 {
-                    if c == b'\\' {
-                        j += 2;
-                        continue;
-                    }
-                    if c == q {
-                        q = 0;
-                    }
-                } else if c == b'"' || c == b'\'' {
-                    q = c;
-                } else if c == b']' {
-                    break;
-                }
-                j += 1;
-            }
-            if j < len {
-                out.push((start, j));
-                i = j + 1;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Returns `(start, end, normalized_value)` for combinators in raw selector
-/// text, including inside parentheses, in source order.
-///
-/// The half-open byte range covers only the operator or the whitespace run.
-/// Descendant whitespace normalizes to `" "`; slash-delimited combinators such
-/// as `/deep/` are skipped.
-pub fn selector_combinators_nested(selector: &str) -> Vec<(usize, usize, String)> {
-    let bytes = selector.as_bytes();
-    let len = bytes.len();
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    let mut quote = 0u8;
-    let mut attr = 0usize;
-    while i < len {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                quote = 0;
-            }
-            i += 1;
-            continue;
-        }
-        if attr > 0 {
-            if b == b'"' || b == b'\'' {
-                quote = b;
-            } else if b == b'[' {
-                attr += 1;
-            } else if b == b']' {
-                attr -= 1;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'[' {
-            attr += 1;
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b'/' {
-            if let Some(c) = selector[i + 1..].find('/') {
-                i = i + 1 + c + 1;
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'>' || b == b'+' || b == b'~' {
-            out.push((i, i + 1, (b as char).to_string()));
-            i += 1;
-            continue;
-        }
-        if b == b'|' && i + 1 < len && bytes[i + 1] == b'|' {
-            out.push((i, i + 2, "||".to_string()));
-            i += 2;
-            continue;
-        }
-        if b.is_ascii_whitespace() {
-            let start = i;
-            while i < len && bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            let end = i;
-            let prev = selector[..start]
-                .bytes()
-                .rev()
-                .find(|c| !c.is_ascii_whitespace());
-            let next = selector[end..].bytes().find(|c| !c.is_ascii_whitespace());
-            let prev_blocks =
-                prev.is_some_and(|c| matches!(c, b'>' | b'+' | b'~' | b'|' | b'/' | b'('));
-            let next_blocks =
-                next.is_some_and(|c| matches!(c, b'>' | b'+' | b'~' | b'|' | b'/' | b')'));
-            if prev.is_none() || next.is_none() || prev_blocks || next_blocks {
-                continue;
-            }
-            out.push((start, end, " ".to_string()));
-            continue;
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Returns `(value_start, value_end, name_start, name_end, is_element)` for
-/// pseudo selectors in source order, including those inside pseudo arguments.
-///
-/// The value range includes the leading colon(s); the name range excludes them.
-/// Neither range includes arguments. `is_element` means the prefix was `::`,
-/// so `:before` has `is_element == false`. This scan does not consume escapes
-/// as part of pseudo names.
-pub fn selector_pseudos_nested(selector: &str) -> Vec<(usize, usize, usize, usize, bool)> {
-    let bytes = selector.as_bytes();
-    let len = bytes.len();
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    let mut quote = 0u8;
-    let mut attr = 0usize;
-    while i < len {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                quote = 0;
-            }
-            i += 1;
-            continue;
-        }
-        if attr > 0 {
-            if b == b'"' || b == b'\'' {
-                quote = b;
-            } else if b == b'[' {
-                attr += 1;
-            } else if b == b']' {
-                attr -= 1;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'[' {
-            attr += 1;
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b':' {
-            let is_element = i + 1 < len && bytes[i + 1] == b':';
-            let ns = i + if is_element { 2 } else { 1 };
-            let mut j = ns;
-            while j < len
-                && (bytes[j].is_ascii_alphanumeric()
-                    || bytes[j] == b'-'
-                    || bytes[j] == b'_'
-                    || bytes[j] >= 0x80)
-            {
-                j += 1;
-            }
-            if j > ns {
-                out.push((i, j, ns, j, is_element));
-                i = j;
-                continue;
-            }
-            i = ns;
-            continue;
-        }
-        i += 1;
-    }
-    out
-}
-
 /// Counts identifier-like type selectors in raw selector text, including inside
 /// pseudo arguments. Namespace prefixes are not counted.
 ///
@@ -1373,46 +905,15 @@ pub fn count_selector_types(selector: &str) -> usize {
     let mut count = 0;
     let mut prev_sig: u8 = 0;
     let mut i = 0usize;
-    let mut quote = 0u8;
-    let mut attr = 0usize;
     while i < len {
+        if matches!(bytes[i], b'[' | b'"' | b'\'') {
+            prev_sig = bytes[i];
+        }
+        if let Some(next) = skip_selector_inert(bytes, i, false) {
+            i = next;
+            continue;
+        }
         let b = bytes[i];
-        if quote != 0 {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                quote = 0;
-            }
-            i += 1;
-            continue;
-        }
-        if attr > 0 {
-            if b == b'"' || b == b'\'' {
-                quote = b;
-            } else if b == b'[' {
-                attr += 1;
-            } else if b == b']' {
-                attr -= 1;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'[' {
-            attr += 1;
-            prev_sig = b'[';
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
         if b.is_ascii_whitespace() {
             i += 1;
             continue;
@@ -1428,7 +929,7 @@ pub fn count_selector_types(selector: &str) -> usize {
             {
                 i += 1;
             }
-            let next = if i < len { bytes[i] } else { 0 };
+            let next = bytes.get(i).copied().unwrap_or(0);
             let is_type = matches!(prev_sig, 0 | b'>' | b'+' | b'~' | b',' | b'(' | b'|');
             if is_type && next != b'(' && next != b'|' {
                 count += 1;

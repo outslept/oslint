@@ -93,7 +93,7 @@ pub fn unprefixed(s: &str) -> &str {
 
 /// Advances past a quoted string starting at `open` (`'` or `"`), returning the
 /// byte offset immediately after the closing quote (or `bytes.len()` if unterminated).
-fn skip_quoted(bytes: &[u8], open: usize) -> usize {
+pub(crate) fn skip_quoted(bytes: &[u8], open: usize) -> usize {
     let quote = bytes[open];
     let mut i = open + 1;
     while i < bytes.len() {
@@ -110,7 +110,7 @@ fn skip_quoted(bytes: &[u8], open: usize) -> usize {
 
 /// Advances past a `/* ... */` block comment starting at `open`, returning the
 /// byte offset immediately after `*/` (or `bytes.len()` if unterminated).
-fn skip_comment(bytes: &[u8], open: usize) -> usize {
+pub(crate) fn skip_comment(bytes: &[u8], open: usize) -> usize {
     let mut i = open + 2;
     while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
         i += 1;
