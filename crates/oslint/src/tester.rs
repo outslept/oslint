@@ -1,9 +1,6 @@
 //! Unit-testing harness for individual lint rules.
 use crate::{
-    config::Config,
-    fix::{Fix, apply_fixes},
-    lint_and_fix, lint_once,
-    rules::build_rules,
+    config::Config, fix::non_overlapping_edit_info, lint_and_fix, lint_once, rules::build_rules,
 };
 use oxc_css_parser::Syntax;
 use serde_json::Value;
@@ -281,17 +278,15 @@ impl<'a> Tester<'a> {
                     }
                 }
                 if self.compute_edit_info {
-                    let edit = actual.fix.as_ref().map(|fix| edit_info(code, fix)).filter(
-                        |&(start, end, _)| !edit_ranges.iter().any(|&(s, e)| start < e && s < end),
-                    );
-                    if let Some((start, end, _)) = edit {
-                        edit_ranges.push((start, end));
-                    }
+                    let edit = actual
+                        .fix
+                        .as_ref()
+                        .and_then(|fix| non_overlapping_edit_info(code, fix, &mut edit_ranges));
                     let want = expected.edit_info.map(|(s, e, t)| (s, e, t.to_string()));
                     if edit != want {
                         errors.push(format!(
-                            "{what} EditInfo mismatch!\nCode:\n{code}\nExpected: {want:?}\nActual:   {edit:?}"
-                        ));
+                                           "{what} EditInfo mismatch!\nCode:\n{code}\nExpected: {want:?}\nActual:   {edit:?}"
+                                       ));
                     }
                 }
             }
@@ -583,43 +578,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Css, "a[href^='one\\\r\ntwo'] { display: block; }"),
 ];
 
-/// Stylelint `computeEditInfo`: the fix as one replacement, narrowed by `narrowFixRange`.
-/// Offsets are UTF-16 code units, like JavaScript string indices.
-fn edit_info(source: &str, fix: &Fix) -> (u32, u32, String) {
-    let (fixed, _) = apply_fixes(source, vec![fix.clone()]);
-    let original: Vec<u16> = source.encode_utf16().collect();
-    let text: Vec<u16> = fixed.encode_utf16().collect();
-    let mut start = original
-        .iter()
-        .zip(&text)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut text_start = start;
-    let max_suffix = (original.len() - start).min(text.len() - start);
-    let suffix = original
-        .iter()
-        .rev()
-        .zip(text.iter().rev())
-        .take(max_suffix)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut end = original.len() - suffix;
-    let mut text_end = text.len() - suffix;
-    if start == end {
-        if start > 0 {
-            start -= 1;
-            text_start -= 1;
-        } else if end < original.len() {
-            end += 1;
-            text_end += 1;
-        }
-    }
-    (
-        start as u32,
-        end as u32,
-        String::from_utf16_lossy(&text[text_start..text_end]),
-    )
-}
 fn resolve_syntax(custom_syntax: Option<&str>) -> Option<Syntax> {
     match custom_syntax {
         None | Some("postcss-html" | "postcss-naive-css-in-js") => Some(Syntax::Css),

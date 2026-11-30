@@ -1,4 +1,4 @@
-//! STX lints and fixes CSS, SCSS, Sass, and Less stylesheets.
+//! OSlint lints and fixes CSS, SCSS, Sass, and Less stylesheets.
 //!
 //! See [`rules`] for rule configuration and CSS examples, and [`utils`] for the
 //! source, AST, and configuration helpers used by rule implementations.
@@ -10,16 +10,15 @@ pub mod rules;
 #[cfg(test)]
 mod tester;
 pub mod utils;
-
 pub use lint::{
     LintPass,
-    fix::{edit_info, fix_from_pass},
+    fix::{apply_fixes, edit_info, fix_from_pass, non_overlapping_edit_info},
+    line_index::LineIndex,
     lint_and_fix, lint_once,
 };
 pub(crate) use lint::{context, disable, fix, line_index};
 pub use oxc_css_parser::Syntax;
 use std::path::Path;
-
 pub fn syntax_for_path(path: &Path) -> Option<Syntax> {
     match path.extension()?.to_str()? {
         "css" | "pcss" | "postcss" => Some(Syntax::Css),
@@ -29,17 +28,14 @@ pub fn syntax_for_path(path: &Path) -> Option<Syntax> {
         _ => None,
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{Syntax, config::Config, lint_once, rules::build_rules};
-
     fn lines_with_warnings(source: &str, syntax: Syntax) -> Vec<usize> {
         let config = Config::from_json_str(r#"{"rules":{"color-hex-length":"short"}}"#).unwrap();
         let pass = lint_once(source, syntax, &build_rules(&config), false);
         pass.warnings.iter().map(|w| w.line).collect()
     }
-
     #[test]
     fn disable_comments_suppress_warnings() {
         let scss = "// stylelint-disable-next-line color-hex-length\na { color: #FFFFFF; }\nb { color: #FFFFFF; }\n";
@@ -49,7 +45,6 @@ mod tests {
         let reenabled = "/* stylelint-disable */\na { color: #FFFFFF; }\n/* stylelint-enable color-hex-length */\nb { color: #FFFFFF; }\n";
         assert_eq!(lines_with_warnings(reenabled, Syntax::Css), [4]);
     }
-
     #[test]
     fn prioritized_secondary_options_are_applied() {
         for (source, config) in [
@@ -83,7 +78,6 @@ mod tests {
             assert!(pass.warnings.is_empty(), "{source}: {:?}", pass.warnings);
         }
     }
-
     #[test]
     fn default_severity_and_custom_message_are_applied() {
         let config = Config::from_json_str(
@@ -95,7 +89,6 @@ mod tests {
         assert_eq!(pass.warnings[0].severity, "warning");
         assert_eq!(pass.warnings[0].text, "Custom text (block-no-empty)");
     }
-
     #[test]
     fn fatal_parse_failure_reports_syntax_error() {
         let pass = lint_once(", a {}", Syntax::Css, &[], true);
@@ -109,7 +102,6 @@ mod tests {
                 .is_none()
         );
     }
-
     #[test]
     fn top_level_src_entries_match_layers() {
         const TOP_LEVEL: &[&str] = &[

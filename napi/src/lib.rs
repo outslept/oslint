@@ -7,7 +7,7 @@ use oslint::{
     Syntax,
     cli::{Gitignore, absolute, default_ignored, ignore_matcher, ignored_by, resolve_files},
     config::Config,
-    edit_info, fix_from_pass, lint_once,
+    fix_from_pass, lint_once, non_overlapping_edit_info,
     rules::{build_rules, is_known_rule},
     syntax_for_path,
 };
@@ -488,18 +488,15 @@ fn lint_source_code(
         .into_iter()
         .map(|w| {
             let edit = if compute_edit_info && !fix && !had_parse_error {
-                w.fix.as_ref().and_then(|fix_data| {
-                    let (start, end, text) = edit_info(source, fix_data);
-                    if !edit_ranges.iter().any(|&(s, e)| start < e && s < end) {
-                        edit_ranges.push((start, end));
-                        Some(EditInfo {
-                            range: vec![start, end],
-                            text,
-                        })
-                    } else {
-                        None
-                    }
-                })
+                w.fix
+                    .as_ref()
+                    .and_then(|fix_data| {
+                        non_overlapping_edit_info(source, fix_data, &mut edit_ranges)
+                    })
+                    .map(|(start, end, text)| EditInfo {
+                        range: vec![start, end],
+                        text,
+                    })
             } else {
                 None
             };

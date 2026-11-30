@@ -2,13 +2,13 @@ pub use crate::diagnostic::{Edit, Fix};
 use crate::{LintPass, lint_once, rules::ConfiguredRule};
 use oxc_css_parser::Syntax;
 
-pub fn apply_fixes(source: &str, fixes: Vec<Fix>) -> (String, bool) {
-    let mut edits: Vec<Edit> = fixes.into_iter().flat_map(|f| f.edits).collect();
+pub fn apply_fixes(source: &str, fixes: &[Fix]) -> (String, bool) {
+    let mut edits: Vec<&Edit> = fixes.iter().flat_map(|f| &f.edits).collect();
     if edits.is_empty() {
         return (source.to_string(), false);
     }
     edits.sort_by_key(|e| (e.span.start, e.span.end));
-    let mut filtered: Vec<Edit> = Vec::with_capacity(edits.len());
+    let mut filtered: Vec<&Edit> = Vec::with_capacity(edits.len());
     let mut last_end = 0u32;
     for edit in edits {
         if edit.span.start < last_end {
@@ -30,7 +30,7 @@ pub fn apply_fixes(source: &str, fixes: Vec<Fix>) -> (String, bool) {
     }
     let mut out = String::with_capacity(source.len());
     let mut cursor = 0usize;
-    for edit in &filtered {
+    for edit in filtered {
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
         out.push_str(&source[cursor..start]);
@@ -42,8 +42,9 @@ pub fn apply_fixes(source: &str, fixes: Vec<Fix>) -> (String, bool) {
     (out, changed)
 }
 
+/// Computes Stylelint `computeEditInfo` `(start_utf16, end_utf16, replacement)` for a single [`Fix`].
 pub fn edit_info(source: &str, fix: &Fix) -> (u32, u32, String) {
-    let (fixed, _) = apply_fixes(source, vec![fix.clone()]);
+    let (fixed, _) = apply_fixes(source, std::slice::from_ref(fix));
     let original: Vec<u16> = source.encode_utf16().collect();
     let updated: Vec<u16> = fixed.encode_utf16().collect();
     let prefix = original
@@ -77,6 +78,21 @@ pub fn edit_info(source: &str, fix: &Fix) -> (u32, u32, String) {
     )
 }
 
+/// Computes [`edit_info`] and records its UTF-16 range in `seen_ranges` if it does not overlap
+/// any previously recorded range in the same pass.
+pub fn non_overlapping_edit_info(
+    source: &str,
+    fix: &Fix,
+    seen_ranges: &mut Vec<(u32, u32)>,
+) -> Option<(u32, u32, String)> {
+    let (start, end, text) = edit_info(source, fix);
+    if seen_ranges.iter().any(|&(s, e)| start < e && s < end) {
+        return None;
+    }
+    seen_ranges.push((start, end));
+    Some((start, end, text))
+}
+
 const MAX_FIX_PASSES: usize = 10;
 
 pub fn fix_from_pass(
@@ -92,7 +108,7 @@ pub fn fix_from_pass(
             return (current, pass);
         }
         let fixes = std::mem::take(&mut pass.fixes);
-        let (next, changed) = apply_fixes(&current, fixes);
+        let (next, changed) = apply_fixes(&current, &fixes);
         if !changed {
             return (current, pass);
         }

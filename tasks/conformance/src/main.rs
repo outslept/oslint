@@ -5,10 +5,10 @@
 //! test case and writing deterministic snapshot files under
 //! `tasks/conformance/snapshots/`:
 //!
-//! - `summary.snap`  — global metrics, per-syntax breakdown, failure kind
-//!                     distribution, and per-rule conformance table.
+//! - `summary.snap` — global metrics, per-syntax breakdown, failure kind
+//!   distribution, and per-rule conformance table.
 //! - `failures.snap` — one-line-per-case ledger of every failing or panicking
-//!                     test case with canonical coordinates for `git diff`.
+//!   test case with canonical coordinates for `git diff`.
 //!
 //! ```text
 //! cargo run --release -p oslint-conformance                  # full run, write snapshots
@@ -30,10 +30,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::Parser;
-use oslint::config::Config;
-use oslint::diagnostic::Fix;
-use oslint::rules::{ConfiguredRule, build_rules};
-use oslint::{Syntax, lint_and_fix, lint_once};
+use oslint::{
+    Syntax,
+    config::Config,
+    lint_and_fix, lint_once, non_overlapping_edit_info,
+    rules::{ConfiguredRule, build_rules},
+};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -558,64 +560,6 @@ fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
     sanitize_code_preview(raw)
 }
 
-fn apply_single_fix(source: &str, fix: &Fix) -> String {
-    let mut edits = fix.edits.clone();
-    edits.sort_by(|a, b| {
-        a.span
-            .start
-            .cmp(&b.span.start)
-            .then_with(|| a.span.end.cmp(&b.span.end))
-    });
-    let mut out = String::with_capacity(source.len());
-    let mut last_pos: u32 = 0;
-    for edit in edits {
-        if edit.span.start < last_pos {
-            continue;
-        }
-        out.push_str(&source[last_pos as usize..edit.span.start as usize]);
-        out.push_str(&edit.replacement);
-        last_pos = edit.span.end;
-    }
-    out.push_str(&source[last_pos as usize..]);
-    out
-}
-
-fn edit_info(source: &str, fix: &Fix) -> (u32, u32, String) {
-    let fixed = apply_single_fix(source, fix);
-    let original: Vec<u16> = source.encode_utf16().collect();
-    let text: Vec<u16> = fixed.encode_utf16().collect();
-    let mut start = original
-        .iter()
-        .zip(&text)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut text_start = start;
-    let max_suffix = (original.len() - start).min(text.len() - start);
-    let suffix = original
-        .iter()
-        .rev()
-        .zip(text.iter().rev())
-        .take(max_suffix)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut end = original.len() - suffix;
-    let mut text_end = text.len() - suffix;
-    if start == end {
-        if start > 0 {
-            start -= 1;
-            text_start -= 1;
-        } else if end < original.len() {
-            end += 1;
-            text_end += 1;
-        }
-    }
-    (
-        start as u32,
-        end as u32,
-        String::from_utf16_lossy(&text[text_start..text_end]),
-    )
-}
-
 fn message_matches(actual: &str, expected: &str, rule_name: &str) -> bool {
     if actual == expected || actual == format!("{expected} ({rule_name})") {
         return true;
@@ -706,7 +650,7 @@ fn evaluate_reject_case(
     }
 
     let mut edit_ranges: Vec<(u32, u32)> = Vec::new();
-    for (actual, expected) in pass.warnings.iter().zip(&tc.warnings) {
+    for (w_idx, (actual, expected)) in pass.warnings.iter().zip(&tc.warnings).enumerate() {
         if let Some(exp_msg) = &expected.message {
             if exp_msg == JS_FN_MARKER {
                 return CaseOutcome::Failed(
@@ -742,22 +686,20 @@ fn evaluate_reject_case(
             );
         }
         if group.compute_edit_info {
-            let edit = actual
+            let actual_edit = actual
                 .fix
                 .as_ref()
-                .map(|fix| edit_info(&tc.code, fix))
-                .filter(|&(start, end, _)| !edit_ranges.iter().any(|&(s, e)| start < e && s < end));
-            if let Some((start, end, _)) = edit {
-                edit_ranges.push((start, end));
-            }
-            let want = expected
+                .and_then(|fix| non_overlapping_edit_info(&tc.code, fix, &mut edit_ranges));
+            let expected_edit = expected
                 .edit_info
                 .as_ref()
-                .map(|e| (e.range[0], e.range[1], e.text.clone()));
-            if edit != want {
+                .map(|ei| (ei.range[0], ei.range[1], ei.text.clone()));
+            if actual_edit != expected_edit {
                 return CaseOutcome::Failed(
                     FailureKind::EditInfo,
-                    format!("expected {want:?}, got {edit:?}"),
+                    format!(
+                        "warning #{w_idx} EditInfo mismatch: expected {expected_edit:?}, got {actual_edit:?}"
+                    ),
                 );
             }
         }
