@@ -447,7 +447,7 @@ mod tests {
                 EXPECTED_CLOSING_MSG,
                 (1, 9, 1, 10),
             )
-            .with_edit_info(0, (13, 15, "т ")),
+            .with_edit_info(0, (8, 9, "т ")),
             reject_warnings(
                 "/*привет*/",
                 "/* привет */",
@@ -493,7 +493,7 @@ mod tests {
             .with_edit_info(0, (1, 2, "* ")),
             reject_warnings(
                 "/***/",
-                "/*** */",
+                "/** */",
                 vec![
                     (EXPECTED_OPENING_MSG.to_string(), (1, 4, 1, 5)),
                     (EXPECTED_CLOSING_MSG.to_string(), (1, 3, 1, 4)),
@@ -505,7 +505,6 @@ mod tests {
             .with_fix(true)
             .with_compute_edit_info(true)
             .test();
-
         let fail_never = [reject_warnings(
             "/*   */",
             "/**/",

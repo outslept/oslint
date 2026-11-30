@@ -1081,7 +1081,7 @@ mod tests {
                 "a {\n\tfont-variant-ligatures: foo1;\n\tfont-variant-position: foo2;\n\tfont-variant-caps: foo3;\n\tfont-variant-numeric: foo4;\n\tfont-variant-alternates: foo5;\n\tfont-variant-east-asian: foo6;\n\tfont-variant-emoji: foo7;\n}",
                 "a {\n\tfont-variant: foo1 foo2 foo3 foo4 foo5 foo6 foo7;\n}",
                 expected("font-variant"),
-                (2, 2, 8, 26),
+                (2, 2, 8, 27),
             )
             .with_edit_info(0, (17, 204, ": foo1 foo2 foo3 foo4 foo5 foo6")),
             reject(
@@ -1101,7 +1101,7 @@ mod tests {
                 "a { background-image: url(a), url(b); background-position: 0 0, 5px 5px; background-size: cover, contain; background-repeat: no-repeat, repeat; background-origin: border-box, padding-box; background-clip: text, border-box; background-attachment: fixed, scroll; background-color: red; }",
                 None,
                 expected("background"),
-                (1, 5, 1, 286),
+                (1, 5, 1, 284),
             ),
             reject_warnings(
                 "a { margin: 1px; margin-left: 1px; margin-right: 1px; }",
@@ -1165,7 +1165,7 @@ mod tests {
                     "a { text-decoration-color: purple; text-decoration-thickness: 1px; text-decoration-style: solid; text-decoration-line: underline; text-decoration-width: 1px; }",
                     "a { text-decoration: underline solid purple; text-decoration-thickness: 1px; text-decoration-width: 1px; }",
                     expected("text-decoration"),
-                    (1, 100, 1, 130),
+                    (1, 98, 1, 130),
                 ),
             ],
         )

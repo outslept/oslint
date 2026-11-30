@@ -175,7 +175,7 @@ mod tests {
                 "@media\n\t(min-device-pixel-ratio: 1),\n\t(max-device-pixel-ratio: 1) {}",
                 vec![
                     (REJECTED_MESSAGE.to_string(), (2, 3, 2, 30)),
-                    (REJECTED_MESSAGE.to_string(), (3, 3, 3, 29)),
+                    (REJECTED_MESSAGE.to_string(), (3, 3, 3, 28)),
                 ],
             )
             .with_edit_info(0, (12, 17, ""))

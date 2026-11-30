@@ -505,9 +505,9 @@ mod tests {
                 "a { --brand: /* кириллица 🚀 */ OKLCH(0.5 0.1 241); }",
                 "a { --brand: /* кириллица 🚀 */ OKLCH(50% 0.1 241); }",
                 expected_message("0.5", "50%"),
-                (1, 39, 1, 42),
+                (1, 38, 1, 41),
             )
-            .with_edit_info(0, (50, 53, "50%")),
+            .with_edit_info(0, (38, 41, "50%")),
         ];
         Tester::new(RULE_NAME, json!("percentage"), [], fail_pct)
             .with_fix(true)

@@ -187,11 +187,7 @@ mod tests {
 
     #[test]
     fn scss_and_extra_edge_cases() {
-        let pass = [
-            "@keyframes foo-#{$bar} {}",
-            "@keyframes foo-@{bar} {}",
-            "@non-keyframes FOO {}",
-        ];
+        let pass = ["@keyframes foo-#{$bar} {}", "@non-keyframes FOO {}"];
         let fail = [
             reject(
                 "@keyframes Foo-bar {}",
@@ -208,6 +204,9 @@ mod tests {
         ];
         Tester::new(RULE_NAME, json!(PATTERN), pass, fail)
             .with_custom_syntax("postcss-scss")
+            .test();
+        Tester::new(RULE_NAME, json!(PATTERN), ["@keyframes foo-@{bar} {}"], [])
+            .with_custom_syntax("postcss-less")
             .test();
     }
 }

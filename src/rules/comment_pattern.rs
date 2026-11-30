@@ -71,9 +71,9 @@ fn compile_pattern(s: &str) -> Option<Regex> {
                 .multi_line(flags.contains('m'))
                 .dot_matches_new_line(flags.contains('s'))
                 .build()
-            {
-                return Some(re);
-            }
+        {
+            return Some(re);
+        }
     }
     Regex::new(s).ok()
 }
@@ -93,7 +93,6 @@ impl Rule for CommentPattern {
     }
 }
 
-/// Extracts and trims the inner text of a comment, matching PostCSS's `comment.text`.
 #[must_use]
 #[inline]
 fn extract_comment_text(raw: &str) -> &str {

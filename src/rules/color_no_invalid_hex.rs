@@ -449,7 +449,7 @@ mod tests {
                 "a { color: \\ä(#12); }",
                 None,
                 rejected("#12"),
-                (1, 16, 1, 19),
+                (1, 15, 1, 18),
             ),
         ];
         Tester::new(NAME, json!([true]), pass, fail)

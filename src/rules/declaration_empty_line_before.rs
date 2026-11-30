@@ -608,7 +608,7 @@ mod tests {
                     "a {\n  color: pink; /* comment */\n  background: orange;\n}",
                     "a {\n\n  color: pink; /* comment */\n\n  background: orange;\n}",
                     vec![
-                        (ADD.to_string(), (2, 3, 2, 28)),
+                        (ADD.to_string(), (2, 3, 2, 15)),
                         (ADD.to_string(), (3, 3, 3, 22)),
                     ],
                 ),

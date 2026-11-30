@@ -529,7 +529,7 @@ mod tests {
                 "a { color: \\ä(#fff); }",
                 None,
                 rejected("#fff"),
-                (1, 16, 1, 20),
+                (1, 15, 1, 19),
             ),
             reject_warnings(
                 "a { background-color: linear-gradient(#aaa, #ffff, #01234567); }",

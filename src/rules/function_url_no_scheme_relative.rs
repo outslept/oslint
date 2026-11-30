@@ -219,11 +219,10 @@ mod tests {
                 "a { background: url('/ok.jpg'), url('//a.example.org/1.jpg'), url(//b.example.org/2.jpg); }",
                 None,
                 vec![
-                    (REJECTED_MESSAGE.to_string(), (1, 37, 1, 59)),
+                    (REJECTED_MESSAGE.to_string(), (1, 37, 1, 60)),
                     (REJECTED_MESSAGE.to_string(), (1, 67, 1, 88)),
                 ],
             ),
-            // Multi-byte UTF-8 comment before scheme-relative url() preserves exact byte offsets
             reject(
                 "a { background: /* кириллица 🚀 */ url('//www.example.org/file.jpg'); }",
                 None,

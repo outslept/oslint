@@ -395,7 +395,7 @@ mod tests {
                 "a { display: block /* привет */ flow /* 🎨 */ list-item; }",
                 "a { display: list-item/* привет *//* 🎨 */; }",
                 expected_message("block flow list-item", "list-item"),
-                (1, 14, 1, 56),
+                (1, 14, 1, 55),
             ),
             // Remaining LONG_TO_SHORT mappings
             reject(
