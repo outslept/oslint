@@ -14,7 +14,7 @@ use std::{
 
 use serde::{
     Deserialize, Deserializer,
-    de::{self, MapAccess, SeqAccess, Visitor},
+    de::{MapAccess, Visitor},
 };
 use serde_json::{Map, Value};
 
@@ -22,10 +22,6 @@ use crate::{
     diagnostic::Severity,
     utils::{OptionMatcher, PatternMatcher},
 };
-
-// =============================================================================
-// `OneOrMany<T>`
-// =============================================================================
 
 /// Represents Stylelint's `type OneOrMany<T> = T | T[]`.
 ///
@@ -104,10 +100,6 @@ where
         }
     }
 }
-
-// =============================================================================
-// `StringOrRegex`, `MatcherList`, `MatcherMap`, `PatternOption`
-// =============================================================================
 
 /// Deserializable wrapper around [`OptionMatcher`] (`String | RegExp` in Stylelint).
 ///
@@ -350,10 +342,6 @@ impl<'de> Deserialize<'de> for PatternOption {
     }
 }
 
-// =============================================================================
-// Custom Rule Messages & Secondary Metadata Overrides
-// =============================================================================
-
 /// Custom diagnostic message configured via a rule's secondary `message` option.
 ///
 /// Stylelint supports either a single string (`"message": "Custom text"`) or a map of
@@ -478,10 +466,6 @@ impl RuleMetaOverrides {
     }
 }
 
-// =============================================================================
-// `DisableReportSetting` (Stylelint `DisableSettings`)
-// =============================================================================
-
 /// Stylelint's `DisableSettings`:
 /// `boolean | [boolean, { except?: OneOrMany<StringOrRegex>; severity?: Severity }]`.
 ///
@@ -556,10 +540,6 @@ impl DisableReportSetting {
         if self.enabled { !in_except } else { in_except }
     }
 }
-
-// =============================================================================
-// Stylelint v16+ `LanguageOptions`
-// =============================================================================
 
 /// Custom at-rule syntax definition under `languageOptions.syntax.atRules[name]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

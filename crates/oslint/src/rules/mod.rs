@@ -9,7 +9,10 @@ mod rule;
 
 pub use meta::{RuleCategory, RuleFixMeta, RuleMeta};
 pub use registry::{build_rules, is_known_rule};
-pub use rule::{ConfiguredRule, Rule};
+pub use rule::{
+    ConfiguredRule, CssRule, Rule, RuleEnum, RuleRunFunctionsImplemented, RuleRunner,
+    StaticConfiguredRule,
+};
 
 pub mod alpha_value_notation;
 pub mod annotation_no_unknown;
