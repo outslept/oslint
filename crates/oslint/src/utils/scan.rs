@@ -6,64 +6,41 @@
 
 use crate::utils::{
     reference::{LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, in_set_ignore_case},
-    text::trim_subslice,
+    text::{skip_comment, skip_quoted, trim_subslice},
 };
 use oxc_css_parser::{Span, token::Comment};
 
 #[inline]
-fn skip_quoted_string(bytes: &[u8], mut i: usize, end: usize) -> usize {
-    let quote = bytes[i];
-    i += 1;
-    while i < end {
-        if bytes[i] == b'\\' {
-            i = (i + 2).min(end);
-            continue;
-        }
-        if bytes[i] == quote {
-            return i + 1;
-        }
-        i += 1;
+fn skip_comment_or_string(bytes: &[u8], i: usize, end: usize) -> Option<usize> {
+    let slice = &bytes[..end];
+    match slice[i] {
+        b'/' if slice.get(i + 1) == Some(&b'*') => Some(skip_comment(slice, i)),
+        b'"' | b'\'' => Some(skip_quoted(slice, i)),
+        _ => None,
     }
-    end
-}
-
-#[inline]
-fn skip_block_comment(bytes: &[u8], mut i: usize, end: usize) -> usize {
-    i += 2;
-    while i + 1 < end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-        i += 1;
-    }
-    (i + 2).min(end)
 }
 
 fn skip_interpolation_brace(bytes: &[u8], open: usize, end: usize) -> Option<usize> {
+    let slice = &bytes[..end];
     let mut i = open + 1;
     let mut depth = 1usize;
-    let mut quote = 0u8;
     while i < end {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == b'\\' {
-                i = (i + 2).min(end);
-                continue;
+        match slice[i] {
+            b'\\' => i = (i + 2).min(end),
+            b'\'' | b'"' => i = skip_quoted(slice, i),
+            b'{' => {
+                depth += 1;
+                i += 1;
             }
-            if b == quote {
-                quote = 0;
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+                i += 1;
             }
-        } else if b == b'\\' {
-            i = (i + 2).min(end);
-            continue;
-        } else if b == b'\'' || b == b'"' {
-            quote = b;
-        } else if b == b'{' {
-            depth += 1;
-        } else if b == b'}' {
-            depth -= 1;
-            if depth == 0 {
-                return Some(i + 1);
-            }
+            _ => i += 1,
         }
-        i += 1;
     }
     None
 }
@@ -80,15 +57,11 @@ pub fn scan_at_rule_preludes<'a>(source: &'a str, target_name: &str) -> Vec<(Spa
     let mut results = Vec::new();
     let mut i = 0usize;
     while i < len {
+        if let Some(next) = skip_comment_or_string(bytes, i, len) {
+            i = next;
+            continue;
+        }
         let b = bytes[i];
-        if b == b'"' || b == b'\'' {
-            i = skip_quoted_string(bytes, i, len);
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i, len);
-            continue;
-        }
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
             i += 2;
             while i < len && bytes[i] != b'\n' {
@@ -113,15 +86,11 @@ pub fn scan_at_rule_preludes<'a>(source: &'a str, target_name: &str) -> Vec<(Spa
                 let mut paren_depth = 0usize;
                 let mut bracket_depth = 0usize;
                 while j < len {
+                    if let Some(next) = skip_comment_or_string(bytes, j, len) {
+                        j = next;
+                        continue;
+                    }
                     let cj = bytes[j];
-                    if cj == b'"' || cj == b'\'' {
-                        j = skip_quoted_string(bytes, j, len);
-                        continue;
-                    }
-                    if cj == b'/' && j + 1 < len && bytes[j + 1] == b'*' {
-                        j = skip_block_comment(bytes, j, len);
-                        continue;
-                    }
                     if cj == b'{'
                         && j > prelude_scan_start
                         && matches!(bytes[j - 1], b'#' | b'@')
@@ -225,6 +194,7 @@ pub fn tokenize_value<'a>(source: &'a str, span: Span) -> Vec<ValueToken<'a>> {
         return Vec::new();
     }
     let bytes = source.as_bytes();
+    let slice = &bytes[..end_idx];
     let mut i = start_idx;
     let mut tokens = Vec::new();
     while i < end_idx {
@@ -234,12 +204,12 @@ pub fn tokenize_value<'a>(source: &'a str, span: Span) -> Vec<ValueToken<'a>> {
             continue;
         }
         if b == b'/' && i + 1 < end_idx && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i, end_idx);
+            i = skip_comment(slice, i);
             continue;
         }
         if b == b'"' || b == b'\'' {
             let tok_start = i;
-            i = skip_quoted_string(bytes, i, end_idx);
+            i = skip_quoted(slice, i);
             tokens.push(ValueToken {
                 kind: ValueTokenKind::String,
                 raw: &source[tok_start..i],
@@ -530,16 +500,11 @@ pub fn scan_direct_declarations<'a>(source: &'a str, block_span: Span) -> Vec<Sc
     let mut paren_depth = 0usize;
     let mut decls = Vec::new();
     while i < end {
-        let b = bytes[i];
-        if b == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i, end);
+        if let Some(next) = skip_comment_or_string(bytes, i, end) {
+            i = next;
             continue;
         }
-        if b == b'"' || b == b'\'' {
-            i = skip_quoted_string(bytes, i, end);
-            continue;
-        }
-        match b {
+        match bytes[i] {
             b'(' => {
                 paren_depth += 1;
                 i += 1;
@@ -588,7 +553,7 @@ fn parse_scanned_decl<'a>(source: &'a str, start: usize, end: usize) -> Option<S
         if !trimmed.starts_with("/*") {
             break;
         }
-        let after_comment = skip_block_comment(source.as_bytes(), decl_start, decl_end);
+        let after_comment = skip_comment(&source.as_bytes()[..decl_end], decl_start);
         (decl_start, decl_end, trimmed) = trim_subslice(source, after_comment, decl_end);
     }
     if trimmed.starts_with('@') {
@@ -669,9 +634,14 @@ pub fn scan_selector_items<'a>(source: &'a str, list_span: Span) -> Vec<ScannedS
         return Vec::new();
     }
     let bytes = source.as_bytes();
+    let slice = &bytes[..end];
     let mut i = start;
     let mut items = Vec::new();
     while i < end {
+        if let Some(next) = skip_comment_or_string(bytes, i, end) {
+            i = next;
+            continue;
+        }
         let b = bytes[i];
         if b.is_ascii_whitespace()
             || matches!(
@@ -682,44 +652,16 @@ pub fn scan_selector_items<'a>(source: &'a str, list_span: Span) -> Vec<ScannedS
             i += 1;
             continue;
         }
-        if b == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i, end);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            i = skip_quoted_string(bytes, i, end);
-            continue;
-        }
         if b == b'[' {
             let attr_start = i;
             i += 1;
             let inner_start = i;
-            let mut in_quote: Option<u8> = None;
-            while i < end {
-                if let Some(q) = in_quote {
-                    if bytes[i] == b'\\' {
-                        i = (i + 2).min(end);
-                        continue;
-                    }
-                    if bytes[i] == q {
-                        in_quote = None;
-                    }
-                    i += 1;
-                    continue;
-                }
-                if bytes[i] == b'\\' {
-                    i = (i + 2).min(end);
-                    continue;
-                }
-                if bytes[i] == b'"' || bytes[i] == b'\'' {
-                    in_quote = Some(bytes[i]);
-                    i += 1;
-                    continue;
-                }
-                if bytes[i] == b']' {
-                    break;
-                }
-                i += 1;
+            while i < end && bytes[i] != b']' {
+                i = match bytes[i] {
+                    b'\\' => (i + 2).min(end),
+                    b'"' | b'\'' => skip_quoted(slice, i),
+                    _ => i + 1,
+                };
             }
             let inner_end = i;
             if i < end && bytes[i] == b']' {
