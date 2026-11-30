@@ -25,7 +25,6 @@ use crate::{
     utils::{OptionMatcher, has_interpolation, options_matches, parse_primary_option_matchers},
 };
 
-/// Formats the diagnostic message matching Stylelint's `messages.rejected`.
 #[must_use]
 fn disallowed_at_rule_diagnostic(name: &str) -> String {
     format!("Disallowed at-rule \"@{name}\"")

@@ -5,8 +5,7 @@
 //! 1. Standard-syntax CSS at-rules at the root level or nested inside style/at-rule blocks.
 //! 2. Recognized standard at-rules are matched case-insensitively against Stylelint's
 //!    `atKeywords` reference set (plus `@charset`, which PostCSS represents separately).
-//! 3. Vendor-prefixed at-rules (such as `@-webkit-keyframes`) are ignored, matching
-//!    Stylelint's `vendor.prefix(name)` check.
+//! 3. Vendor-prefixed at-rules (such as `@-webkit-keyframes`) are ignored.
 //! 4. Non-standard preprocessor constructs—such as Less variable definitions (`@var: 10px`),
 //!    Less detached rulesets and mixin calls (`@mixin()`), parameterless blockless directives
 //!    (`@content;`), and at-rules with interpolated names (`@#{$var}`, `@unknown-#{$var}`)—are

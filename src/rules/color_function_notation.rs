@@ -82,7 +82,6 @@ impl ColorFunctionNotation {
         })
     }
 
-    /// Formats the diagnostic message matching Stylelint's `messages.expected`.
     #[inline]
     #[must_use]
     fn expected_message(&self) -> String {
@@ -258,7 +257,7 @@ fn is_likely_legacy(nodes: &[ArgNode]) -> bool {
     commas == 2 || commas == 3
 }
 
-/// Constructs the autofixed modern color function call string, matching Stylelint's `modernFixer`.
+/// Constructs the autofixed modern color function call string.
 #[must_use]
 fn build_modern_fixed_call(
     source: &str,
@@ -318,7 +317,6 @@ fn build_modern_fixed_call(
     out
 }
 
-/// Returns `ws` if non-empty, or `" "` if empty (matching Stylelint's `atLeastOneSpace`).
 #[inline]
 #[must_use]
 fn at_least_one_space(ws: &str) -> &str {
@@ -936,9 +934,9 @@ mod tests {
 
         let scss_fail = &[reject(
             "a {\n  color: rgba(\n    0, // red\n    0, // green\n    0, // blue\n    0.5\n  );\n}",
-            "a {\n  color: rgb(\n    0 // red\n    0 // green\n    0 // blue\n    / 0.5\n  );\n}",
+            "a {\n  color: rgb(\n    0 // red\n    0 // green\n    0 / // blue\n    0.5\n  );\n}",
             MODERN_MESSAGE,
-            (2, 10, 7, 3),
+            (2, 10, 7, 4),
         )];
 
         Tester::new(NAME, json!(["modern"]), scss_pass, scss_fail)

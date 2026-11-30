@@ -46,7 +46,6 @@ const REASON_SPACE: &str = "expected a single space after it";
 const REASON_QUOTES: &str = "expected double quotes around the encoding label";
 const REASON_SEMICOLON: &str = "expected a semicolon directly after the closing quote";
 
-/// Formats the diagnostic message matching Stylelint's `messages.rejected`.
 fn invalid_at_charset_diagnostic(reason: &str) -> String {
     format!("Invalid \"@charset\" rule, {reason}")
 }
@@ -125,8 +124,7 @@ impl Rule for AtCharsetRuleNoInvalid {
                     let mut j = idx + 1;
                     let mut params_end = j;
 
-                    // Scan the at-rule prelude up to a top-level `;`, `{`, `}`, or EOF,
-                    // matching PostCSS's `Parser.atRule` loop.
+                    // Scan the at-rule prelude up to a top-level `;`, `{`, `}`, or EOF
                     while j < tokens.len() {
                         let t = tokens[j];
                         j += 1;

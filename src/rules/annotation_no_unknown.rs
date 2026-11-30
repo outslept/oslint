@@ -31,7 +31,6 @@ use crate::{
     },
 };
 
-/// Formats the diagnostic message matching Stylelint's `messages.rejected`.
 fn unknown_annotation_diagnostic(annotation: &str) -> String {
     format!("Unknown annotation \"{annotation}\"")
 }

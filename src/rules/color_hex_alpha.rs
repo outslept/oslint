@@ -271,7 +271,7 @@ impl ColorHexAlpha {
 
             // If followed by `(`, this word is a function name.
             if word_end < val_end && bytes[word_end] == b'(' {
-                // Skip `url(...)` functions (`isUrlFunction(node)`).
+                // Skip `url(...)` functions.
                 if word.eq_ignore_ascii_case("url") {
                     if let Some(close_paren) = find_matching_paren(bytes, word_end, val_end) {
                         i = close_paren + 1;

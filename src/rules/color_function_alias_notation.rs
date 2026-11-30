@@ -69,7 +69,6 @@ impl ColorFunctionAliasNotation {
         Some(Self { mode })
     }
 
-    /// Formats the diagnostic message matching Stylelint's `messages.expected`.
     #[inline]
     #[must_use]
     fn expected_message(unfixed: &str, fixed: &str) -> String {

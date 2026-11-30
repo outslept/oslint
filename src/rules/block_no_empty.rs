@@ -43,7 +43,6 @@ crate::define_stx_lint! {
     }
 }
 
-/// Diagnostic message matching Stylelint's `messages.rejected`.
 const REJECTED_MESSAGE: &str = "Empty block";
 
 impl BlockNoEmpty {

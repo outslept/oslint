@@ -35,7 +35,6 @@ crate::define_stx_lint! {
     pub struct BlockNoRedundantNestedStyleRules;
 }
 
-/// Diagnostic message matching Stylelint's `messages.rejected`.
 const REJECTED_MESSAGE: &str = "Redundant nested style rule";
 
 impl Rule for BlockNoRedundantNestedStyleRules {

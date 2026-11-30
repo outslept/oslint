@@ -53,7 +53,6 @@ impl Deref for AtRulePropertyRequiredList {
     }
 }
 
-/// Formats the diagnostic message matching Stylelint's `messages.expected`.
 #[inline]
 #[must_use]
 fn expected(at_rule: &str, property: &str) -> String {

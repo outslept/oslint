@@ -30,7 +30,6 @@ use crate::{
     },
 };
 
-/// Formats the diagnostic message matching Stylelint's `messages.rejected`.
 #[inline]
 #[must_use]
 fn unknown_at_rule_descriptor_diagnostic(at_rule: &str, descriptor: &str) -> String {
@@ -208,8 +207,7 @@ fn check_statement_decl<'a>(
 }
 
 /// Strips trailing ASCII whitespace and `/* ... */` comments between a
-/// declaration's property name and `:`, matching PostCSS's `decl.prop` vs
-/// `decl.raws.between`.
+/// declaration's property name and `:`
 #[must_use]
 fn trim_trailing_ws_and_comments(mut s: &str) -> &str {
     loop {

@@ -4,8 +4,7 @@
 //!
 //! Standard CSS at-rules whose names start with `-` are inspected:
 //!
-//! 1. **Autoprefixable vendor-prefixed at-rules** (case-insensitive, matching
-//!    `isAutoprefixable.atRuleName(name)`):
+//! 1. **Autoprefixable vendor-prefixed at-rules** (case-insensitive):
 //!    - `@-webkit-keyframes`, `@-moz-keyframes`, `@-o-keyframes`, `@-ms-keyframes`
 //!    - `@-ms-viewport`, `@-o-viewport`
 //!    - `@-moz-document`
@@ -59,7 +58,6 @@ impl Deref for AtRuleNoVendorPrefix {
     }
 }
 
-/// Formats the diagnostic message matching Stylelint's `messages.rejected`.
 #[inline]
 #[must_use]
 fn rejected(at_rule: &str) -> String {

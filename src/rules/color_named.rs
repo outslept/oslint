@@ -596,8 +596,7 @@ fn parse_value_slice(
     (nodes, i)
 }
 
-/// Parses the argument of a `url(...)` function call as a single unquoted word or quoted string,
-/// matching `postcss-value-parser`'s `url()` handling.
+/// Parses the argument of a `url(...)` function call as a single unquoted word or quoted string.
 fn parse_url_args(s: &str, bytes: &[u8], mut i: usize, limit: usize) -> (Vec<ValueNode>, usize) {
     while i < limit && bytes[i].is_ascii_whitespace() {
         i += 1;
@@ -654,8 +653,6 @@ fn parse_url_args(s: &str, bytes: &[u8], mut i: usize, limit: usize) -> (Vec<Val
     (children, next_i)
 }
 
-/// Normalizes whitespace in a raw function string, matching Stylelint's:
-/// `rawColorString.replace(/\s*([,/()])\s*/g, '$1').replace(/\s{2,}/g, ' ')`.
 #[must_use]
 fn normalize_color_function_string(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -697,7 +694,7 @@ fn normalize_color_function_string(raw: &str) -> String {
     out
 }
 
-/// An sRGB color with 8-bit channels and `[0.0, 1.0]` alpha, matching `colord`'s `RgbaColor`.
+/// An sRGB color with 8-bit channels and `[0.0, 1.0]` alpha.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Rgba {
     r: u8,
@@ -1136,7 +1133,6 @@ fn parse_lch_function(args: &str) -> Option<Rgba> {
     Some(lab_to_rgba(l, a_axis, b_axis, alpha))
 }
 
-/// Maps an opaque `Rgba` color to its CSS named color keyword, matching `colord/plugins/names`.
 #[must_use]
 fn rgba_to_name(c: Rgba) -> Option<&'static str> {
     if (c.a - 1.0).abs() > f64::EPSILON {
@@ -1922,7 +1918,6 @@ mod tests {
     fn non_standard_syntax_and_utf8_edge_cases() {
         let pass = &[
             "a { color: -$red; }",
-            "a { color: @{red}; }",
             "a { color: #{red}; }",
             "a { color: __MSG_red__; }",
             "a { content: \"🎨 \\ä red\"; color: #123456; }",
@@ -1943,6 +1938,9 @@ mod tests {
         ];
         Tester::new(NAME, json!(["never"]), pass, fail)
             .with_custom_syntax("postcss-scss")
+            .test();
+        Tester::new(NAME, json!(["never"]), &["a { color: @{red}; }"], &[])
+            .with_custom_syntax("postcss-less")
             .test();
     }
 
