@@ -1,6 +1,5 @@
 use crate::{
-    config::Config, diagnostic::StylelintWarning, fix_from_pass, lint_once, rules::build_rules,
-    syntax_for_path,
+    config::Config, diagnostic::StylelintWarning, lint_once, rules::build_rules, syntax_for_path,
 };
 use clap::{CommandFactory, Parser, ValueEnum};
 use globset::{GlobBuilder, GlobMatcher};
@@ -293,7 +292,7 @@ fn lint_source(
     };
     let pass = lint_once(source, syntax, &rules, cli.quiet);
     let (pass, fixed) = if cli.fix && pass.parse_error.is_none() {
-        let (fixed, pass) = fix_from_pass(source, syntax, &rules, cli.quiet, pass);
+        let (fixed, pass) = crate::fix_from_pass(source, syntax, &rules, cli.quiet, pass);
         (pass, Some(fixed))
     } else {
         (pass, None)
