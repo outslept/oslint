@@ -22,6 +22,7 @@ use crate::{
     rules::Rule,
     utils::{
         ast::decl_value_span,
+        for_each_function_call_in_range, is_standard_syntax_color_function,
         reference::{
             WITH_ALPHA_ALIAS_COLOR_FUNCTIONS, WITHOUT_ALPHA_ALIAS_COLOR_FUNCTIONS,
             in_set_ignore_case,
@@ -85,240 +86,59 @@ impl Rule for ColorFunctionAliasNotation {
         let Some(val_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
-
         let start = val_span.start as usize;
         let end = (val_span.end as usize).min(ctx.source.len());
-        if start >= end {
-            return;
-        }
-
         let target_set = match self.mode {
             Mode::WithAlpha => WITHOUT_ALPHA_ALIAS_COLOR_FUNCTIONS,
             Mode::WithoutAlpha => WITH_ALPHA_ALIAS_COLOR_FUNCTIONS,
         };
-
         let bytes = ctx.source.as_bytes();
-        let mut i = start;
+        let source = ctx.source;
 
-        while i < end {
-            let b = bytes[i];
-
-            // Skip escape sequences.
-            if b == b'\\' {
-                i = (i + 2).min(end);
-                continue;
-            }
-
-            // Skip block comments `/* ... */`.
-            if b == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
-                i = skip_block_comment(bytes, i, end);
-                continue;
-            }
-
-            // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
-            if b == b'/'
-                && i + 1 < end
-                && bytes[i + 1] == b'/'
-                && (i == start || bytes[i - 1] != b':')
+        for_each_function_call_in_range(source, start, end, |fn_start, fn_end, fn_name| {
+            if !in_set_ignore_case(target_set, fn_name)
+                || !is_standard_syntax_color_function(bytes, fn_end + 1, end)
             {
-                i = skip_line_comment(bytes, i, end);
-                continue;
+                return;
             }
-
-            // Skip quoted string literals.
-            if b == b'"' || b == b'\'' {
-                i = skip_string(bytes, i, end);
-                continue;
-            }
-
-            // Scan CSS identifiers that start on a clean word boundary and check if followed by `(`.
-            if is_ident_start(b) && (i == start || !is_word_prefix_char(bytes[i - 1])) {
-                let fn_start = i;
-                let mut fn_end = i + 1;
-                while fn_end < end && is_ident_char(bytes[fn_end]) {
-                    fn_end += 1;
+            let fn_start_u32 = fn_start as u32;
+            let fn_end_u32 = fn_end as u32;
+            let (fixed_name, fix) = match self.mode {
+                Mode::WithAlpha => {
+                    let fixed = format!("{fn_name}a");
+                    let last_char = &source[fn_end - 1..fn_end];
+                    let fix = Fix::single(
+                        Span {
+                            start: fn_end_u32 - 1,
+                            end: fn_end_u32,
+                        },
+                        format!("{last_char}a"),
+                    );
+                    (fixed, fix)
                 }
-
-                // Check for a function call `<ident>(`.
-                if fn_end < end && bytes[fn_end] == b'(' {
-                    let fn_name = &ctx.source[fn_start..fn_end];
-                    if in_set_ignore_case(target_set, fn_name)
-                        && is_standard_syntax_color_function(bytes, fn_end + 1, end)
-                    {
-                        let fn_start_u32 = fn_start as u32;
-                        let fn_end_u32 = fn_end as u32;
-
-                        let (fixed_name, fix) = match self.mode {
-                            Mode::WithAlpha => {
-                                let fixed = format!("{fn_name}a");
-                                let last_char = &ctx.source[fn_end - 1..fn_end];
-                                let fix = Fix::single(
-                                    Span {
-                                        start: fn_end_u32 - 1,
-                                        end: fn_end_u32,
-                                    },
-                                    format!("{last_char}a"),
-                                );
-                                (fixed, fix)
-                            }
-                            Mode::WithoutAlpha => {
-                                let fixed = ctx.source[fn_start..fn_end - 1].to_string();
-                                let fix = Fix::single(
-                                    Span {
-                                        start: fn_end_u32 - 1,
-                                        end: fn_end_u32,
-                                    },
-                                    String::new(),
-                                );
-                                (fixed, fix)
-                            }
-                        };
-
-                        ctx.report_with_fix(
-                            self.name(),
-                            Span {
-                                start: fn_start_u32,
-                                end: fn_end_u32,
-                            },
-                            Self::expected_message(fn_name, &fixed_name),
-                            Some(fix),
-                        );
-                    }
+                Mode::WithoutAlpha => {
+                    let fixed = source[fn_start..fn_end - 1].to_string();
+                    let fix = Fix::single(
+                        Span {
+                            start: fn_end_u32 - 1,
+                            end: fn_end_u32,
+                        },
+                        String::new(),
+                    );
+                    (fixed, fix)
                 }
-
-                i = fn_end;
-                continue;
-            }
-
-            i += 1;
-        }
+            };
+            ctx.report_with_fix(
+                self.name(),
+                Span {
+                    start: fn_start_u32,
+                    end: fn_end_u32,
+                },
+                Self::expected_message(fn_name, &fixed_name),
+                Some(fix),
+            );
+        });
     }
-}
-
-/// Checks Stylelint's `isStandardSyntaxColorFunction(node)`: returns `false` if any
-/// top-level argument token inside the function call starts with `#` (hex color or
-/// SCSS `#{...}` interpolation), starts with `$` (Sass variable), or contains `.$`
-/// (SCSS module-namespaced variable, e.g. `rgba(module.$color, 0.5)`).
-#[must_use]
-fn is_standard_syntax_color_function(bytes: &[u8], args_start: usize, limit: usize) -> bool {
-    let mut pos = args_start;
-    let mut paren_depth: usize = 0;
-
-    while pos < limit {
-        let b = bytes[pos];
-
-        if b == b'\\' {
-            pos = (pos + 2).min(limit);
-            continue;
-        }
-
-        if b == b'/' && pos + 1 < limit && bytes[pos + 1] == b'*' {
-            pos = skip_block_comment(bytes, pos, limit);
-            continue;
-        }
-
-        if b == b'/'
-            && pos + 1 < limit
-            && bytes[pos + 1] == b'/'
-            && (pos == args_start || bytes[pos - 1] != b':')
-        {
-            pos = skip_line_comment(bytes, pos, limit);
-            continue;
-        }
-
-        if b == b'"' || b == b'\'' {
-            pos = skip_string(bytes, pos, limit);
-            continue;
-        }
-
-        if b == b'(' {
-            paren_depth += 1;
-            pos += 1;
-            continue;
-        }
-
-        if b == b')' {
-            if paren_depth == 0 {
-                return true;
-            }
-            paren_depth -= 1;
-            pos += 1;
-            continue;
-        }
-
-        if paren_depth == 0 && (b == b'#' || b == b'$') {
-            return false;
-        }
-
-        pos += 1;
-    }
-
-    true
-}
-
-/// Skips a `/* ... */` block comment starting at `pos`.
-#[inline]
-#[must_use]
-fn skip_block_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
-    pos += 2;
-    while pos + 1 < len && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
-        pos += 1;
-    }
-    (pos + 2).min(len)
-}
-
-/// Skips a `// ...` line comment starting at `pos`.
-#[inline]
-#[must_use]
-fn skip_line_comment(bytes: &[u8], mut pos: usize, len: usize) -> usize {
-    pos += 2;
-    while pos < len && bytes[pos] != b'\n' {
-        pos += 1;
-    }
-    pos
-}
-
-/// Skips a quoted string literal starting at `pos`.
-#[inline]
-#[must_use]
-fn skip_string(bytes: &[u8], mut pos: usize, len: usize) -> usize {
-    let quote = bytes[pos];
-    pos += 1;
-    while pos < len {
-        let cur = bytes[pos];
-        if cur == b'\\' {
-            pos = (pos + 2).min(len);
-            continue;
-        }
-        if cur == quote {
-            return pos + 1;
-        }
-        pos += 1;
-    }
-    len
-}
-
-/// Returns `true` if `b` can start a CSS identifier.
-#[inline]
-#[must_use]
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
-}
-
-/// Returns `true` if `b` can continue a CSS identifier.
-#[inline]
-#[must_use]
-fn is_ident_char(b: u8) -> bool {
-    is_ident_start(b) || b.is_ascii_digit()
-}
-
-/// Returns `true` if `b` immediately before an identifier means the identifier is
-/// part of a larger `postcss-value-parser` word (such as `module.rgba(...)`,
-/// `$rgba(...)`, `#rgba(...)`, or `10rgb(...)`).
-#[inline]
-#[must_use]
-fn is_word_prefix_char(b: u8) -> bool {
-    is_ident_char(b) || matches!(b, b'.' | b'#' | b'$' | b'@' | b'\\')
 }
 
 #[cfg(test)]

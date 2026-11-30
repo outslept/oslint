@@ -2873,6 +2873,244 @@ pub fn check_declaration_property_value<'a>(
     }
 }
 
+/// Skips a `/* ... */` block comment starting at `pos` within `..limit`.
+#[inline]
+#[must_use]
+pub fn skip_block_comment_bounded(bytes: &[u8], pos: usize, limit: usize) -> usize {
+    skip_comment(&bytes[..limit.min(bytes.len())], pos)
+}
+
+/// Skips a `// ...` single-line comment starting at `pos` within `..limit`.
+#[inline]
+#[must_use]
+pub fn skip_line_comment_bounded(bytes: &[u8], mut pos: usize, limit: usize) -> usize {
+    pos = (pos + 2).min(limit);
+    while pos < limit && bytes[pos] != b'\n' {
+        pos += 1;
+    }
+    pos
+}
+
+/// Skips a quoted string literal starting at `pos` within `..limit`.
+#[inline]
+#[must_use]
+pub fn skip_string_bounded(bytes: &[u8], pos: usize, limit: usize) -> usize {
+    skip_quoted(&bytes[..limit.min(bytes.len())], pos)
+}
+
+/// If `pos` starts a block comment (`/*`), a non-URL single-line comment (`//`),
+/// or a quoted string (`"` or `'`), returns the byte index immediately after it.
+#[inline]
+#[must_use]
+pub fn skip_comment_or_string_bounded(
+    bytes: &[u8],
+    pos: usize,
+    start: usize,
+    limit: usize,
+) -> Option<usize> {
+    let b = bytes[pos];
+    if b == b'/' && pos + 1 < limit && bytes[pos + 1] == b'*' {
+        return Some(skip_block_comment_bounded(bytes, pos, limit));
+    }
+    if b == b'/'
+        && pos + 1 < limit
+        && bytes[pos + 1] == b'/'
+        && (pos == start || bytes[pos - 1] != b':')
+    {
+        return Some(skip_line_comment_bounded(bytes, pos, limit));
+    }
+    if b == b'"' || b == b'\'' {
+        return Some(skip_string_bounded(bytes, pos, limit));
+    }
+    None
+}
+
+/// Advances past ASCII whitespace, `/* ... */` block comments, and `// ...`
+/// line comments within `..limit`.
+#[must_use]
+pub fn skip_ws_and_comments_bounded(bytes: &[u8], mut pos: usize, limit: usize) -> usize {
+    while pos < limit {
+        let b = bytes[pos];
+        if b.is_ascii_whitespace() {
+            pos += 1;
+            continue;
+        }
+        if b == b'/' && pos + 1 < limit && bytes[pos + 1] == b'*' {
+            pos = skip_block_comment_bounded(bytes, pos, limit);
+            continue;
+        }
+        if b == b'/' && pos + 1 < limit && bytes[pos + 1] == b'/' {
+            pos = skip_line_comment_bounded(bytes, pos, limit);
+            continue;
+        }
+        break;
+    }
+    pos
+}
+
+/// Finds the matching `)` for an opening `(` at `open_paren_pos` within `..limit`.
+#[must_use]
+pub fn find_matching_paren_bounded(
+    bytes: &[u8],
+    open_paren_pos: usize,
+    limit: usize,
+) -> Option<usize> {
+    let mut depth: usize = 0;
+    let mut pos = open_paren_pos;
+    while pos < limit {
+        let b = bytes[pos];
+        if b == b'\\' {
+            pos = (pos + 2).min(limit);
+            continue;
+        }
+        if let Some(next) = skip_comment_or_string_bounded(bytes, pos, open_paren_pos, limit) {
+            pos = next;
+            continue;
+        }
+        if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(pos);
+            }
+        }
+        pos += 1;
+    }
+    None
+}
+
+/// Finds the matching `}` for an opening `{` at `open_brace_pos` within `..limit`.
+#[must_use]
+pub fn find_matching_brace_bounded(
+    bytes: &[u8],
+    open_brace_pos: usize,
+    limit: usize,
+) -> Option<usize> {
+    let mut depth: u32 = 0;
+    let mut pos = open_brace_pos;
+    while pos < limit {
+        if let Some(next) = skip_comment_or_string_bounded(bytes, pos, 0, limit) {
+            pos = next;
+            continue;
+        }
+        let b = bytes[pos];
+        if b == b'{' {
+            depth += 1;
+        } else if b == b'}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(pos);
+            }
+        }
+        pos += 1;
+    }
+    None
+}
+
+/// Returns `true` if `b` can start a CSS identifier.
+#[inline]
+#[must_use]
+pub const fn is_css_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
+}
+
+/// Returns `true` if `b` can continue a CSS identifier.
+#[inline]
+#[must_use]
+pub const fn is_css_ident_char(b: u8) -> bool {
+    is_css_ident_start(b) || b.is_ascii_digit()
+}
+
+/// Returns `true` if `b` immediately before an identifier means the identifier
+/// is part of a larger `postcss-value-parser` word (such as `module.rgba(...)`,
+/// `$rgba(...)`, `#rgba(...)`, or `10rgb(...)`).
+#[inline]
+#[must_use]
+pub const fn is_word_prefix_char(b: u8) -> bool {
+    is_css_ident_char(b) || matches!(b, b'.' | b'#' | b'$' | b'@' | b'\\')
+}
+
+/// Scans `source[start..end]` and calls `f(fn_start, fn_end, fn_name)` for each
+/// function call `<ident>(` starting on a clean word boundary outside comments
+/// and strings.
+pub fn for_each_function_call_in_range<'a>(
+    source: &'a str,
+    start: usize,
+    end: usize,
+    mut f: impl FnMut(usize, usize, &'a str),
+) {
+    let end = end.min(source.len());
+    if start >= end {
+        return;
+    }
+    let bytes = source.as_bytes();
+    let mut i = start;
+    while i < end {
+        let b = bytes[i];
+        if b == b'\\' {
+            i = (i + 2).min(end);
+            continue;
+        }
+        if let Some(next) = skip_comment_or_string_bounded(bytes, i, start, end) {
+            i = next;
+            continue;
+        }
+        if is_css_ident_start(b) && (i == start || !is_word_prefix_char(bytes[i - 1])) {
+            let fn_start = i;
+            let mut fn_end = i + 1;
+            while fn_end < end && is_css_ident_char(bytes[fn_end]) {
+                fn_end += 1;
+            }
+            if fn_end < end && bytes[fn_end] == b'(' {
+                f(fn_start, fn_end, &source[fn_start..fn_end]);
+            }
+            i = fn_end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// Checks Stylelint's `isStandardSyntaxColorFunction(node)`: returns `false` if any
+/// top-level argument token inside the function call starts with `#` (hex color or
+/// SCSS `#{...}` interpolation), starts with `$` (Sass variable), or contains `.$`
+/// (SCSS module-namespaced variable, e.g. `rgba(module.$color, 0.5)`).
+#[must_use]
+pub fn is_standard_syntax_color_function(bytes: &[u8], args_start: usize, limit: usize) -> bool {
+    let mut pos = args_start;
+    let mut paren_depth: usize = 0;
+    while pos < limit {
+        let b = bytes[pos];
+        if b == b'\\' {
+            pos = (pos + 2).min(limit);
+            continue;
+        }
+        if let Some(next) = skip_comment_or_string_bounded(bytes, pos, args_start, limit) {
+            pos = next;
+            continue;
+        }
+        if b == b'(' {
+            paren_depth += 1;
+            pos += 1;
+            continue;
+        }
+        if b == b')' {
+            if paren_depth == 0 {
+                return true;
+            }
+            paren_depth -= 1;
+            pos += 1;
+            continue;
+        }
+        if paren_depth == 0 && (b == b'#' || b == b'$') {
+            return false;
+        }
+        pos += 1;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

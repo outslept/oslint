@@ -18,11 +18,17 @@
 //!    Nested selectors that qualify or combine `&` with other selector tokens
 //!    (e.g. `&:hover`, `&.foo`, `&#foo`, `&[foo]`, `& .foo`, `& > .foo`,
 //!    `&::before`, or SCSS `#{$foo} &`) are allowed.
-//!
+
 use oxc_css_parser::{Span, ast::Stylesheet};
 
-use crate::context::LintContext;
-use crate::rules::Rule;
+use crate::{
+    context::LintContext,
+    rules::Rule,
+    utils::{
+        find_matching_brace_bounded, skip_block_comment_bounded, skip_line_comment_bounded,
+        skip_string_bounded, skip_ws_and_comments_bounded,
+    },
+};
 
 crate::define_stx_lint! {
     /// Disallow redundant nested style rules.
@@ -31,6 +37,7 @@ crate::define_stx_lint! {
     /// style rule or at-rule block (such as `@media` or `@scope`).
     "block-no-redundant-nested-style-rules", suspicious, recommended = true,
     short_description = "Disallow redundant nested style rules.";
+
     #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
     pub struct BlockNoRedundantNestedStyleRules;
 }
@@ -49,47 +56,35 @@ impl Rule for BlockNoRedundantNestedStyleRules {
         let mut brace_depth: u32 = 0;
         let mut paren_depth: u32 = 0;
         let mut stmt_start: Option<usize> = None;
-
         while i < len {
             let b = bytes[i];
-
-            // Skip whitespace.
             if b.is_ascii_whitespace() {
                 i += 1;
                 continue;
             }
-
-            // Skip block comments `/* ... */`.
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                i = skip_block_comment(bytes, i);
+                i = skip_block_comment_bounded(bytes, i, len);
                 continue;
             }
-
-            // Skip single-line comments `// ...` when not part of a URL scheme (`://`).
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' && (i == 0 || bytes[i - 1] != b':')
             {
-                i = skip_line_comment(bytes, i);
+                i = skip_line_comment_bounded(bytes, i, len);
                 continue;
             }
-
-            // Skip quoted string literals.
             if b == b'"' || b == b'\'' {
                 if stmt_start.is_none() {
                     stmt_start = Some(i);
                 }
-                i = skip_string(bytes, i);
+                i = skip_string_bounded(bytes, i, len);
                 continue;
             }
-
-            // Skip SCSS `#{...}` interpolation without altering `brace_depth` or resetting `stmt_start`.
             if b == b'#' && i + 1 < len && bytes[i + 1] == b'{' {
                 if stmt_start.is_none() {
                     stmt_start = Some(i);
                 }
-                i = find_matching_brace(bytes, i + 1).map_or(len, |close| close + 1);
+                i = find_matching_brace_bounded(bytes, i + 1, len).map_or(len, |close| close + 1);
                 continue;
             }
-
             if b == b'(' {
                 if stmt_start.is_none() {
                     stmt_start = Some(i);
@@ -98,32 +93,27 @@ impl Rule for BlockNoRedundantNestedStyleRules {
                 i += 1;
                 continue;
             }
-
             if b == b')' {
                 paren_depth = paren_depth.saturating_sub(1);
                 i += 1;
                 continue;
             }
-
             if b == b';' && paren_depth == 0 {
                 stmt_start = None;
                 i += 1;
                 continue;
             }
-
             if b == b'}' && paren_depth == 0 {
                 brace_depth = brace_depth.saturating_sub(1);
                 stmt_start = None;
                 i += 1;
                 continue;
             }
-
             if b == b'{' && paren_depth == 0 {
-                // Only check rules nested inside another block (`brace_depth >= 1`).
                 if brace_depth >= 1
                     && let Some(start) = stmt_start
                     && is_sole_nesting_selector(bytes, start, i)
-                    && let Some(close_brace) = find_matching_brace(bytes, i)
+                    && let Some(close_brace) = find_matching_brace_bounded(bytes, i, len)
                     && let (Ok(span_start), Ok(span_end)) =
                         (u32::try_from(start), u32::try_from(close_brace + 1))
                 {
@@ -136,13 +126,11 @@ impl Rule for BlockNoRedundantNestedStyleRules {
                         REJECTED_MESSAGE.to_string(),
                     );
                 }
-
                 brace_depth += 1;
                 stmt_start = None;
                 i += 1;
                 continue;
             }
-
             if stmt_start.is_none() {
                 stmt_start = Some(i);
             }
@@ -155,122 +143,9 @@ impl Rule for BlockNoRedundantNestedStyleRules {
 /// followed only by optional whitespace and comments (`raws.between` in PostCSS).
 #[must_use]
 fn is_sole_nesting_selector(bytes: &[u8], start: usize, open_brace: usize) -> bool {
-    if start >= open_brace || bytes[start] != b'&' {
-        return false;
-    }
-
-    let mut pos = start + 1;
-    while pos < open_brace {
-        let b = bytes[pos];
-        if b.is_ascii_whitespace() {
-            pos += 1;
-            continue;
-        }
-        if b == b'/' && pos + 1 < open_brace && bytes[pos + 1] == b'*' {
-            pos = skip_block_comment_bounded(bytes, pos, open_brace);
-            continue;
-        }
-        if b == b'/' && pos + 1 < open_brace && bytes[pos + 1] == b'/' {
-            pos = skip_line_comment_bounded(bytes, pos, open_brace);
-            continue;
-        }
-        return false;
-    }
-
-    true
-}
-
-/// Finds the matching `}` for an opening `{` at `open_brace_pos`.
-#[must_use]
-fn find_matching_brace(bytes: &[u8], open_brace_pos: usize) -> Option<usize> {
-    let len = bytes.len();
-    let mut depth: u32 = 0;
-    let mut pos = open_brace_pos;
-
-    while pos < len {
-        let b = bytes[pos];
-        if b == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
-            pos = skip_block_comment(bytes, pos);
-            continue;
-        }
-        if b == b'/'
-            && pos + 1 < len
-            && bytes[pos + 1] == b'/'
-            && (pos == 0 || bytes[pos - 1] != b':')
-        {
-            pos = skip_line_comment(bytes, pos);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            pos = skip_string(bytes, pos);
-            continue;
-        }
-        if b == b'{' {
-            depth += 1;
-        } else if b == b'}' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                return Some(pos);
-            }
-        }
-        pos += 1;
-    }
-
-    None
-}
-
-/// Skips a `/* ... */` block comment starting at `pos`.
-#[inline]
-#[must_use]
-fn skip_block_comment(bytes: &[u8], pos: usize) -> usize {
-    skip_block_comment_bounded(bytes, pos, bytes.len())
-}
-
-/// Skips a `/* ... */` block comment starting at `pos` within `..limit`.
-#[must_use]
-fn skip_block_comment_bounded(bytes: &[u8], mut pos: usize, limit: usize) -> usize {
-    pos += 2;
-    while pos + 1 < limit && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
-        pos += 1;
-    }
-    if pos + 1 < limit { pos + 2 } else { limit }
-}
-
-/// Skips a `// ...` line comment starting at `pos`.
-#[inline]
-#[must_use]
-fn skip_line_comment(bytes: &[u8], pos: usize) -> usize {
-    skip_line_comment_bounded(bytes, pos, bytes.len())
-}
-
-/// Skips a `// ...` line comment starting at `pos` within `..limit`.
-#[must_use]
-fn skip_line_comment_bounded(bytes: &[u8], mut pos: usize, limit: usize) -> usize {
-    pos += 2;
-    while pos < limit && bytes[pos] != b'\n' {
-        pos += 1;
-    }
-    pos
-}
-
-/// Skips a quoted string literal starting at `pos`.
-#[must_use]
-fn skip_string(bytes: &[u8], mut pos: usize) -> usize {
-    let len = bytes.len();
-    let quote = bytes[pos];
-    pos += 1;
-    while pos < len {
-        let cur = bytes[pos];
-        if cur == b'\\' {
-            pos = (pos + 2).min(len);
-            continue;
-        }
-        if cur == quote {
-            return pos + 1;
-        }
-        pos += 1;
-    }
-    len
+    start < open_brace
+        && bytes[start] == b'&'
+        && skip_ws_and_comments_bounded(bytes, start + 1, open_brace) == open_brace
 }
 
 #[cfg(test)]
