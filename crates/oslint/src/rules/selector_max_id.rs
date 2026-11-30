@@ -14,15 +14,18 @@
 //!    preprocessor interpolations (`#{...}`, `@{...}`) per
 //!    `isStandardSyntaxRule`.
 
-use oxc_css_parser::{Span, ast::QualifiedRule};
+use oxc_css_parser::ast::QualifiedRule;
 use serde_json::{Map, Value};
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, has_interpolation, is_standard_syntax_selector, options_matches,
-        parse_option_matchers,
+        OptionMatcher, find_matching_brace_escaped, find_matching_paren_escaped,
+        for_each_non_interpolated_selector, is_context_functional_pseudo_class, is_css_ident_start,
+        options_matches, parse_option_matchers, skip_escape, skip_ident_with_escapes,
+        skip_selector_attribute_brackets, split_selector_top_level_commas,
+        strip_selector_comments_and_strings,
     },
 };
 
@@ -62,7 +65,6 @@ impl SelectorMaxId {
         let ignore_functions = parse_option_matchers(secondary, "ignoreFunctions");
         let ignore_context_functional_pseudo_classes =
             parse_option_matchers(secondary, "ignoreContextFunctionalPseudoClasses");
-
         Self {
             max,
             ignore_functions,
@@ -84,7 +86,7 @@ impl SelectorMaxId {
 
     /// Counts ID selectors in `selector_str` after stripping comments and strings.
     fn count_ids_in_selector(&self, selector_str: &str) -> usize {
-        let stripped = strip_comments_and_strings(selector_str);
+        let stripped = strip_selector_comments_and_strings(selector_str);
         self.count_ids_recursive(&stripped)
     }
 
@@ -94,117 +96,71 @@ impl SelectorMaxId {
         let len = bytes.len();
         let mut i = 0;
         let mut count = 0;
-
         while i < len {
             let b = bytes[i];
-
             if b == b'[' {
-                i += 1;
-                let mut depth = 1usize;
-                while i < len && depth > 0 {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(s, i);
-                        continue;
-                    }
-                    if bytes[i] == b'[' {
-                        depth += 1;
-                    } else if bytes[i] == b']' {
-                        depth -= 1;
-                    }
-                    i += 1;
-                }
+                i = skip_selector_attribute_brackets(s, i);
                 continue;
             }
-
             if b == b':' {
                 let start = i;
                 i += 1;
                 if i < len && bytes[i] == b':' {
                     i += 1;
                 }
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(s, i);
-                    } else if is_ident_char(bytes[i]) {
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
+                i = skip_ident_with_escapes(s, i);
                 let pseudo_raw = &s[start..i];
                 if i < len && bytes[i] == b'(' {
                     let args_start = i + 1;
-                    let close_idx = find_matching_paren(s, i);
+                    let close_idx = find_matching_paren_escaped(s, i);
                     let inner = &s[args_start..close_idx];
                     i = (close_idx + 1).min(len);
                     if self.is_ignored_context_pseudo(pseudo_raw) {
                         continue;
                     }
-                    for arg in split_top_level_commas(inner) {
+                    for arg in split_selector_top_level_commas(inner) {
                         count += self.count_ids_recursive(arg);
                     }
                 }
                 continue;
             }
-
-            if is_ident_start(b) {
+            if is_css_ident_start(b) {
                 let start = i;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(s, i);
-                    } else if is_ident_char(bytes[i]) {
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
+                i = skip_ident_with_escapes(s, i);
                 let ident = &s[start..i];
                 if i < len && bytes[i] == b'(' {
                     let args_start = i + 1;
-                    let close_idx = find_matching_paren(s, i);
+                    let close_idx = find_matching_paren_escaped(s, i);
                     let inner = &s[args_start..close_idx];
                     i = (close_idx + 1).min(len);
                     if self.is_ignored_function(ident) {
                         continue;
                     }
-                    for arg in split_top_level_commas(inner) {
+                    for arg in split_selector_top_level_commas(inner) {
                         count += self.count_ids_recursive(arg);
                     }
                 }
                 continue;
             }
-
             if b == b'#' {
                 if i + 1 < len && bytes[i + 1] == b'{' {
-                    let close_idx = find_matching_brace(s, i + 1);
+                    let close_idx = find_matching_brace_escaped(s, i + 1);
                     i = (close_idx + 1).min(len);
                     continue;
                 }
-                i += 1;
-                let id_start = i;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(s, i);
-                    } else if is_ident_char(bytes[i]) {
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
+                let id_start = i + 1;
+                i = skip_ident_with_escapes(s, id_start);
                 if i > id_start {
                     count += 1;
                 }
                 continue;
             }
-
             if b == b'\\' {
                 i = skip_escape(s, i);
                 continue;
             }
-
             i += 1;
         }
-
         count
     }
 }
@@ -218,221 +174,17 @@ impl Rule for SelectorMaxId {
         if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
             return;
         }
-
-        let prelude_raw = ctx.slice(rule.selector.span);
-        if prelude_raw.trim_end().ends_with(':')
-            || has_interpolation(prelude_raw)
-            || !is_standard_syntax_selector(prelude_raw)
-        {
-            return;
-        }
-
-        for sel in &rule.selector.selectors {
-            let (stripped_span, selector_str) = strip_selector_span(ctx.source, sel.span);
-            if has_interpolation(selector_str) {
-                continue;
-            }
-
-            let count = self.count_ids_in_selector(selector_str);
-            if count > self.max {
+        let source = ctx.source;
+        for_each_non_interpolated_selector(source, rule, |stripped_span, selector_str| {
+            if self.count_ids_in_selector(selector_str) > self.max {
                 ctx.report(
                     self.name(),
                     stripped_span,
                     expected_message(selector_str, self.max),
                 );
             }
-        }
+        });
     }
-}
-
-/// Checks whether `pseudo_raw` is one of Stylelint's context-functional pseudo-classes
-/// (`:has`, `:is`, `:matches`, `:not`, `:where`, including vendor-prefixed variants).
-fn is_context_functional_pseudo_class(pseudo_raw: &str) -> bool {
-    let without_colons = pseudo_raw.trim_start_matches(':');
-    let unprefixed = strip_vendor_prefix(without_colons);
-    matches!(
-        unprefixed.to_ascii_lowercase().as_str(),
-        "has" | "is" | "matches" | "not" | "where"
-    )
-}
-
-/// Strips a standard vendor prefix (`-webkit-`, `-moz-`, etc.) from `s`.
-fn strip_vendor_prefix(s: &str) -> &str {
-    if let Some(rest) = s.strip_prefix('-')
-        && !rest.starts_with('-')
-        && let Some(idx) = rest.find('-')
-    {
-        return &rest[idx + 1..];
-    }
-    s
-}
-
-/// Advances past a backslash escape sequence in `s`, respecting UTF-8 character boundaries.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
-
-/// Computes the trimmed span and slice of a selector (`getStrippedSelectorSource`).
-fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
-    let raw = &source[span.start as usize..span.end as usize];
-    let trimmed_start = raw.trim_start();
-    let leading = raw.len() - trimmed_start.len();
-    let trimmed = trimmed_start.trim_end();
-    let new_start = span.start + leading as u32;
-    let new_end = new_start + trimmed.len() as u32;
-    (
-        Span {
-            start: new_start,
-            end: new_end,
-        },
-        trimmed,
-    )
-}
-
-#[inline]
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
-}
-
-#[inline]
-fn is_ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
-}
-
-/// Finds the matching `)` for the `(` at `open_pos` in `s`.
-fn find_matching_paren(s: &str, open_pos: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut i = open_pos + 1;
-    let mut depth = 1usize;
-    while i < len {
-        if bytes[i] == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if bytes[i] == b'(' {
-            depth += 1;
-        } else if bytes[i] == b')' {
-            depth -= 1;
-            if depth == 0 {
-                return i;
-            }
-        }
-        i += 1;
-    }
-    len
-}
-
-/// Finds the matching `}` for the `{` at `open_pos` in `s`.
-fn find_matching_brace(s: &str, open_pos: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut i = open_pos + 1;
-    let mut depth = 1usize;
-    while i < len {
-        if bytes[i] == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if bytes[i] == b'{' {
-            depth += 1;
-        } else if bytes[i] == b'}' {
-            depth -= 1;
-            if depth == 0 {
-                return i;
-            }
-        }
-        i += 1;
-    }
-    len
-}
-
-/// Splits `s` on top-level commas outside `(...)` and `[...]`.
-fn split_top_level_commas(s: &str) -> Vec<&str> {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut result = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    let mut paren_depth = 0usize;
-    let mut bracket_depth = 0usize;
-
-    while i < len {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        match b {
-            b'(' => paren_depth += 1,
-            b')' => paren_depth = paren_depth.saturating_sub(1),
-            b'[' => bracket_depth += 1,
-            b']' => bracket_depth = bracket_depth.saturating_sub(1),
-            b',' if paren_depth == 0 && bracket_depth == 0 => {
-                result.push(&s[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    result.push(&s[start..len]);
-    result
-}
-
-/// Replaces block comments and string literals in `s` with spaces so `#` inside
-/// comments or strings is never counted as an ID selector.
-fn strip_comments_and_strings(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len);
-    let mut i = 0;
-
-    while i < len {
-        if bytes[i] == b'\\' {
-            let next = skip_escape(s, i);
-            out.push_str(&s[i..next]);
-            i = next;
-            continue;
-        }
-        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            out.push(' ');
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let quote = bytes[i];
-            out.push(' ');
-            i += 1;
-            while i < len && bytes[i] != quote {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                } else {
-                    i += 1;
-                }
-            }
-            i = (i + 1).min(len);
-            continue;
-        }
-        let ch = s[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-
-    out
 }
 
 #[cfg(test)]

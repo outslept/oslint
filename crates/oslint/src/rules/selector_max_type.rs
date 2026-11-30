@@ -17,13 +17,10 @@
 //!    to a nesting selector (`&-bar`, `&__bar`) per
 //!    `isStandardSyntaxTypeSelector`.
 
-use oxc_css_parser::{
-    Span,
-    ast::{
-        CombinatorKind, ComplexSelector, ComplexSelectorChild, CompoundSelector,
-        PseudoClassSelectorArgKind as Arg, PseudoElementSelectorArgKind as ElementArg,
-        QualifiedRule, SimpleSelector, TypeSelector,
-    },
+use oxc_css_parser::ast::{
+    CombinatorKind, ComplexSelector, ComplexSelectorChild, CompoundSelector,
+    PseudoClassSelectorArgKind as Arg, PseudoElementSelectorArgKind as ElementArg, QualifiedRule,
+    SimpleSelector, TypeSelector,
 };
 
 use super::selector_max_specificity::is_nested;
@@ -99,7 +96,6 @@ impl R {
         let mut previous = leading;
         let mut after_descendant = leading == Some(&CombinatorKind::Descendant);
         let mut after_child = leading == Some(&CombinatorKind::Child);
-
         for child in &selector.children {
             match child {
                 ComplexSelectorChild::Combinator(combinator) => {
@@ -118,7 +114,6 @@ impl R {
                 }
             }
         }
-
         in_pseudos
             + if implicit_descendant && !*has_nesting {
                 0
@@ -132,7 +127,6 @@ impl R {
         if ignore_tag || (self.ignore_compounded && compound.children.len() > 1) {
             return 0;
         }
-
         compound
             .children
             .iter()
@@ -141,9 +135,6 @@ impl R {
                 let SimpleSelector::Type(TypeSelector::TagName(tag)) = node else {
                     return false;
                 };
-                // Mirror `isStandardSyntaxTypeSelector`: a tag immediately following `&`
-                // in the same compound selector (e.g. `&-bar`, `&__bar`) is a BEM
-                // concatenation suffix, not a type selector.
                 if *idx > 0 && matches!(compound.children[*idx - 1], SimpleSelector::Nesting(_)) {
                     return false;
                 }
@@ -235,7 +226,6 @@ impl Rule for R {
         if !is_standard_syntax_rule(ctx.source, rule) || ctx.in_keyframes() {
             return;
         }
-
         let implicit_descendant = self.ignore_descendant && is_nested(ctx);
         for sel in &rule.selector.selectors {
             if self.count_types(sel, None, implicit_descendant, &mut false) as u64 > self.max {
@@ -244,23 +234,6 @@ impl Rule for R {
             }
         }
     }
-}
-
-/// Computes the trimmed span and slice of a selector (`getStrippedSelectorSource`).
-fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
-    let raw = &source[span.start as usize..span.end as usize];
-    let trimmed_start = raw.trim_start();
-    let leading = raw.len() - trimmed_start.len();
-    let trimmed = trimmed_start.trim_end();
-    let new_start = span.start + leading as u32;
-    let new_end = new_start + trimmed.len() as u32;
-    (
-        Span {
-            start: new_start,
-            end: new_end,
-        },
-        trimmed,
-    )
 }
 
 #[cfg(test)]

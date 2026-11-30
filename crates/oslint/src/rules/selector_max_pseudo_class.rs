@@ -15,12 +15,17 @@
 //!    rulesets, Less mixins, and selectors containing preprocessor
 //!    interpolations (`#{...}`, `@{...}`) per `isStandardSyntaxRule`.
 
-use oxc_css_parser::{Span, ast::QualifiedRule};
+use oxc_css_parser::ast::QualifiedRule;
 
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{has_interpolation, is_standard_syntax_selector},
+    utils::{
+        LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, find_matching_paren_escaped,
+        for_each_non_interpolated_selector, in_set_ignore_case, skip_escape,
+        skip_ident_with_escapes, skip_selector_attribute_brackets,
+        strip_selector_comments_and_strings,
+    },
 };
 
 /// Type alias for the [`R`] rule struct.
@@ -65,21 +70,8 @@ impl Rule for R {
         if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
             return;
         }
-
-        let prelude_raw = ctx.slice(rule.selector.span);
-        if prelude_raw.trim_end().ends_with(':')
-            || has_interpolation(prelude_raw)
-            || !is_standard_syntax_selector(prelude_raw)
-        {
-            return;
-        }
-
-        for sel in &rule.selector.selectors {
-            let (stripped_span, selector_str) = strip_selector_span(ctx.source, sel.span);
-            if has_interpolation(selector_str) {
-                continue;
-            }
-
+        let source = ctx.source;
+        for_each_non_interpolated_selector(source, rule, |stripped_span, selector_str| {
             let c = count_pseudo_classes(selector_str);
             if c as u64 > self.max {
                 ctx.report(
@@ -88,13 +80,13 @@ impl Rule for R {
                     expected_message(selector_str, self.max),
                 );
             }
-        }
+        });
     }
 }
 
 /// Counts pseudo-classes in `selector_str` after stripping comments and string literals.
 fn count_pseudo_classes(selector_str: &str) -> usize {
-    let stripped = strip_comments_and_strings(selector_str);
+    let stripped = strip_selector_comments_and_strings(selector_str);
     count_pseudo_classes_recursive(&stripped)
 }
 
@@ -105,33 +97,16 @@ fn count_pseudo_classes_recursive(s: &str) -> usize {
     let len = bytes.len();
     let mut i = 0;
     let mut count = 0;
-
     while i < len {
         let b = bytes[i];
-
         if b == b'\\' {
             i = skip_escape(s, i);
             continue;
         }
-
         if b == b'[' {
-            i += 1;
-            let mut depth = 1usize;
-            while i < len && depth > 0 {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == b'[' {
-                    depth += 1;
-                } else if bytes[i] == b']' {
-                    depth -= 1;
-                }
-                i += 1;
-            }
+            i = skip_selector_attribute_brackets(s, i);
             continue;
         }
-
         if b == b':' {
             let colon_start = i;
             while i < len && bytes[i] == b':' {
@@ -139,150 +114,26 @@ fn count_pseudo_classes_recursive(s: &str) -> usize {
             }
             let colon_count = i - colon_start;
             let name_start = i;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                } else if is_ident_char(bytes[i]) {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
+            i = skip_ident_with_escapes(s, name_start);
             let name = &s[name_start..i];
-            if colon_count == 1 && !name.is_empty() && !is_level_one_or_two_pseudo_element(name) {
+            if colon_count == 1
+                && !name.is_empty()
+                && !in_set_ignore_case(LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, name)
+            {
                 count += 1;
             }
-
             if i < len && bytes[i] == b'(' {
                 let args_start = i + 1;
-                let close_idx = find_matching_paren(s, i);
+                let close_idx = find_matching_paren_escaped(s, i);
                 let inner = &s[args_start..close_idx];
                 i = (close_idx + 1).min(len);
                 count += count_pseudo_classes_recursive(inner);
             }
             continue;
         }
-
         i += 1;
     }
-
     count
-}
-
-/// Checks whether `name` (without leading `:`) is a CSS1/CSS2 single-colon
-/// pseudo-element (`levelOneAndTwoPseudoElements`).
-#[inline]
-fn is_level_one_or_two_pseudo_element(name: &str) -> bool {
-    name.eq_ignore_ascii_case("before")
-        || name.eq_ignore_ascii_case("after")
-        || name.eq_ignore_ascii_case("first-line")
-        || name.eq_ignore_ascii_case("first-letter")
-}
-
-#[inline]
-fn is_ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
-}
-
-/// Advances past a backslash escape sequence in `s`, respecting UTF-8 character boundaries.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
-
-/// Finds the matching `)` for the `(` at `open_pos` in `s`.
-fn find_matching_paren(s: &str, open_pos: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut i = open_pos + 1;
-    let mut depth = 1usize;
-    while i < len {
-        if bytes[i] == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if bytes[i] == b'(' {
-            depth += 1;
-        } else if bytes[i] == b')' {
-            depth -= 1;
-            if depth == 0 {
-                return i;
-            }
-        }
-        i += 1;
-    }
-    len
-}
-
-/// Computes the trimmed span and slice of a selector (`getStrippedSelectorSource`).
-fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
-    let raw = &source[span.start as usize..span.end as usize];
-    let trimmed_start = raw.trim_start();
-    let leading = raw.len() - trimmed_start.len();
-    let trimmed = trimmed_start.trim_end();
-    let new_start = span.start + leading as u32;
-    let new_end = new_start + trimmed.len() as u32;
-    (
-        Span {
-            start: new_start,
-            end: new_end,
-        },
-        trimmed,
-    )
-}
-
-/// Replaces block comments and string literals in `s` with spaces so `:` inside
-/// comments or strings is never counted as a pseudo-class.
-fn strip_comments_and_strings(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len);
-    let mut i = 0;
-
-    while i < len {
-        if bytes[i] == b'\\' {
-            let next = skip_escape(s, i);
-            out.push_str(&s[i..next]);
-            i = next;
-            continue;
-        }
-        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            out.push(' ');
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let quote = bytes[i];
-            out.push(' ');
-            i += 1;
-            while i < len && bytes[i] != quote {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                } else {
-                    i += 1;
-                }
-            }
-            i = (i + 1).min(len);
-            continue;
-        }
-        let ch = s[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-
-    out
 }
 
 #[cfg(test)]

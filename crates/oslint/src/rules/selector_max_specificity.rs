@@ -17,7 +17,7 @@
 //!    selectors contain preprocessor interpolations (`#{...}`, `@{...}`).
 
 use oxc_css_parser::{
-    Allocator, ParserBuilder, Span,
+    Allocator, ParserBuilder,
     ast::{
         ComplexSelector, ComplexSelectorChild, CompoundSelector, PseudoClassSelectorArgKind as Arg,
         PseudoElementSelectorArgKind, QualifiedRule, SelectorList, SimpleSelector, TypeSelector,
@@ -30,6 +30,7 @@ use crate::{
     rules::Rule,
     utils::{
         LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, ident_name, in_set_ignore_case, is_standard_syntax_rule,
+        strip_selector_span,
     },
 };
 
@@ -215,7 +216,6 @@ impl Rule for SelectorMaxSpecificity {
         {
             return;
         }
-
         let resolved = is_nested(ctx).then(|| resolve_nested_selectors(rule, ctx));
         for (i, sel) in rule.selector.selectors.iter().enumerate() {
             let (stripped_span, raw) = strip_selector_span(ctx.source, sel.span);
@@ -223,7 +223,6 @@ impl Rule for SelectorMaxSpecificity {
                 .as_ref()
                 .and_then(|selectors| selectors.get(i))
                 .map_or(raw, |s| s.trim());
-
             let spec = if raw == resolved_str {
                 specificity(sel)
             } else {
@@ -236,7 +235,6 @@ impl Rule for SelectorMaxSpecificity {
                 };
                 max_specificity(&list)
             };
-
             if spec > self.max {
                 ctx.report(
                     self.name(),
@@ -250,23 +248,6 @@ impl Rule for SelectorMaxSpecificity {
             }
         }
     }
-}
-
-/// Computes the trimmed span and slice of a selector (`getStrippedSelectorSource`).
-fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
-    let raw = &source[span.start as usize..span.end as usize];
-    let trimmed_start = raw.trim_start();
-    let leading = raw.len() - trimmed_start.len();
-    let trimmed = trimmed_start.trim_end();
-    let new_start = span.start + leading as u32;
-    let new_end = new_start + trimmed.len() as u32;
-    (
-        Span {
-            start: new_start,
-            end: new_end,
-        },
-        trimmed,
-    )
 }
 
 #[cfg(test)]

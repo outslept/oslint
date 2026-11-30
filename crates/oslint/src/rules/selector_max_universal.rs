@@ -12,10 +12,7 @@
 //! 3. **Non-standard exclusions**: Skips non-standard preprocessor rules via
 //!    `is_standard_syntax_rule`.
 
-use oxc_css_parser::{
-    Span,
-    ast::{ComplexSelector, QualifiedRule, SimpleSelector, TypeSelector},
-};
+use oxc_css_parser::ast::{ComplexSelector, QualifiedRule, SimpleSelector, TypeSelector};
 use serde_json::{Map, Value};
 
 use super::selector_max_compound_selectors::{SelectorNode, walk_selector};
@@ -64,7 +61,6 @@ impl R {
         if self.ignore_after.is_empty() {
             return count_selector_universals(ctx.slice(selector.span));
         }
-
         let mut count = 0;
         let mut after_ignored = false;
         walk_selector(selector, &mut |node| {
@@ -91,7 +87,6 @@ impl Rule for R {
         if !is_standard_syntax_rule(ctx.source, rule) {
             return;
         }
-
         for sel in &rule.selector.selectors {
             let c = self.count(sel, ctx);
             if c as u64 > self.max {
@@ -100,23 +95,6 @@ impl Rule for R {
             }
         }
     }
-}
-
-/// Computes the trimmed span and slice of a selector (`getStrippedSelectorSource`).
-fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
-    let raw = &source[span.start as usize..span.end as usize];
-    let trimmed_start = raw.trim_start();
-    let leading = raw.len() - trimmed_start.len();
-    let trimmed = trimmed_start.trim_end();
-    let new_start = span.start + leading as u32;
-    let new_end = new_start + trimmed.len() as u32;
-    (
-        Span {
-            start: new_start,
-            end: new_end,
-        },
-        trimmed,
-    )
 }
 
 #[cfg(test)]
