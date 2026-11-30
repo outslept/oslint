@@ -3,8 +3,28 @@
 //! The tables contain literal spellings, not complete CSS grammars or browser
 //! support data. Name lookups compare strings without trimming whitespace or
 //! decoding CSS escapes. Case handling is documented per lookup.
-
 #![allow(dead_code)]
+
+macro_rules! concat_slices {
+    ($($slice:expr),+ $(,)?) => {{
+        const LEN: usize = $( $slice.len() + )+ 0;
+        const ARR: [&str; LEN] = {
+            let mut out = [""; LEN];
+            let mut out_idx = 0;
+            $(
+                let slice: &[&str] = $slice;
+                let mut i = 0;
+                while i < slice.len() {
+                    out[out_idx] = slice[i];
+                    out_idx += 1;
+                    i += 1;
+                }
+            )+
+            out
+        };
+        &ARR
+    }};
+}
 
 /// Case-sensitive membership check in a slice.
 #[inline]
@@ -59,22 +79,17 @@ pub const FLOW_RELATIVE_UNITS: &[&str] = &[
 ];
 
 /// Known unit suffixes, including `%` and mixed-case frequency units.
-pub const UNITS: &[&str] = &[
-    // Font-relative length units
-    "cap", "ch", "em", "ex", "ic", "lh", "rcap", "rch", "rem", "rex", "ric", "rlh",
-    // Viewport-percentage lengths
-    "dvb", "dvh", "dvi", "dvmax", "dvmin", "dvw", "lvb", "lvh", "lvi", "lvmax", "lvmin", "lvw",
-    "svb", "svh", "svi", "svmax", "svmin", "svw", "vb", "vh", "vi", "vw", "vmin", "vmax", "vm",
-    // Absolute length units
-    "px", "mm", "cm", "in", "pt", "pc", "q", "mozmm", // Flexible length units
-    "fr",    // Container query units
-    "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", // Resolution units
-    "dpi", "dpcm", "dppx", "x", // Relative length units
-    "%", // Time length units
-    "s", "ms", // Angle
-    "deg", "grad", "turn", "rad", // Frequency
-    "Hz", "kHz",
-];
+pub const UNITS: &[&str] = concat_slices!(
+    LENGTH_UNITS,
+    RESOLUTION_UNITS,
+    &[
+        // Relative length units
+        "%", // Time length units
+        "s", "ms", // Angle
+        "deg", "grad", "turn", "rad", // Frequency
+        "Hz", "kHz",
+    ],
+);
 
 /// Deprecated at-rule names, without `@`.
 pub const DEPRECATED_AT_KEYWORDS: &[&str] = &["document", "nest", "viewport"];
@@ -125,61 +140,29 @@ pub const FONT_FEATURE_VALUE_TYPES: &[&str] = &[
 ];
 
 /// Known at-rule names, including deprecated entries, without `@`.
-pub const AT_KEYWORDS: &[&str] = &[
-    // deprecatedAtKeywords
-    "document",
-    "nest",
-    "viewport",
-    // nestingSupportedAtKeywords
-    "apply",
-    "container",
-    "layer",
-    "media",
-    "scope",
-    "starting-style",
-    "supports",
-    // pageMarginAtKeywords
-    "top-left-corner",
-    "top-left",
-    "top-center",
-    "top-right",
-    "top-right-corner",
-    "bottom-left-corner",
-    "bottom-left",
-    "bottom-center",
-    "bottom-right",
-    "bottom-right-corner",
-    "left-top",
-    "left-middle",
-    "left-bottom",
-    "right-top",
-    "right-middle",
-    "right-bottom",
-    // fontFeatureValueTypes
-    "annotation",
-    "character-variant",
-    "historical-forms",
-    "ornaments",
-    "styleset",
-    "stylistic",
-    "swash",
-    // rest
-    "counter-style",
-    "custom-media",
-    "custom-selector",
-    "font-face",
-    "font-feature-values",
-    "font-palette-values",
-    "function",
-    "import",
-    "keyframes",
-    "namespace",
-    "page",
-    "position-try",
-    "property",
-    "scroll-timeline",
-    "view-transition",
-];
+pub const AT_KEYWORDS: &[&str] = concat_slices!(
+    DEPRECATED_AT_KEYWORDS,
+    NESTING_SUPPORTED_AT_KEYWORDS,
+    PAGE_MARGIN_AT_KEYWORDS,
+    FONT_FEATURE_VALUE_TYPES,
+    &[
+        "counter-style",
+        "custom-media",
+        "custom-selector",
+        "font-face",
+        "font-feature-values",
+        "font-palette-values",
+        "function",
+        "import",
+        "keyframes",
+        "namespace",
+        "page",
+        "position-try",
+        "property",
+        "scroll-timeline",
+        "view-transition",
+    ],
+);
 
 /// Transform function names with their conventional mixed-case spelling.
 pub const CAMEL_CASE_FUNCTIONS: &[&str] = &[
@@ -198,24 +181,39 @@ pub const CAMEL_CASE_FUNCTIONS: &[&str] = &[
 
 /// Color function names with hue as the first color component.
 pub const HUE_AS_FIRST_COMPONENT_COLOR_FUNCTIONS: &[&str] = &["hsl", "hsla", "hwb"];
+
 /// Color function names with hue as the third color component.
 pub const HUE_AS_THIRD_COMPONENT_COLOR_FUNCTIONS: &[&str] = &["lch", "oklch"];
+
 /// Color function names with hue in either tracked position.
-pub const HUE_COLOR_FUNCTIONS: &[&str] = &["hsl", "hsla", "hwb", "lch", "oklch"];
+pub const HUE_COLOR_FUNCTIONS: &[&str] = concat_slices!(
+    HUE_AS_FIRST_COMPONENT_COLOR_FUNCTIONS,
+    HUE_AS_THIRD_COMPONENT_COLOR_FUNCTIONS,
+);
 
 /// Color function names where numeric lightness from `0` to `1` corresponds to `0%` to `100%`.
 pub const LIGHTNESS_ZERO_TO_ONE_COLOR_FUNCTIONS: &[&str] = &["oklab", "oklch"];
+
 /// Color function names where numeric lightness from `0` to `100` corresponds to `0%` to `100%`.
 pub const LIGHTNESS_ZERO_TO_HUNDRED_COLOR_FUNCTIONS: &[&str] = &["lab", "lch"];
+
 /// Lab and LCH function names with numeric or percentage lightness.
-pub const LIGHTNESS_COLOR_FUNCTIONS: &[&str] = &["oklab", "oklch", "lab", "lch"];
+pub const LIGHTNESS_COLOR_FUNCTIONS: &[&str] = concat_slices!(
+    LIGHTNESS_ZERO_TO_ONE_COLOR_FUNCTIONS,
+    LIGHTNESS_ZERO_TO_HUNDRED_COLOR_FUNCTIONS,
+);
 
 /// Color function aliases spelled with a trailing `a`; alpha is not required.
 pub const WITH_ALPHA_ALIAS_COLOR_FUNCTIONS: &[&str] = &["hsla", "rgba"];
+
 /// Base names for the HSL and RGB aliases; these also accept alpha.
 pub const WITHOUT_ALPHA_ALIAS_COLOR_FUNCTIONS: &[&str] = &["hsl", "rgb"];
+
 /// Color function names that accept legacy comma-separated notation.
-pub const LEGACY_NOTATION_COLOR_FUNCTIONS: &[&str] = &["hsla", "rgba", "hsl", "rgb"];
+pub const LEGACY_NOTATION_COLOR_FUNCTIONS: &[&str] = concat_slices!(
+    WITH_ALPHA_ALIAS_COLOR_FUNCTIONS,
+    WITHOUT_ALPHA_ALIAS_COLOR_FUNCTIONS,
+);
 
 /// Known CSS color function names, without parentheses.
 pub const COLOR_FUNCTIONS: &[&str] = &[
@@ -242,31 +240,23 @@ pub const SINGLE_ARGUMENT_MATH_FUNCTIONS: &[&str] = &[
 ];
 
 /// CSS math function names recognized by [`is_math_function`].
-pub const MATH_FUNCTIONS: &[&str] = &[
-    "abs",
-    "acos",
-    "asin",
-    "atan",
-    "calc",
-    "cos",
-    "exp",
-    "sign",
-    "sin",
-    "sqrt",
-    "tan",
-    "atan2",
-    "calc-size",
-    "clamp",
-    "hypot",
-    "log",
-    "max",
-    "min",
-    "mod",
-    "pow",
-    "random",
-    "rem",
-    "round",
-];
+pub const MATH_FUNCTIONS: &[&str] = concat_slices!(
+    SINGLE_ARGUMENT_MATH_FUNCTIONS,
+    &[
+        "atan2",
+        "calc-size",
+        "clamp",
+        "hypot",
+        "log",
+        "max",
+        "min",
+        "mod",
+        "pow",
+        "random",
+        "rem",
+        "round",
+    ],
+);
 
 /// Tests membership in [`MATH_FUNCTIONS`] using ASCII case-insensitive matching.
 pub fn is_math_function(name: &str) -> bool {
@@ -295,20 +285,20 @@ pub const DEPRECATED_MEDIA_FEATURE_NAMES: &[&str] =
     &["device-aspect-ratio", "device-height", "device-width"];
 
 /// Base names of range-type media features, including deprecated entries.
-pub const RANGE_TYPE_MEDIA_FEATURE_NAMES: &[&str] = &[
-    "device-aspect-ratio",
-    "device-height",
-    "device-width",
-    "aspect-ratio",
-    "color",
-    "color-index",
-    "height",
-    "horizontal-viewport-segments",
-    "monochrome",
-    "resolution",
-    "vertical-viewport-segments",
-    "width",
-];
+pub const RANGE_TYPE_MEDIA_FEATURE_NAMES: &[&str] = concat_slices!(
+    DEPRECATED_MEDIA_FEATURE_NAMES,
+    &[
+        "aspect-ratio",
+        "color",
+        "color-index",
+        "height",
+        "horizontal-viewport-segments",
+        "monochrome",
+        "resolution",
+        "vertical-viewport-segments",
+        "width",
+    ],
+);
 
 /// `min-` and `max-` forms of the names in [`RANGE_TYPE_MEDIA_FEATURE_NAMES`].
 pub const RANGE_TYPE_MEDIA_FEATURE_NAMES_WITH_MIN_MAX_PREFIX: &[&str] = &[
@@ -369,73 +359,11 @@ pub const DISCRETE_TYPE_MEDIA_FEATURE_NAMES: &[&str] = &[
 ];
 
 /// Discrete and range media feature names, including `min-` and `max-` forms.
-pub const MEDIA_FEATURE_NAMES: &[&str] = &[
-    // rangeTypeMediaFeatureNames (includes deprecatedMediaFeatureNames)
-    "device-aspect-ratio",
-    "device-height",
-    "device-width",
-    "aspect-ratio",
-    "color",
-    "color-index",
-    "height",
-    "horizontal-viewport-segments",
-    "monochrome",
-    "resolution",
-    "vertical-viewport-segments",
-    "width",
-    // rangeTypeMediaFeatureNamesWithMinMaxPrefix
-    "min-device-aspect-ratio",
-    "max-device-aspect-ratio",
-    "min-device-height",
-    "max-device-height",
-    "min-device-width",
-    "max-device-width",
-    "min-aspect-ratio",
-    "max-aspect-ratio",
-    "min-color",
-    "max-color",
-    "min-color-index",
-    "max-color-index",
-    "min-height",
-    "max-height",
-    "min-horizontal-viewport-segments",
-    "max-horizontal-viewport-segments",
-    "min-monochrome",
-    "max-monochrome",
-    "min-resolution",
-    "max-resolution",
-    "min-vertical-viewport-segments",
-    "max-vertical-viewport-segments",
-    "min-width",
-    "max-width",
-    // discreteTypeMediaFeatureNames
-    "any-hover",
-    "any-pointer",
-    "color-gamut",
-    "display-mode",
-    "dynamic-range",
-    "environment-blending",
-    "forced-colors",
-    "grid",
-    "hover",
-    "inverted-colors",
-    "light-level",
-    "nav-controls",
-    "orientation",
-    "overflow-block",
-    "overflow-inline",
-    "pointer",
-    "prefers-color-scheme",
-    "prefers-contrast",
-    "prefers-reduced-data",
-    "prefers-reduced-motion",
-    "prefers-reduced-transparency",
-    "scan",
-    "scripting",
-    "update",
-    "video-color-gamut",
-    "video-dynamic-range",
-];
+pub const MEDIA_FEATURE_NAMES: &[&str] = concat_slices!(
+    RANGE_TYPE_MEDIA_FEATURE_NAMES,
+    RANGE_TYPE_MEDIA_FEATURE_NAMES_WITH_MIN_MAX_PREFIX,
+    DISCRETE_TYPE_MEDIA_FEATURE_NAMES,
+);
 
 /// Returns the listed literal value keywords for an exact lowercase base feature name.
 /// Returns `None` if no keywords are listed; this does not rule out typed values.
@@ -503,6 +431,7 @@ pub fn media_feature_name_allowed_value_types(
 
 /// CSS-wide keywords shared by the property keyword tables.
 pub const BASIC_KEYWORDS: &[&str] = &["initial", "inherit", "revert", "revert-layer", "unset"];
+
 /// Alias for [`BASIC_KEYWORDS`].
 pub const CSS_WIDE_KEYWORDS: &[&str] = BASIC_KEYWORDS;
 
@@ -513,51 +442,50 @@ pub fn is_css_wide_keyword(s: &str) -> bool {
 
 /// `display` keywords for the box's role in its parent's layout.
 pub const DISPLAY_OUTSIDE_KEYWORDS: &[&str] = &["block", "inline", "run-in"];
+
 /// `display` keywords for the layout of the box's contents.
 pub const DISPLAY_INSIDE_KEYWORDS: &[&str] =
     &["flow", "flow-root", "table", "flex", "grid", "ruby"];
+
 /// Single `display` keywords that combine an outside and an inside display type.
 pub const DISPLAY_LEGACY_KEYWORDS: &[&str] =
     &["inline-block", "inline-table", "inline-flex", "inline-grid"];
+
 /// The `display` keyword that generates a list-item marker.
 pub const DISPLAY_LIST_ITEM_KEYWORD: &[&str] = &["list-item"];
 
 /// System font keywords for the `font` shorthand, plus CSS-wide keywords.
-pub const SYSTEM_FONT_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "caption",
-    "icon",
-    "menu",
-    "message-box",
-    "small-caption",
-    "status-bar",
-];
+pub const SYSTEM_FONT_KEYWORDS: &[&str] = concat_slices!(
+    BASIC_KEYWORDS,
+    &[
+        "caption",
+        "icon",
+        "menu",
+        "message-box",
+        "small-caption",
+        "status-bar",
+    ],
+);
 
 /// Generic `font-family` keywords and CSS-wide keywords, not named font families.
-pub const FONT_FAMILY_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "cursive",
-    "emoji",
-    "fangsong",
-    "fantasy",
-    "math",
-    "monospace",
-    "sans-serif",
-    "serif",
-    "system-ui",
-    "ui-monospace",
-    "ui-rounded",
-    "ui-sans-serif",
-    "ui-serif",
-];
+pub const FONT_FAMILY_KEYWORDS: &[&str] = concat_slices!(
+    BASIC_KEYWORDS,
+    &[
+        "cursive",
+        "emoji",
+        "fangsong",
+        "fantasy",
+        "math",
+        "monospace",
+        "sans-serif",
+        "serif",
+        "system-ui",
+        "ui-monospace",
+        "ui-rounded",
+        "ui-sans-serif",
+        "ui-serif",
+    ],
+);
 
 /// `-apple-` system font identifiers.
 pub const APPLE_SYSTEM_FONTS: &[&str] = &[
@@ -607,154 +535,82 @@ pub const WEBKIT_SYSTEM_FONTS: &[&str] = &[
 ];
 
 /// Combined Apple, Mozilla, and WebKit system font identifiers.
-pub const PREFIXED_SYSTEM_FONTS: &[&str] = &[
-    // appleSystemFonts
-    "-apple-system",
-    "-apple-system-headline",
-    "-apple-system-body",
-    "-apple-system-subheadline",
-    "-apple-system-footnote",
-    "-apple-system-caption1",
-    "-apple-system-caption2",
-    "-apple-system-short-headline",
-    "-apple-system-short-body",
-    "-apple-system-short-subheadline",
-    "-apple-system-short-footnote",
-    "-apple-system-short-caption1",
-    "-apple-system-tall-body",
-    "-apple-system-title0",
-    "-apple-system-title1",
-    "-apple-system-title2",
-    "-apple-system-title3",
-    "-apple-system-title4",
-    // mozillaSystemFonts
-    "-moz-button",
-    "-moz-desktop",
-    "-moz-dialog",
-    "-moz-document",
-    "-moz-field",
-    "-moz-fixed",
-    "-moz-info",
-    "-moz-list",
-    "-moz-pull-down-menu",
-    "-moz-window",
-    "-moz-workspace",
-    // webkitSystemFonts
-    "-webkit-body",
-    "-webkit-control",
-    "-webkit-mini-control",
-    "-webkit-pictograph",
-    "-webkit-small-control",
-    "-webkit-standard",
-];
+pub const PREFIXED_SYSTEM_FONTS: &[&str] = concat_slices!(
+    APPLE_SYSTEM_FONTS,
+    MOZILLA_SYSTEM_FONTS,
+    WEBKIT_SYSTEM_FONTS,
+);
 
 /// `font-weight` keywords relative to the inherited weight.
 pub const FONT_WEIGHT_RELATIVE_KEYWORDS: &[&str] = &["bolder", "lighter"];
+
 /// Named `font-weight` values with fixed numeric equivalents.
 pub const FONT_WEIGHT_ABSOLUTE_KEYWORDS: &[&str] = &["normal", "bold"];
+
 /// Relative and absolute named weights, excluding CSS-wide keywords.
-pub const FONT_WEIGHT_NON_NUMERIC_KEYWORDS: &[&str] = &["bolder", "lighter", "normal", "bold"];
+pub const FONT_WEIGHT_NON_NUMERIC_KEYWORDS: &[&str] =
+    concat_slices!(FONT_WEIGHT_RELATIVE_KEYWORDS, FONT_WEIGHT_ABSOLUTE_KEYWORDS,);
+
 /// Conventional numeric weight spellings from `100` to `900` in steps of `100`.
 pub const FONT_WEIGHT_NUMERIC_KEYWORDS: &[&str] = &[
     "100", "200", "300", "400", "500", "600", "700", "800", "900",
 ];
+
 /// Numeric weights equivalent to `normal` (`400`) and `bold` (`700`).
 pub const FONT_WEIGHT_NUMERIC_KEYWORDS_WITH_NAMED_EQUIVALENT: &[&str] = &["400", "700"];
 
 /// Named and conventional numeric weight spellings, plus CSS-wide keywords.
-pub const FONT_WEIGHT_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "bolder",
-    "lighter",
-    "normal",
-    "bold",
-    "100",
-    "200",
-    "300",
-    "400",
-    "500",
-    "600",
-    "700",
-    "800",
-    "900",
-];
+pub const FONT_WEIGHT_KEYWORDS: &[&str] = concat_slices!(
+    BASIC_KEYWORDS,
+    FONT_WEIGHT_NON_NUMERIC_KEYWORDS,
+    FONT_WEIGHT_NUMERIC_KEYWORDS,
+);
 
 /// `font-style` keywords, including CSS-wide keywords but not oblique angles.
-pub const FONT_STYLE_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "normal",
-    "italic",
-    "oblique",
-];
+pub const FONT_STYLE_KEYWORDS: &[&str] =
+    concat_slices!(BASIC_KEYWORDS, &["normal", "italic", "oblique"]);
 
 /// Tracked `font-variant` spellings for CSS2-style font shorthand and CSS-wide values.
-pub const FONT_VARIANT_CSS2_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "normal",
-    "none",
-    "small-caps",
-];
+pub const FONT_VARIANT_CSS2_KEYWORDS: &[&str] =
+    concat_slices!(BASIC_KEYWORDS, &["normal", "none", "small-caps"]);
 
 /// Named `font-stretch` values other than `normal`, plus CSS-wide keywords.
-pub const FONT_STRETCH_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "condensed",
-    "expanded",
-    "extra-condensed",
-    "extra-expanded",
-    "semi-condensed",
-    "semi-expanded",
-    "ultra-condensed",
-    "ultra-expanded",
-];
+pub const FONT_STRETCH_KEYWORDS: &[&str] = concat_slices!(
+    BASIC_KEYWORDS,
+    &[
+        "condensed",
+        "expanded",
+        "extra-condensed",
+        "extra-expanded",
+        "semi-condensed",
+        "semi-expanded",
+        "ultra-condensed",
+        "ultra-expanded",
+    ],
+);
 
 /// `font-size` keywords, including CSS-wide and legacy prefixed spellings.
-pub const FONT_SIZE_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "xx-small",
-    "x-small",
-    "small",
-    "medium",
-    "large",
-    "x-large",
-    "xx-large",
-    "xxx-large",
-    "larger",
-    "smaller",
-    "math",
-    "-konq-xxx-large",
-    "-webkit-xxx-large",
-];
+pub const FONT_SIZE_KEYWORDS: &[&str] = concat_slices!(
+    BASIC_KEYWORDS,
+    &[
+        "xx-small",
+        "x-small",
+        "small",
+        "medium",
+        "large",
+        "x-large",
+        "xx-large",
+        "xxx-large",
+        "larger",
+        "smaller",
+        "math",
+        "-konq-xxx-large",
+        "-webkit-xxx-large",
+    ],
+);
 
 /// `normal` and CSS-wide keywords for `line-height`.
-pub const LINE_HEIGHT_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "normal",
-];
+pub const LINE_HEIGHT_KEYWORDS: &[&str] = concat_slices!(BASIC_KEYWORDS, &["normal"]);
 
 /// Tracked `font` component spellings, including conventional numeric weights.
 /// System font shorthands are tracked separately in [`SYSTEM_FONT_KEYWORDS`].
@@ -817,62 +673,39 @@ pub const FONT_SHORTHAND_KEYWORDS: &[&str] = &[
 ];
 
 /// Reserved `animation-name` values, excluding author-defined names.
-pub const ANIMATION_NAME_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "none",
-];
+pub const ANIMATION_NAME_KEYWORDS: &[&str] = concat_slices!(BASIC_KEYWORDS, &["none"]);
 
 /// `animation-timing-function` keywords and bare function names, plus CSS-wide keywords.
-pub const ANIMATION_TIMING_FUNCTION_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "cubic-bezier",
-    "ease",
-    "ease-in",
-    "ease-in-out",
-    "ease-out",
-    "linear",
-    "step-end",
-    "step-start",
-    "steps",
-];
+pub const ANIMATION_TIMING_FUNCTION_KEYWORDS: &[&str] = concat_slices!(
+    BASIC_KEYWORDS,
+    &[
+        "cubic-bezier",
+        "ease",
+        "ease-in",
+        "ease-in-out",
+        "ease-out",
+        "linear",
+        "step-end",
+        "step-start",
+        "steps",
+    ],
+);
 
 /// The nonnumeric iteration count `infinite`, excluding CSS-wide keywords.
 pub const ANIMATION_ITERATION_COUNT_KEYWORDS: &[&str] = &["infinite"];
 
 /// `animation-direction` keywords, including CSS-wide keywords.
-pub const ANIMATION_DIRECTION_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "alternate",
-    "alternate-reverse",
-    "normal",
-    "reverse",
-];
+pub const ANIMATION_DIRECTION_KEYWORDS: &[&str] = concat_slices!(
+    BASIC_KEYWORDS,
+    &["alternate", "alternate-reverse", "normal", "reverse"],
+);
 
 /// `animation-fill-mode` keywords, excluding CSS-wide keywords.
 pub const ANIMATION_FILL_MODE_KEYWORDS: &[&str] = &["none", "forwards", "backwards", "both"];
 
 /// `animation-play-state` keywords, including CSS-wide keywords.
-pub const ANIMATION_PLAY_STATE_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "running",
-    "paused",
-];
+pub const ANIMATION_PLAY_STATE_KEYWORDS: &[&str] =
+    concat_slices!(BASIC_KEYWORDS, &["running", "paused"]);
 
 /// Tracked `animation` keywords and bare easing function names, excluding custom names.
 pub const ANIMATION_SHORTHAND_KEYWORDS: &[&str] = &[
@@ -904,39 +737,21 @@ pub const ANIMATION_SHORTHAND_KEYWORDS: &[&str] = &[
 ];
 
 /// `grid-row` keywords, excluding custom grid-line names.
-pub const GRID_ROW_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "auto",
-    "span",
-];
+pub const GRID_ROW_KEYWORDS: &[&str] = concat_slices!(BASIC_KEYWORDS, &["auto", "span"]);
+
 /// `grid-column` uses the same keywords as [`GRID_ROW_KEYWORDS`].
 pub const GRID_COLUMN_KEYWORDS: &[&str] = GRID_ROW_KEYWORDS;
+
 /// `grid-area` uses the same keywords as [`GRID_ROW_KEYWORDS`].
 pub const GRID_AREA_KEYWORDS: &[&str] = GRID_ROW_KEYWORDS;
 
 /// `none` and CSS-wide keywords for `counter-increment`, excluding counter names.
-pub const COUNTER_INCREMENT_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "none",
-];
+pub const COUNTER_INCREMENT_KEYWORDS: &[&str] = concat_slices!(BASIC_KEYWORDS, &["none"]);
+
 /// `counter-reset` uses the same reserved keywords as [`COUNTER_INCREMENT_KEYWORDS`].
 pub const COUNTER_RESET_KEYWORDS: &[&str] = COUNTER_INCREMENT_KEYWORDS;
 
-/// `list-style-type` keywords and tracked predefined counter style names.
-pub const LIST_STYLE_TYPE_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
+const PREDEFINED_COUNTER_STYLE_NAMES: &[&str] = &[
     "afar",
     "amharic",
     "amharic-abegede",
@@ -1035,134 +850,21 @@ pub const LIST_STYLE_TYPE_KEYWORDS: &[&str] = &[
     "urdu",
 ];
 
+/// `list-style-type` keywords and tracked predefined counter style names.
+pub const LIST_STYLE_TYPE_KEYWORDS: &[&str] =
+    concat_slices!(BASIC_KEYWORDS, PREDEFINED_COUNTER_STYLE_NAMES);
+
 /// `list-style-position` keywords, including CSS-wide keywords.
-pub const LIST_STYLE_POSITION_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "inside",
-    "outside",
-];
+pub const LIST_STYLE_POSITION_KEYWORDS: &[&str] =
+    concat_slices!(BASIC_KEYWORDS, &["inside", "outside"]);
 
 /// `none` and CSS-wide keywords for `list-style-image`.
-pub const LIST_STYLE_IMAGE_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "none",
-];
+pub const LIST_STYLE_IMAGE_KEYWORDS: &[&str] = concat_slices!(BASIC_KEYWORDS, &["none"]);
 
 /// Tracked `list-style` keywords and predefined counter style names, excluding URLs
 /// and image functions.
-pub const LIST_STYLE_SHORTHAND_KEYWORDS: &[&str] = &[
-    "initial",
-    "inherit",
-    "revert",
-    "revert-layer",
-    "unset",
-    "inside",
-    "outside",
-    "afar",
-    "amharic",
-    "amharic-abegede",
-    "arabic-indic",
-    "armenian",
-    "asterisks",
-    "bengali",
-    "binary",
-    "cambodian",
-    "circle",
-    "cjk-decimal",
-    "cjk-earthly-branch",
-    "cjk-heavenly-stem",
-    "cjk-ideographic",
-    "decimal",
-    "decimal-leading-zero",
-    "devanagari",
-    "disc",
-    "disclosure-closed",
-    "disclosure-open",
-    "ethiopic-abegede",
-    "ethiopic-abegede-am-et",
-    "ethiopic-abegede-gez",
-    "ethiopic-abegede-ti-er",
-    "ethiopic-abegede-ti-et",
-    "ethiopic-halehame",
-    "ethiopic-halehame-aa-er",
-    "ethiopic-halehame-aa-et",
-    "ethiopic-halehame-am",
-    "ethiopic-halehame-am-et",
-    "ethiopic-halehame-gez",
-    "ethiopic-halehame-om-et",
-    "ethiopic-halehame-sid-et",
-    "ethiopic-halehame-so-et",
-    "ethiopic-halehame-ti-er",
-    "ethiopic-halehame-ti-et",
-    "ethiopic-halehame-tig",
-    "ethiopic-numeric",
-    "footnotes",
-    "georgian",
-    "gujarati",
-    "gurmukhi",
-    "hangul",
-    "hangul-consonant",
-    "hebrew",
-    "hiragana",
-    "hiragana-iroha",
-    "japanese-formal",
-    "japanese-informal",
-    "kannada",
-    "katakana",
-    "katakana-iroha",
-    "khmer",
-    "korean-hangul-formal",
-    "korean-hanja-formal",
-    "korean-hanja-informal",
-    "lao",
-    "lower-alpha",
-    "lower-armenian",
-    "lower-greek",
-    "lower-hexadecimal",
-    "lower-latin",
-    "lower-norwegian",
-    "lower-roman",
-    "malayalam",
-    "mongolian",
-    "myanmar",
-    "none",
-    "octal",
-    "oriya",
-    "oromo",
-    "persian",
-    "sidama",
-    "simp-chinese-formal",
-    "simp-chinese-informal",
-    "somali",
-    "square",
-    "tamil",
-    "telugu",
-    "thai",
-    "tibetan",
-    "tigre",
-    "tigrinya-er",
-    "tigrinya-er-abegede",
-    "tigrinya-et",
-    "tigrinya-et-abegede",
-    "trad-chinese-formal",
-    "trad-chinese-informal",
-    "upper-alpha",
-    "upper-armenian",
-    "upper-greek",
-    "upper-hexadecimal",
-    "upper-latin",
-    "upper-norwegian",
-    "upper-roman",
-    "urdu",
-];
+pub const LIST_STYLE_SHORTHAND_KEYWORDS: &[&str] =
+    concat_slices!(LIST_STYLE_POSITION_KEYWORDS, PREDEFINED_COUNTER_STYLE_NAMES,);
 
 /// CSS value keywords in their conventional mixed-case spellings.
 pub const CAMEL_CASE_KEYWORDS: &[&str] = &[
@@ -1253,92 +955,31 @@ pub const DEPRECATED_SYSTEM_COLOR_KEYWORDS: &[&str] = &[
 ];
 
 /// Standard, deprecated, and vendor-prefixed system color names.
-pub const SYSTEM_COLORS_KEYWORDS: &[&str] = &[
-    // prefixedSystemColorKeywords
-    "-moz-buttondefault",
-    "-moz-buttonhoverface",
-    "-moz-buttonhovertext",
-    "-moz-cellhighlight",
-    "-moz-cellhighlighttext",
-    "-moz-combobox",
-    "-moz-comboboxtext",
-    "-moz-dialog",
-    "-moz-dialogtext",
-    "-moz-dragtargetzone",
-    "-moz-eventreerow",
-    "-moz-field",
-    "-moz-fieldtext",
-    "-moz-html-cellhighlight",
-    "-moz-html-cellhighlighttext",
-    "-moz-mac-accentdarkestshadow",
-    "-moz-mac-accentdarkshadow",
-    "-moz-mac-accentface",
-    "-moz-mac-accentlightesthighlight",
-    "-moz-mac-accentlightshadow",
-    "-moz-mac-accentregularhighlight",
-    "-moz-mac-accentregularshadow",
-    "-moz-mac-chrome-active",
-    "-moz-mac-chrome-inactive",
-    "-moz-mac-focusring",
-    "-moz-mac-menuselect",
-    "-moz-mac-menushadow",
-    "-moz-mac-menutextselect",
-    "-moz-menubarhovertext",
-    "-moz-menubartext",
-    "-moz-menuhover",
-    "-moz-menuhovertext",
-    "-moz-nativehyperlinktext",
-    "-moz-oddtreerow",
-    "-moz-win-accentcolor",
-    "-moz-win-accentcolortext",
-    "-moz-win-communicationstext",
-    "-moz-win-mediatext",
-    "-ms-hotlight",
-    // deprecatedSystemColorKeywords
-    "activeborder",
-    "activecaption",
-    "appworkspace",
-    "background",
-    "buttonhighlight",
-    "buttonshadow",
-    "captiontext",
-    "inactiveborder",
-    "inactivecaption",
-    "inactivecaptiontext",
-    "infobackground",
-    "infotext",
-    "menu",
-    "menutext",
-    "scrollbar",
-    "threeddarkshadow",
-    "threedface",
-    "threedhighlight",
-    "threedlightshadow",
-    "threedshadow",
-    "window",
-    "windowframe",
-    "windowtext",
-    // standard system colors
-    "accentcolor",
-    "accentcolortext",
-    "activetext",
-    "buttonborder",
-    "buttonface",
-    "buttontext",
-    "canvas",
-    "canvastext",
-    "field",
-    "fieldtext",
-    "graytext",
-    "highlight",
-    "highlighttext",
-    "linktext",
-    "mark",
-    "marktext",
-    "selecteditem",
-    "selecteditemtext",
-    "visitedtext",
-];
+pub const SYSTEM_COLORS_KEYWORDS: &[&str] = concat_slices!(
+    PREFIXED_SYSTEM_COLOR_KEYWORDS,
+    DEPRECATED_SYSTEM_COLOR_KEYWORDS,
+    &[
+        "accentcolor",
+        "accentcolortext",
+        "activetext",
+        "buttonborder",
+        "buttonface",
+        "buttontext",
+        "canvas",
+        "canvastext",
+        "field",
+        "fieldtext",
+        "graytext",
+        "highlight",
+        "highlighttext",
+        "linktext",
+        "mark",
+        "marktext",
+        "selecteditem",
+        "selecteditemtext",
+        "visitedtext",
+    ],
+);
 
 /// CSS named colors with fixed color values, excluding `transparent` and `currentColor`.
 pub const NAMED_COLORS_KEYWORDS: &[&str] = &[
@@ -2039,31 +1680,8 @@ pub const SINGLE_VALUE_COLOR_PROPERTIES: &[&str] = &[
 pub const MULTI_VALUE_COLOR_PROPERTIES: &[&str] = &["border-color", "scrollbar-color"];
 
 /// Combined single- and multiple-value color property tables.
-pub const COLOR_PROPERTIES: &[&str] = &[
-    "accent-color",
-    "background-color",
-    "border-block-color",
-    "border-block-end-color",
-    "border-block-start-color",
-    "border-bottom-color",
-    "border-inline-color",
-    "border-inline-end-color",
-    "border-inline-start-color",
-    "border-left-color",
-    "border-right-color",
-    "border-top-color",
-    "caret-color",
-    "color",
-    "column-rule-color",
-    "outline-color",
-    "text-decoration-color",
-    "text-emphasis-color",
-    "flood-color",
-    "lighting-color",
-    "stop-color",
-    "border-color",
-    "scrollbar-color",
-];
+pub const COLOR_PROPERTIES: &[&str] =
+    concat_slices!(SINGLE_VALUE_COLOR_PROPERTIES, MULTI_VALUE_COLOR_PROPERTIES,);
 
 /// Animation and transition duration and delay longhands.
 pub const LONGHAND_TIME_PROPERTIES: &[&str] = &[
@@ -2147,79 +1765,16 @@ pub const PAGE_CONTEXT_PROPERTIES: &[&str] = &[
 ];
 
 /// Property names recognized in page margin-box at-rules.
-pub const MARGIN_CONTEXT_PROPERTIES: &[&str] = &[
-    "direction",
-    "unicode-bidi",
-    "background-color",
-    "background-image",
-    "background-repeat",
-    "background-attachment",
-    "background-position",
-    "background",
-    "border-top-width",
-    "border-right-width",
-    "border-bottom-width",
-    "border-left-width",
-    "border-width",
-    "border-top-color",
-    "border-right-color",
-    "border-bottom-color",
-    "border-left-color",
-    "border-color",
-    "border-top-style",
-    "border-right-style",
-    "border-bottom-style",
-    "border-left-style",
-    "border-style",
-    "border-top",
-    "border-right",
-    "border-bottom",
-    "border-left",
-    "border",
-    "counter-reset",
-    "counter-increment",
-    "content",
-    "color",
-    "font-family",
-    "font-size",
-    "font-style",
-    "font-variant",
-    "font-weight",
-    "font",
-    "height",
-    "min-height",
-    "max-height",
-    "line-height",
-    "margin-top",
-    "margin-right",
-    "margin-bottom",
-    "margin-left",
-    "margin",
-    "outline-width",
-    "outline-style",
-    "outline-color",
-    "outline",
-    "overflow",
-    "padding-top",
-    "padding-right",
-    "padding-bottom",
-    "padding-left",
-    "padding",
-    "quotes",
-    "letter-spacing",
-    "text-align",
-    "text-decoration",
-    "text-indent",
-    "text-transform",
-    "white-space",
-    "word-spacing",
-    "vertical-align",
-    "visibility",
-    "width",
-    "min-width",
-    "max-width",
-    "z-index",
-];
+pub const MARGIN_CONTEXT_PROPERTIES: &[&str] = concat_slices!(
+    PAGE_CONTEXT_PROPERTIES,
+    &[
+        "unicode-bidi",
+        "content",
+        "overflow",
+        "vertical-align",
+        "z-index",
+    ],
+);
 
 /// Historical property names without a leading vendor prefix.
 pub const PREVIOUSLY_KNOWN_PROPERTIES: &[&str] = &[
@@ -2853,167 +2408,11 @@ pub const EXPERIMENTAL_HTML_TYPE_SELECTORS: &[&str] = &[
 ];
 
 /// Combined standard, experimental, and deprecated HTML element names.
-pub const HTML_TYPE_SELECTORS: &[&str] = &[
-    // deprecatedHtmlTypeSelectors
-    "acronym",
-    "applet",
-    "basefont",
-    "big",
-    "bgsound",
-    "blink",
-    "center",
-    "content",
-    "dir",
-    "font",
-    "frame",
-    "frameset",
-    "isindex",
-    "keygen",
-    "listing",
-    "marquee",
-    "menuitem",
-    "multicol",
-    "nextid",
-    "nobr",
-    "noembed",
-    "noframes",
-    "plaintext",
-    "param",
-    "popup",
-    "rb",
-    "rtc",
-    "selectmenu",
-    "shadow",
-    "spacer",
-    "strike",
-    "tt",
-    "xmp",
-    // standardHtmlTypeSelectors
-    "a",
-    "abbr",
-    "address",
-    "area",
-    "article",
-    "aside",
-    "audio",
-    "b",
-    "base",
-    "bdi",
-    "bdo",
-    "blockquote",
-    "body",
-    "br",
-    "button",
-    "canvas",
-    "caption",
-    "cite",
-    "code",
-    "col",
-    "colgroup",
-    "data",
-    "datalist",
-    "dd",
-    "del",
-    "details",
-    "dfn",
-    "dialog",
-    "div",
-    "dl",
-    "dt",
-    "em",
-    "embed",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "form",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "head",
-    "header",
-    "hgroup",
-    "hr",
-    "html",
-    "i",
-    "iframe",
-    "img",
-    "input",
-    "ins",
-    "kbd",
-    "label",
-    "legend",
-    "li",
-    "link",
-    "main",
-    "map",
-    "mark",
-    "math",
-    "menu",
-    "meta",
-    "meter",
-    "nav",
-    "noscript",
-    "object",
-    "ol",
-    "optgroup",
-    "option",
-    "output",
-    "p",
-    "picture",
-    "pre",
-    "progress",
-    "q",
-    "rp",
-    "rt",
-    "ruby",
-    "s",
-    "samp",
-    "script",
-    "search",
-    "section",
-    "select",
-    "selectedcontent",
-    "slot",
-    "small",
-    "source",
-    "span",
-    "strong",
-    "style",
-    "sub",
-    "summary",
-    "sup",
-    "svg",
-    "table",
-    "tbody",
-    "td",
-    "template",
-    "textarea",
-    "tfoot",
-    "th",
-    "thead",
-    "time",
-    "title",
-    "tr",
-    "track",
-    "u",
-    "ul",
-    "var",
-    "video",
-    "wbr",
-    // experimentalHtmlTypeSelectors
-    "fencedframe",
-    "listbox",
-    "model",
-    "portal",
-    "selectlist",
-    "geolocation",
-    "usermedia",
-    "install",
-];
+pub const HTML_TYPE_SELECTORS: &[&str] = concat_slices!(
+    DEPRECATED_HTML_TYPE_SELECTORS,
+    STANDARD_HTML_TYPE_SELECTORS,
+    EXPERIMENTAL_HTML_TYPE_SELECTORS,
+);
 
 /// Deprecated SVG element names stored in lowercase.
 pub const DEPRECATED_SVG_TYPE_SELECTORS: &[&str] = &[
@@ -3109,95 +2508,11 @@ pub const STANDARD_SVG_TYPE_SELECTORS: &[&str] = &[
 pub const EXPERIMENTAL_SVG_TYPE_SELECTORS: &[&str] = &["hatch", "hatchpath"];
 
 /// Combined standard, experimental, and deprecated SVG names in lowercase.
-pub const SVG_TYPE_SELECTORS: &[&str] = &[
-    // deprecatedSvgTypeSelectors
-    "altGlyph",
-    "altGlyphDef",
-    "altGlyphItem",
-    "animateColor",
-    "color-profile",
-    "cursor",
-    "font",
-    "font-face",
-    "font-face-format",
-    "font-face-name",
-    "font-face-src",
-    "font-face-uri",
-    "glyph",
-    "glyphRef",
-    "hatchPath",
-    "hkern",
-    "missing-glyph",
-    "tref",
-    "vkern",
-    // standardSvgTypeSelectors
-    "a",
-    "animate",
-    "animateMotion",
-    "animateTransform",
-    "circle",
-    "clipPath",
-    "defs",
-    "desc",
-    "ellipse",
-    "feBlend",
-    "feColorMatrix",
-    "feComponentTransfer",
-    "feComposite",
-    "feConvolveMatrix",
-    "feDiffuseLighting",
-    "feDisplacementMap",
-    "feDistantLight",
-    "feDropShadow",
-    "feFlood",
-    "feFuncA",
-    "feFuncB",
-    "feFuncG",
-    "feFuncR",
-    "feGaussianBlur",
-    "feImage",
-    "feMerge",
-    "feMergeNode",
-    "feMorphology",
-    "feOffset",
-    "fePointLight",
-    "feSpecularLighting",
-    "feSpotLight",
-    "feTile",
-    "feTurbulence",
-    "filter",
-    "foreignObject",
-    "g",
-    "image",
-    "line",
-    "linearGradient",
-    "marker",
-    "mask",
-    "metadata",
-    "mpath",
-    "path",
-    "pattern",
-    "polygon",
-    "polyline",
-    "radialGradient",
-    "rect",
-    "script",
-    "set",
-    "stop",
-    "style",
-    "svg",
-    "switch",
-    "symbol",
-    "text",
-    "textPath",
-    "title",
-    "tspan",
-    "use",
-    "view",
-    // experimentalSvgTypeSelectors
-    "hatch",
-    "hatchpath",
-];
+pub const SVG_TYPE_SELECTORS: &[&str] = concat_slices!(
+    DEPRECATED_SVG_TYPE_SELECTORS,
+    STANDARD_SVG_TYPE_SELECTORS,
+    EXPERIMENTAL_SVG_TYPE_SELECTORS,
+);
 
 /// SVG element names with their conventional mixed-case spellings.
 pub const MIXED_CASE_SVG_TYPE_SELECTORS: &[&str] = &[
@@ -3465,15 +2780,17 @@ pub const LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS: &[&str] =
 pub const SHADOW_TREE_PSEUDO_ELEMENTS: &[&str] = &["part"];
 
 /// Tracked pseudo-elements backed by an actual element.
-pub const ELEMENT_BACKED_PSEUDO_ELEMENTS: &[&str] =
-    &["part", "details-content", "file-selector-button"];
+pub const ELEMENT_BACKED_PSEUDO_ELEMENTS: &[&str] = concat_slices!(
+    SHADOW_TREE_PSEUDO_ELEMENTS,
+    &["details-content", "file-selector-button"],
+);
 
 /// Tracked pseudo-element names that may follow another pseudo-element.
 pub const SUB_PSEUDO_ELEMENTS: &[&str] = &["marker", "scroll-marker"];
 
 /// Tracked element-backed pseudo-elements plus `::slotted()`.
 pub const ELEMENT_REPRESENTING_PSEUDO_ELEMENTS: &[&str] =
-    &["part", "details-content", "file-selector-button", "slotted"];
+    concat_slices!(ELEMENT_BACKED_PSEUDO_ELEMENTS, &["slotted"]);
 
 /// WebKit pseudo-element names for scrollbars and resize handles, without `::`.
 pub const WEBKIT_SCROLLBAR_PSEUDO_ELEMENTS: &[&str] = &[
@@ -3487,226 +2804,130 @@ pub const WEBKIT_SCROLLBAR_PSEUDO_ELEMENTS: &[&str] = &[
 ];
 
 /// Vendor-specific pseudo-element names, without leading colons.
-pub const VENDOR_SPECIFIC_PSEUDO_ELEMENTS: &[&str] = &[
-    "-webkit-resizer",
-    "-webkit-scrollbar",
-    "-webkit-scrollbar-button",
-    "-webkit-scrollbar-corner",
-    "-webkit-scrollbar-thumb",
-    "-webkit-scrollbar-track",
-    "-webkit-scrollbar-track-piece",
-    "-moz-focus-inner",
-    "-moz-focus-outer",
-    "-moz-list-bullet",
-    "-moz-meter-bar",
-    "-moz-placeholder",
-    "-moz-progress-bar",
-    "-moz-range-progress",
-    "-moz-range-thumb",
-    "-moz-range-track",
-    "-ms-browse",
-    "-ms-check",
-    "-ms-clear",
-    "-ms-expand",
-    "-ms-fill",
-    "-ms-fill-lower",
-    "-ms-fill-upper",
-    "-ms-reveal",
-    "-ms-thumb",
-    "-ms-ticks-after",
-    "-ms-ticks-before",
-    "-ms-tooltip",
-    "-ms-track",
-    "-ms-value",
-    "-webkit-calendar-picker-indicator",
-    "-webkit-clear-button",
-    "-webkit-color-swatch",
-    "-webkit-color-swatch-wrapper",
-    "-webkit-date-and-time-value",
-    "-webkit-datetime-edit",
-    "-webkit-datetime-edit-ampm-field",
-    "-webkit-datetime-edit-day-field",
-    "-webkit-datetime-edit-fields-wrapper",
-    "-webkit-datetime-edit-hour-field",
-    "-webkit-datetime-edit-millisecond-field",
-    "-webkit-datetime-edit-minute-field",
-    "-webkit-datetime-edit-month-field",
-    "-webkit-datetime-edit-second-field",
-    "-webkit-datetime-edit-text",
-    "-webkit-datetime-edit-week-field",
-    "-webkit-datetime-edit-year-field",
-    "-webkit-details-marker",
-    "-webkit-distributed",
-    "-webkit-file-upload-button",
-    "-webkit-input-placeholder",
-    "-webkit-keygen-select",
-    "-webkit-meter-bar",
-    "-webkit-meter-even-less-good-value",
-    "-webkit-meter-horizontal-bar",
-    "-webkit-meter-horizontal-even-less-good-value",
-    "-webkit-meter-horizontal-optimum-value",
-    "-webkit-meter-horizontal-suboptimal-value",
-    "-webkit-meter-inner-element",
-    "-webkit-meter-optimum-value",
-    "-webkit-meter-suboptimum-value",
-    "-webkit-meter-vertical-bar",
-    "-webkit-meter-vertical-even-less-good-value",
-    "-webkit-meter-vertical-optimum-value",
-    "-webkit-meter-vertical-suboptimal-value",
-    "-webkit-progress-bar",
-    "-webkit-progress-inner-element",
-    "-webkit-progress-value",
-    "-webkit-search-cancel-button",
-    "-webkit-search-decoration",
-    "-webkit-search-results-button",
-    "-webkit-search-results-decoration",
-    "-webkit-slider-runnable-track",
-    "-webkit-slider-thumb",
-    "-webkit-textfield-decoration-container",
-    "-webkit-validation-bubble",
-    "-webkit-validation-bubble-arrow",
-    "-webkit-validation-bubble-arrow-clipper",
-    "-webkit-validation-bubble-heading",
-    "-webkit-validation-bubble-message",
-    "-webkit-validation-bubble-text-block",
-];
+pub const VENDOR_SPECIFIC_PSEUDO_ELEMENTS: &[&str] = concat_slices!(
+    WEBKIT_SCROLLBAR_PSEUDO_ELEMENTS,
+    &[
+        "-moz-focus-inner",
+        "-moz-focus-outer",
+        "-moz-list-bullet",
+        "-moz-meter-bar",
+        "-moz-placeholder",
+        "-moz-progress-bar",
+        "-moz-range-progress",
+        "-moz-range-thumb",
+        "-moz-range-track",
+        "-ms-browse",
+        "-ms-check",
+        "-ms-clear",
+        "-ms-expand",
+        "-ms-fill",
+        "-ms-fill-lower",
+        "-ms-fill-upper",
+        "-ms-reveal",
+        "-ms-thumb",
+        "-ms-ticks-after",
+        "-ms-ticks-before",
+        "-ms-tooltip",
+        "-ms-track",
+        "-ms-value",
+        "-webkit-calendar-picker-indicator",
+        "-webkit-clear-button",
+        "-webkit-color-swatch",
+        "-webkit-color-swatch-wrapper",
+        "-webkit-date-and-time-value",
+        "-webkit-datetime-edit",
+        "-webkit-datetime-edit-ampm-field",
+        "-webkit-datetime-edit-day-field",
+        "-webkit-datetime-edit-fields-wrapper",
+        "-webkit-datetime-edit-hour-field",
+        "-webkit-datetime-edit-millisecond-field",
+        "-webkit-datetime-edit-minute-field",
+        "-webkit-datetime-edit-month-field",
+        "-webkit-datetime-edit-second-field",
+        "-webkit-datetime-edit-text",
+        "-webkit-datetime-edit-week-field",
+        "-webkit-datetime-edit-year-field",
+        "-webkit-details-marker",
+        "-webkit-distributed",
+        "-webkit-file-upload-button",
+        "-webkit-input-placeholder",
+        "-webkit-keygen-select",
+        "-webkit-meter-bar",
+        "-webkit-meter-even-less-good-value",
+        "-webkit-meter-horizontal-bar",
+        "-webkit-meter-horizontal-even-less-good-value",
+        "-webkit-meter-horizontal-optimum-value",
+        "-webkit-meter-horizontal-suboptimal-value",
+        "-webkit-meter-inner-element",
+        "-webkit-meter-optimum-value",
+        "-webkit-meter-suboptimum-value",
+        "-webkit-meter-vertical-bar",
+        "-webkit-meter-vertical-even-less-good-value",
+        "-webkit-meter-vertical-optimum-value",
+        "-webkit-meter-vertical-suboptimal-value",
+        "-webkit-progress-bar",
+        "-webkit-progress-inner-element",
+        "-webkit-progress-value",
+        "-webkit-search-cancel-button",
+        "-webkit-search-decoration",
+        "-webkit-search-results-button",
+        "-webkit-search-results-decoration",
+        "-webkit-slider-runnable-track",
+        "-webkit-slider-thumb",
+        "-webkit-textfield-decoration-container",
+        "-webkit-validation-bubble",
+        "-webkit-validation-bubble-arrow",
+        "-webkit-validation-bubble-arrow-clipper",
+        "-webkit-validation-bubble-heading",
+        "-webkit-validation-bubble-message",
+        "-webkit-validation-bubble-text-block",
+    ],
+);
 
 /// Deprecated shadow DOM pseudo-element names, without leading colons.
 pub const DEPRECATED_PSEUDO_ELEMENTS: &[&str] = &["content", "shadow"];
 
 /// Known pseudo-element names, including vendor-specific and deprecated entries,
 /// without leading colons or arguments.
-pub const PSEUDO_ELEMENTS: &[&str] = &[
-    // levelOneAndTwoPseudoElements
-    "before",
-    "after",
-    "first-line",
-    "first-letter",
-    // vendorSpecificPseudoElements
-    "-webkit-resizer",
-    "-webkit-scrollbar",
-    "-webkit-scrollbar-button",
-    "-webkit-scrollbar-corner",
-    "-webkit-scrollbar-thumb",
-    "-webkit-scrollbar-track",
-    "-webkit-scrollbar-track-piece",
-    "-moz-focus-inner",
-    "-moz-focus-outer",
-    "-moz-list-bullet",
-    "-moz-meter-bar",
-    "-moz-placeholder",
-    "-moz-progress-bar",
-    "-moz-range-progress",
-    "-moz-range-thumb",
-    "-moz-range-track",
-    "-ms-browse",
-    "-ms-check",
-    "-ms-clear",
-    "-ms-expand",
-    "-ms-fill",
-    "-ms-fill-lower",
-    "-ms-fill-upper",
-    "-ms-reveal",
-    "-ms-thumb",
-    "-ms-ticks-after",
-    "-ms-ticks-before",
-    "-ms-tooltip",
-    "-ms-track",
-    "-ms-value",
-    "-webkit-calendar-picker-indicator",
-    "-webkit-clear-button",
-    "-webkit-color-swatch",
-    "-webkit-color-swatch-wrapper",
-    "-webkit-date-and-time-value",
-    "-webkit-datetime-edit",
-    "-webkit-datetime-edit-ampm-field",
-    "-webkit-datetime-edit-day-field",
-    "-webkit-datetime-edit-fields-wrapper",
-    "-webkit-datetime-edit-hour-field",
-    "-webkit-datetime-edit-millisecond-field",
-    "-webkit-datetime-edit-minute-field",
-    "-webkit-datetime-edit-month-field",
-    "-webkit-datetime-edit-second-field",
-    "-webkit-datetime-edit-text",
-    "-webkit-datetime-edit-week-field",
-    "-webkit-datetime-edit-year-field",
-    "-webkit-details-marker",
-    "-webkit-distributed",
-    "-webkit-file-upload-button",
-    "-webkit-input-placeholder",
-    "-webkit-keygen-select",
-    "-webkit-meter-bar",
-    "-webkit-meter-even-less-good-value",
-    "-webkit-meter-horizontal-bar",
-    "-webkit-meter-horizontal-even-less-good-value",
-    "-webkit-meter-horizontal-optimum-value",
-    "-webkit-meter-horizontal-suboptimal-value",
-    "-webkit-meter-inner-element",
-    "-webkit-meter-optimum-value",
-    "-webkit-meter-suboptimum-value",
-    "-webkit-meter-vertical-bar",
-    "-webkit-meter-vertical-even-less-good-value",
-    "-webkit-meter-vertical-optimum-value",
-    "-webkit-meter-vertical-suboptimal-value",
-    "-webkit-progress-bar",
-    "-webkit-progress-inner-element",
-    "-webkit-progress-value",
-    "-webkit-search-cancel-button",
-    "-webkit-search-decoration",
-    "-webkit-search-results-button",
-    "-webkit-search-results-decoration",
-    "-webkit-slider-runnable-track",
-    "-webkit-slider-thumb",
-    "-webkit-textfield-decoration-container",
-    "-webkit-validation-bubble",
-    "-webkit-validation-bubble-arrow",
-    "-webkit-validation-bubble-arrow-clipper",
-    "-webkit-validation-bubble-heading",
-    "-webkit-validation-bubble-message",
-    "-webkit-validation-bubble-text-block",
-    // elementRepresentingPseudoElements (includes elementBackedPseudoElements)
-    "part",
-    "details-content",
-    "file-selector-button",
-    "slotted",
-    // subPseudoElements
-    "marker",
-    "scroll-marker",
-    // deprecatedPseudoElements
-    "content",
-    "shadow",
-    // standard
-    "backdrop",
-    "checkmark",
-    "clear-icon",
-    "color-swatch",
-    "cue",
-    "field-component",
-    "field-separator",
-    "field-text",
-    "grammar-error",
-    "highlight",
-    "picker",
-    "picker-icon",
-    "placeholder",
-    "scroll-button",
-    "scroll-marker-group",
-    "search-text",
-    "selection",
-    "slider-fill",
-    "slider-thumb",
-    "slider-track",
-    "spelling-error",
-    "step-control",
-    "step-down",
-    "step-up",
-    "target-text",
-    "view-transition",
-    "view-transition-group",
-    "view-transition-image-pair",
-    "view-transition-new",
-    "view-transition-old",
-];
+pub const PSEUDO_ELEMENTS: &[&str] = concat_slices!(
+    LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS,
+    VENDOR_SPECIFIC_PSEUDO_ELEMENTS,
+    ELEMENT_REPRESENTING_PSEUDO_ELEMENTS,
+    SUB_PSEUDO_ELEMENTS,
+    DEPRECATED_PSEUDO_ELEMENTS,
+    &[
+        "backdrop",
+        "checkmark",
+        "clear-icon",
+        "color-swatch",
+        "cue",
+        "field-component",
+        "field-separator",
+        "field-text",
+        "grammar-error",
+        "highlight",
+        "picker",
+        "picker-icon",
+        "placeholder",
+        "scroll-button",
+        "scroll-marker-group",
+        "search-text",
+        "selection",
+        "slider-fill",
+        "slider-thumb",
+        "slider-track",
+        "spelling-error",
+        "step-control",
+        "step-down",
+        "step-up",
+        "target-text",
+        "view-transition",
+        "view-transition-group",
+        "view-transition-image-pair",
+        "view-transition-new",
+        "view-transition-old",
+    ],
+);
 
 /// Exact percentage spellings equivalent to the named keyframe offsets.
 pub const PERCENTAGE_KEYFRAME_WITH_NAMED_EQUIVALENT: &[&str] = &["0%", "100%"];
@@ -3723,20 +2944,21 @@ pub const AN_PLUS_B_NOTATION_PSEUDO_CLASSES: &[&str] = &[
 pub const AN_PLUS_B_OF_S_NOTATION_PSEUDO_CLASSES: &[&str] = &["nth-child", "nth-last-child"];
 
 /// Pseudo-class names that match based on document tree structure.
-pub const TREE_STRUCTURAL_PSEUDO_CLASSES: &[&str] = &[
-    "nth-child",
-    "nth-last-child",
-    "empty",
-    "first-child",
-    "first-of-type",
-    "last-child",
-    "last-of-type",
-    "nth-last-of-type",
-    "nth-of-type",
-    "only-child",
-    "only-of-type",
-    "root",
-];
+pub const TREE_STRUCTURAL_PSEUDO_CLASSES: &[&str] = concat_slices!(
+    AN_PLUS_B_OF_S_NOTATION_PSEUDO_CLASSES,
+    &[
+        "empty",
+        "first-child",
+        "first-of-type",
+        "last-child",
+        "last-of-type",
+        "nth-last-of-type",
+        "nth-of-type",
+        "only-child",
+        "only-of-type",
+        "root",
+    ],
+);
 
 /// Pseudo-class names recognized in `@page` selectors, without `:`.
 pub const AT_RULE_PAGE_PSEUDO_CLASSES: &[&str] =
@@ -3744,10 +2966,13 @@ pub const AT_RULE_PAGE_PSEUDO_CLASSES: &[&str] =
 
 /// Pseudo-class names for matching directionality and language.
 pub const LINGUISTIC_PSEUDO_CLASSES: &[&str] = &["dir", "lang"];
+
 /// Direction identifiers accepted by `:dir()`.
 pub const DIR_IDENTIFIERS: &[&str] = &["ltr", "rtl"];
+
 /// Pseudo-class names that take forgiving selector lists.
 pub const FORGIVING_PSEUDO_CLASSES: &[&str] = &["is", "where"];
+
 /// Logical-combination pseudo-class names, including the legacy `matches` spelling.
 pub const LOGICAL_COMBINATIONS_PSEUDO_CLASSES: &[&str] = &["has", "is", "matches", "not", "where"];
 
@@ -3834,160 +3059,115 @@ pub const RESOURCE_STATE_PSEUDO_CLASSES: &[&str] = &[
 
 /// Known pseudo-class names, including vendor-specific and deprecated entries,
 /// without leading colons or arguments.
-pub const PSEUDO_CLASSES: &[&str] = &[
-    // aNPlusBNotationPseudoClasses
-    "nth-column",
-    "nth-last-column",
-    "nth-last-of-type",
-    "nth-of-type",
-    // linguisticPseudoClasses
-    "dir",
-    "lang",
-    // logicalCombinationsPseudoClasses
-    "has",
-    "is",
-    "matches",
-    "not",
-    "where",
-    // treeStructuralPseudoClasses
-    "nth-child",
-    "nth-last-child",
-    "empty",
-    "first-child",
-    "first-of-type",
-    "last-child",
-    "last-of-type",
-    "only-child",
-    "only-of-type",
-    "root",
-    // resourceStatePseudoClasses
-    "buffering",
-    "muted",
-    "paused",
-    "playing",
-    "seeking",
-    "stalled",
-    "volume-locked",
-    // vendorSpecificPseudoClasses
-    "-khtml-drag",
-    "-moz-any",
-    "-moz-any-link",
-    "-moz-bound-element",
-    "-moz-broken",
-    "-moz-dir",
-    "-moz-drag-over",
-    "-moz-empty-except-children-with-localname",
-    "-moz-first-node",
-    "-moz-focusring",
-    "-moz-full-screen",
-    "-moz-full-screen-ancestor",
-    "-moz-is-html",
-    "-moz-last-node",
-    "-moz-loading",
-    "-moz-meter-optimum",
-    "-moz-meter-sub-optimum",
-    "-moz-meter-sub-sub-optimum",
-    "-moz-only-whitespace",
-    "-moz-placeholder",
-    "-moz-read-only",
-    "-moz-read-write",
-    "-moz-submit-invalid",
-    "-moz-suppressed",
-    "-moz-table-border-nonzero",
-    "-moz-ui-invalid",
-    "-moz-ui-valid",
-    "-moz-user-disabled",
-    "-moz-window-inactive",
-    "-ms-fullscreen",
-    "-ms-input-placeholder",
-    "-webkit-drag",
-    "-webkit-any",
-    "-webkit-any-link",
-    "-webkit-autofill",
-    "-webkit-full-screen",
-    "-webkit-full-screen-ancestor",
-    // deprecatedPseudoClasses
-    "contains",
-    "drop",
-    "focus-ring",
-    "fullscreen-ancestor",
-    "popup-open",
-    "top-layer",
-    "user-error",
-    // standard
-    "active-view-transition-type",
-    "active-view-transition",
-    "active",
-    "any-link",
-    "autofill",
-    "blank",
-    "checked",
-    "current",
-    "default",
-    "defined",
-    "disabled",
-    "enabled",
-    "even-less-good-value",
-    "focus-visible",
-    "focus-within",
-    "focus",
-    "fullscreen",
-    "future",
-    "has-slotted",
-    "heading",
-    "high-value",
-    "host-context",
-    "host",
-    "hover",
-    "in-range",
-    "indeterminate",
-    "invalid",
-    "link",
-    "low-value",
-    "modal",
-    "open",
-    "optimal-value",
-    "optional",
-    "out-of-range",
-    "past",
-    "picture-in-picture",
-    "placeholder-shown",
-    "popover-open",
-    "read-only",
-    "read-write",
-    "required",
-    "scope",
-    "state",
-    "suboptimal-value",
-    "target",
-    "unchecked",
-    "unresolved",
-    "user-invalid",
-    "user-valid",
-    "valid",
-    "visited",
-    "window-inactive",
-];
+pub const PSEUDO_CLASSES: &[&str] = concat_slices!(
+    AN_PLUS_B_NOTATION_PSEUDO_CLASSES,
+    LINGUISTIC_PSEUDO_CLASSES,
+    LOGICAL_COMBINATIONS_PSEUDO_CLASSES,
+    AN_PLUS_B_OF_S_NOTATION_PSEUDO_CLASSES,
+    &[
+        "empty",
+        "first-child",
+        "first-of-type",
+        "last-child",
+        "last-of-type",
+        "only-child",
+        "only-of-type",
+        "root",
+    ],
+    RESOURCE_STATE_PSEUDO_CLASSES,
+    VENDOR_SPECIFIC_PSEUDO_CLASSES,
+    &[
+        // deprecatedPseudoClasses (excluding -moz-any, -webkit-any, matches)
+        "contains",
+        "drop",
+        "focus-ring",
+        "fullscreen-ancestor",
+        "popup-open",
+        "top-layer",
+        "user-error",
+        // standard
+        "active-view-transition-type",
+        "active-view-transition",
+        "active",
+        "any-link",
+        "autofill",
+        "blank",
+        "checked",
+        "current",
+        "default",
+        "defined",
+        "disabled",
+        "enabled",
+        "even-less-good-value",
+        "focus-visible",
+        "focus-within",
+        "focus",
+        "fullscreen",
+        "future",
+        "has-slotted",
+        "heading",
+        "high-value",
+        "host-context",
+        "host",
+        "hover",
+        "in-range",
+        "indeterminate",
+        "invalid",
+        "link",
+        "low-value",
+        "modal",
+        "open",
+        "optimal-value",
+        "optional",
+        "out-of-range",
+        "past",
+        "picture-in-picture",
+        "placeholder-shown",
+        "popover-open",
+        "read-only",
+        "read-write",
+        "required",
+        "scope",
+        "state",
+        "suboptimal-value",
+        "target",
+        "unchecked",
+        "unresolved",
+        "user-invalid",
+        "user-valid",
+        "valid",
+        "visited",
+        "window-inactive",
+    ],
+);
 
 /// HTML element names tracked for `:disabled` and `:enabled`.
 pub const DISABLEABLE_ELEMENTS: &[&str] = &[
     "button", "fieldset", "input", "optgroup", "option", "select", "textarea",
 ];
+
 /// HTML element names tracked for `:checked`.
 pub const CHECKABLE_ELEMENTS: &[&str] = &["input", "option"];
+
 /// HTML element names tracked for `:required` and `:optional`.
 pub const REQUIRABLE_ELEMENTS: &[&str] = &["input", "select", "textarea"];
+
 /// HTML element names tracked for validity and user-validity pseudo-classes.
 pub const VALIDATABLE_ELEMENTS: &[&str] =
     &["button", "fieldset", "form", "input", "select", "textarea"];
+
 /// HTML element names tracked for `:in-range` and `:out-of-range`.
 pub const RANGEABLE_ELEMENTS: &[&str] = &["input"];
+
 /// HTML element names tracked for `:placeholder-shown`.
 pub const PLACEHOLDER_SHOWABLE_ELEMENTS: &[&str] = &["input", "textarea"];
+
 /// HTML element names tracked for `:default`.
 pub const DEFAULTABLE_ELEMENTS: &[&str] = &["button", "input", "option"];
+
 /// HTML element names tracked for `:autofill`.
 pub const AUTOFILLABLE_ELEMENTS: &[&str] = &["input", "select", "textarea"];
+
 /// HTML element names tracked for `:any-link`, `:link`, and `:visited`.
 pub const LINK_ELEMENTS: &[&str] = &["a", "area"];
 
