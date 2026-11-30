@@ -172,10 +172,10 @@ impl FunctionUrlQuotes {
                 }
             } else if terminator != Some(b'{')
                 && let Some((offset, val)) = declaration_value_slice(head)
-                    && contains_ascii_case_insensitive(val, b"url(")
-                {
-                    self.check_source(val, head_base + offset as u32, ctx);
-                }
+                && contains_ascii_case_insensitive(val, b"url(")
+            {
+                self.check_source(val, head_base + offset as u32, ctx);
+            }
 
             if terminator == Some(b'{') {
                 let block_open = i;
