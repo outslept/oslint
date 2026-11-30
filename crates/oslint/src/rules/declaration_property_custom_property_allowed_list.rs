@@ -24,7 +24,8 @@ use crate::{
     rules::Rule,
     utils::{
         OptionMatcher, ValueTokenKind, decl_value_span, ident_name, is_custom_property,
-        is_standard_syntax_property, is_standard_syntax_value, tokenize_value,
+        is_standard_syntax_property, is_standard_syntax_value, parse_property_matcher_entries,
+        tokenize_value,
     },
 };
 
@@ -43,6 +44,7 @@ crate::define_stx_lint! {
     /// a { color: var(--other); } /* reported */
     /// ```
     "declaration-property-custom-property-allowed-list", restriction, short_description = "Specify a list of allowed custom properties for a declaration property";
+
     #[derive(Debug, Default)]
     pub struct DeclarationPropertyCustomPropertyAllowedList {
         /// Configured `(property_matcher, allowed_custom_property_matchers)` pairs.
@@ -54,24 +56,9 @@ impl DeclarationPropertyCustomPropertyAllowedList {
     /// Parses the primary configuration object mapping property patterns to allowed custom properties.
     #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
-        let object = primary.as_object()?;
-        let mut entries = Vec::with_capacity(object.len());
-        for (key, value) in object {
-            let mut allowed = Vec::new();
-            match value {
-                serde_json::Value::String(s) => allowed.push(OptionMatcher::parse(s)),
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        if let Some(s) = item.as_str() {
-                            allowed.push(OptionMatcher::parse(s));
-                        }
-                    }
-                }
-                _ => {}
-            }
-            entries.push((OptionMatcher::parse(key), allowed));
-        }
-        Some(Self { entries })
+        Some(Self {
+            entries: parse_property_matcher_entries(primary)?,
+        })
     }
 }
 
@@ -107,7 +94,6 @@ impl Rule for DeclarationPropertyCustomPropertyAllowedList {
         if !ctx.is_standard_declaration(decl) || !is_standard_syntax_property(prop) {
             return;
         }
-
         let mut any_match = false;
         let mut allowed: Vec<&OptionMatcher> = Vec::new();
         for (key, allowed_for_key) in &self.entries {
@@ -119,7 +105,6 @@ impl Rule for DeclarationPropertyCustomPropertyAllowedList {
         if !any_match {
             return;
         }
-
         let tokens = tokenize_value(ctx.source, value_span);
         let bytes = ctx.source.as_bytes();
         let max_end = value_span.end as usize;

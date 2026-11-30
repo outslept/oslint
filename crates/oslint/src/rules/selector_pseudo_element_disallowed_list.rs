@@ -1,117 +1,73 @@
+//! Specify a list of disallowed pseudo-element selectors (`selector-pseudo-element-disallowed-list`).
+//!
+//! # Checked Constructs
+//!
+//! - Standard qualified rule selectors containing double-colon (`::`)
+//!   pseudo-elements.
+//! - Reports `::` pseudo-element selectors (`::before`, `::selection`,
+//!   `::-webkit-selection`, etc.) whose name matches any entry in the
+//!   configured disallowed list. Single-colon pseudo-classes and non-standard
+//!   interpolated selectors (`::#{$variable}`) are ignored.
+
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, is_standard_syntax_rule, options_matches, parse_primary_option_matchers,
+        OptionMatcher, for_each_rule_pseudo_element, options_matches, parse_primary_option_matchers,
     },
 };
-use oxc_css_parser::{Span, ast::QualifiedRule};
-fn reject_msg(value: &str) -> String {
-    format!("Disallowed pseudo-element \"{value}\"")
-}
+use oxc_css_parser::ast::QualifiedRule;
+
 crate::define_stx_lint! {
-    /// Disallows listed pseudo-elements in selectors.
+    /// Disallows pseudo-element selectors matching a configured list.
     ///
-    /// Set to a name or a list of names and `/regex/` patterns, without leading
-    /// colons or arguments. Checks double-colon notation only, with case-sensitive
-    /// literal name matching. Does not fix violations.
+    /// Configure the primary option with a string or array of strings; each
+    /// entry may be a literal name without colons (such as `"before"`) or a
+    /// regex (such as `"/^-(moz|webkit)-/"`). Single-colon pseudo-classes are
+    /// ignored.
     ///
-    /// Example: `a::before {}` is disallowed when `"before"` is listed.
+    /// With `["before"]`, `::before` is reported:
+    ///
+    /// ```css
+    /// a::before { content: ""; }
+    /// ```
     "selector-pseudo-element-disallowed-list", restriction;
+
+    #[derive(Debug, Default, Clone)]
     pub struct SelectorPseudoElementDisallowedList {
+        /// Disallowed pseudo-element name or regex matchers.
         disallowed: Vec<OptionMatcher>,
     }
 }
+
 impl SelectorPseudoElementDisallowedList {
+    /// Constructs the rule from the primary configuration value.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Self {
         Self {
             disallowed: parse_primary_option_matchers(primary),
         }
     }
 }
-fn scan_double_colon_pseudos(raw: &str) -> Vec<(usize, usize, usize, usize)> {
-    let bytes = raw.as_bytes();
-    let len = bytes.len();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < len {
-        match bytes[i] {
-            b'\\' => {
-                i = (i + 2).min(len);
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-            }
-            b'"' | b'\'' => {
-                let q = bytes[i];
-                i += 1;
-                while i < len && bytes[i] != q {
-                    if bytes[i] == b'\\' {
-                        i += 1;
-                    }
-                    i += 1;
-                }
-                i = (i + 1).min(len);
-            }
-            b'[' => {
-                i += 1;
-                while i < len && bytes[i] != b']' {
-                    if bytes[i] == b'\\' {
-                        i += 1;
-                    }
-                    i += 1;
-                }
-                i = (i + 1).min(len);
-            }
-            b':' if i + 1 < len && bytes[i + 1] == b':' => {
-                let value_start = i;
-                i += 2;
-                let name_start = i;
-                while i < len
-                    && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_'))
-                {
-                    i += 1;
-                }
-                let name_end = i;
-                if name_end > name_start {
-                    out.push((value_start, name_end, name_start, name_end));
-                }
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-    out
+
+/// Formats the diagnostic message for a disallowed pseudo-element selector.
+#[inline]
+#[must_use]
+pub fn reject_msg(value: &str) -> String {
+    format!("Disallowed pseudo-element \"{value}\"")
 }
+
 impl Rule for SelectorPseudoElementDisallowedList {
     fn name(&self) -> &'static str {
         Self::NAME
     }
-    fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
-        let span = rule.selector.span;
-        let raw = ctx.slice(span);
-        if !raw.contains("::") || !is_standard_syntax_rule(ctx.source, rule) {
-            return;
-        }
-        for (value_start, value_end, name_start, name_end) in scan_double_colon_pseudos(raw) {
-            let name = &raw[name_start..name_end];
-            if !options_matches(&self.disallowed, name) {
-                continue;
+
+    fn check_qualified_rule<'a>(&self, rule: &QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
+        for_each_rule_pseudo_element(ctx.source, rule, |span, value, name| {
+            if options_matches(&self.disallowed, name) {
+                ctx.report(self.name(), span, reject_msg(value));
             }
-            ctx.report(
-                self.name(),
-                Span {
-                    start: span.start + value_start as u32,
-                    end: span.start + value_end as u32,
-                },
-                reject_msg(&raw[value_start..value_end]),
-            );
-        }
+        });
     }
 }
 

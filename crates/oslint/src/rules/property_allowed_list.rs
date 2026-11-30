@@ -14,8 +14,8 @@ use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, ident_name, is_standard_syntax_property, options_matches,
-        parse_primary_option_matchers,
+        OptionMatcher, options_matches, parse_primary_option_matchers,
+        standard_declaration_property,
     },
 };
 use oxc_css_parser::ast::Declaration;
@@ -36,6 +36,7 @@ crate::define_stx_lint! {
     /// a { color: red; margin: 0; }
     /// ```
     "property-allowed-list", restriction;
+
     #[derive(Debug, Default, Clone)]
     pub struct PropertyAllowedList {
         /// Matcher patterns for allowed property names.
@@ -66,21 +67,12 @@ impl Rule for PropertyAllowedList {
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let Some(prop) = ident_name(&decl.name) else {
+        let Some((prop, name_span)) = standard_declaration_property(ctx.source, decl) else {
             return;
         };
-        if !is_standard_syntax_property(prop) || prop.contains(".$") {
-            return;
+        if !options_matches(&self.allowed, prop) {
+            ctx.report(self.name(), name_span, rejected_message(prop));
         }
-        let name_span = decl.name.span();
-        let after_name = ctx.source[name_span.end as usize..decl.span.end as usize].trim_start();
-        if after_name.starts_with('+') {
-            return;
-        }
-        if options_matches(&self.allowed, prop) {
-            return;
-        }
-        ctx.report(self.name(), name_span, rejected_message(prop));
     }
 }
 

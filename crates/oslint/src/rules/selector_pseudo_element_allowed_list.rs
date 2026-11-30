@@ -1,33 +1,48 @@
-use oxc_css_parser::{Span, ast::QualifiedRule};
+//! Specify a list of allowed pseudo-element selectors (`selector-pseudo-element-allowed-list`).
+//!
+//! # Checked Constructs
+//!
+//! - Standard qualified rule selectors containing double-colon (`::`)
+//!   pseudo-elements.
+//! - Reports `::` pseudo-element selectors (`::before`, `::selection`,
+//!   `::-webkit-selection`, etc.) whose name does not match any entry in the
+//!   configured allowed list. Single-colon pseudo-classes and non-standard
+//!   interpolated selectors (`::#{$variable}`) are ignored.
 
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, is_standard_syntax_rule, options_matches, parse_primary_option_matchers,
-        selector_pseudos,
+        OptionMatcher, for_each_rule_pseudo_element, options_matches, parse_primary_option_matchers,
     },
 };
-
-fn reject_msg(value: &str) -> String {
-    format!("Disallowed pseudo-element \"{value}\"")
-}
+use oxc_css_parser::ast::QualifiedRule;
 
 crate::define_stx_lint! {
-    /// Allows only listed pseudo-elements in selectors.
+    /// Restricts pseudo-element selectors to a configured allow list.
     ///
-    /// Set to a name or a list of names and `/regex/` patterns, without leading
-    /// colons or arguments. Checks double-colon notation only, with case-sensitive
-    /// literal name matching. Does not fix violations.
+    /// Configure the primary option with a string or array of strings; each
+    /// entry may be a literal name without colons (such as `"before"`) or a
+    /// regex (such as `"/^-(moz|webkit)-/"`). Single-colon pseudo-classes are
+    /// ignored.
     ///
-    /// Example: `a::after {}` is disallowed if only `"before"` is listed.
+    /// With `["before"]`, `::after` is disallowed:
+    ///
+    /// ```css
+    /// a::after { content: ""; }
+    /// ```
     "selector-pseudo-element-allowed-list", restriction;
+
+    #[derive(Debug, Default, Clone)]
     pub struct SelectorPseudoElementAllowedList {
+        /// Allowed pseudo-element name or regex matchers.
         allowed: Vec<OptionMatcher>,
     }
 }
 
 impl SelectorPseudoElementAllowedList {
+    /// Constructs the rule from the primary configuration value.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Self {
         Self {
             allowed: parse_primary_option_matchers(primary),
@@ -35,34 +50,24 @@ impl SelectorPseudoElementAllowedList {
     }
 }
 
+/// Formats the diagnostic message for a disallowed pseudo-element selector.
+#[inline]
+#[must_use]
+pub fn reject_msg(value: &str) -> String {
+    format!("Disallowed pseudo-element \"{value}\"")
+}
+
 impl Rule for SelectorPseudoElementAllowedList {
     fn name(&self) -> &'static str {
         Self::NAME
     }
 
-    fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
-        let span = rule.selector.span;
-        let raw = ctx.slice(span);
-        if !raw.contains("::") || !is_standard_syntax_rule(ctx.source, rule) {
-            return;
-        }
-        for (value_start, value_end, name_start, name_end, is_element) in selector_pseudos(raw) {
-            if !is_element {
-                continue;
+    fn check_qualified_rule<'a>(&self, rule: &QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
+        for_each_rule_pseudo_element(ctx.source, rule, |span, value, name| {
+            if !options_matches(&self.allowed, name) {
+                ctx.report(self.name(), span, reject_msg(value));
             }
-            let name = &raw[name_start..name_end];
-            if options_matches(&self.allowed, name) {
-                continue;
-            }
-            ctx.report(
-                self.name(),
-                Span {
-                    start: span.start + value_start as u32,
-                    end: span.start + value_end as u32,
-                },
-                reject_msg(&raw[value_start..value_end]),
-            );
-        }
+        });
     }
 }
 

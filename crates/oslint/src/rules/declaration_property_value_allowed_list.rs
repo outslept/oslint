@@ -1,8 +1,6 @@
 //! Specifies a list of allowed property and value pairs within declarations
 //! (`declaration-property-value-allowed-list`).
 //!
-
-//!
 //! # Checked Constructs
 //!
 //! 1. **Declaration property and value pairs**: Finds all configured property
@@ -18,7 +16,7 @@ use oxc_css_parser::ast::Declaration;
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{OptionMatcher, decl_value_span, ident_name},
+    utils::{OptionMatcher, check_declaration_property_value, parse_property_matcher_entries},
 };
 
 crate::define_stx_lint! {
@@ -38,6 +36,7 @@ crate::define_stx_lint! {
     /// ```
     "declaration-property-value-allowed-list", restriction,
     short_description = "Specify a list of allowed property and value pairs within declarations";
+
     #[derive(Debug, Default, Clone)]
     pub struct DeclarationPropertyValueAllowedList {
         /// Configured property matchers paired with their allowed value matchers.
@@ -49,23 +48,9 @@ impl DeclarationPropertyValueAllowedList {
     /// Creates a rule instance from the primary configuration option.
     #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
-        let object = primary.as_object()?;
-        let mut entries = Vec::with_capacity(object.len());
-        for (key, value) in object {
-            let mut allowed = Vec::new();
-            match value {
-                serde_json::Value::String(s) => allowed.push(OptionMatcher::parse(s)),
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        let s = item.as_str()?;
-                        allowed.push(OptionMatcher::parse(s));
-                    }
-                }
-                _ => return None,
-            }
-            entries.push((OptionMatcher::parse(key), allowed));
-        }
-        Some(Self { entries })
+        Some(Self {
+            entries: parse_property_matcher_entries(primary)?,
+        })
     }
 }
 
@@ -81,36 +66,12 @@ impl Rule for DeclarationPropertyValueAllowedList {
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let Some(prop) = ident_name(&decl.name) else {
-            return;
-        };
-
-        let mut cached_value = None;
-        let mut matched = false;
-
-        for (key, values) in &self.entries {
-            if !key.is_match(prop) {
-                continue;
-            }
-            matched = true;
-            let (value_span, value) = match cached_value {
-                Some(v) => v,
-                None => {
-                    let Some(span) = decl_value_span(ctx.source, decl) else {
-                        return;
-                    };
-                    let pair = (span, ctx.slice(span));
-                    cached_value = Some(pair);
-                    pair
-                }
-            };
-            let _ = value_span;
-            if values.iter().any(|matcher| matcher.is_match(value)) {
-                return;
-            }
-        }
-
-        if let (true, Some((value_span, value))) = (matched, cached_value) {
+        if let Some((prop, value, value_span)) = check_declaration_property_value(
+            ctx.source,
+            decl,
+            &self.entries,
+            /* is_allowed_list */ true,
+        ) {
             ctx.report(self.name(), value_span, rejected_message(prop, value));
         }
     }

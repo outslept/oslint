@@ -1,106 +1,109 @@
+//! Specify a list of disallowed pseudo-class selectors (`selector-pseudo-class-disallowed-list`).
+//!
+//! # Checked Constructs
+//!
+//! - Standard qualified rule selectors, unknown qualified rules, and `@page`
+//!   at-rule preludes.
+//! - Reports single-colon pseudo-class selectors (`:hover`, `:not(...)`,
+//!   `:-webkit-any(...)`, etc.) whose name matches any entry in the configured
+//!   disallowed list. Double-colon pseudo-elements (`::before`) and
+//!   non-standard/interpolated selectors are ignored.
+
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, at_rule_prelude_span, is_standard_syntax_at_rule, is_standard_syntax_rule,
-        options_matches, parse_primary_option_matchers, selector_pseudos,
+        OptionMatcher, for_each_at_page_pseudo_class, for_each_selector_pseudo_class,
+        is_standard_syntax_rule, options_matches, parse_primary_option_matchers,
     },
 };
-use oxc_css_parser::{
-    Span,
-    ast::{AtRule, QualifiedRule},
-};
-
-fn reject_msg(value: &str) -> String {
-    format!("Disallowed pseudo-class \"{value}\"")
-}
+use oxc_css_parser::ast::{AtRule, QualifiedRule, Stylesheet, UnknownQualifiedRule};
 
 crate::define_stx_lint! {
-    /// Disallows listed pseudo-classes in selectors and `@page` preludes.
+    /// Disallows pseudo-class selectors matching a configured list.
     ///
-    /// Set to a name or a list of names and `/regex/` patterns, without the leading
-    /// colon or any arguments. Literal name matching is case-sensitive.
-    /// Does not fix violations.
+    /// Configure the primary option with a string or array of strings; each
+    /// entry may be a literal name (such as `"hover"`) or a regex (such as
+    /// `"/^nth-/"`). Pseudo-elements (`::before`) are ignored, and `@page`
+    /// pseudo-classes are checked.
     ///
-    /// Example: `a:has(> img) {}` is disallowed by `"has"`.
+    /// With `["hover"]`, `:hover` is reported:
+    ///
+    /// ```css
+    /// a:hover { color: pink; }
+    /// ```
     "selector-pseudo-class-disallowed-list", restriction;
+
+    #[derive(Debug, Default, Clone)]
     pub struct SelectorPseudoClassDisallowedList {
+        /// Disallowed pseudo-class name or regex matchers.
         disallowed: Vec<OptionMatcher>,
     }
 }
 
 impl SelectorPseudoClassDisallowedList {
+    /// Constructs the rule from the primary configuration value.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Self {
         Self {
             disallowed: parse_primary_option_matchers(primary),
         }
     }
+
     fn check<'a>(&self, raw: &'a str, base: u32, ctx: &mut LintContext<'a>) {
-        for (value_start, value_end, name_start, name_end, is_element) in selector_pseudos(raw) {
-            if is_element {
-                continue;
+        for_each_selector_pseudo_class(raw, base, |span, value, name| {
+            if options_matches(&self.disallowed, name) {
+                ctx.report(self.name(), span, reject_msg(value));
             }
-            let name = &raw[name_start..name_end];
-            if !options_matches(&self.disallowed, name) {
-                continue;
-            }
-            ctx.report(
-                self.name(),
-                Span {
-                    start: base + value_start as u32,
-                    end: base + value_end as u32,
-                },
-                reject_msg(&raw[value_start..value_end]),
-            );
-        }
+        });
     }
+}
+
+/// Formats the diagnostic message for a disallowed pseudo-class selector.
+#[inline]
+#[must_use]
+pub fn reject_msg(value: &str) -> String {
+    format!("Disallowed pseudo-class \"{value}\"")
 }
 
 impl Rule for SelectorPseudoClassDisallowedList {
     fn name(&self) -> &'static str {
         Self::NAME
     }
-    fn check_stylesheet<'a>(
-        &self,
-        ast: &'a oxc_css_parser::ast::Stylesheet<'a>,
-        ctx: &mut LintContext<'a>,
-    ) {
-        if !ast.statements.is_empty() {
-            return;
-        }
-        if let Some(brace) = ctx.source.find('{') {
-            let raw = &ctx.source[..brace];
-            self.check(raw, 0, ctx);
+
+    fn check_stylesheet<'a>(&self, ast: &Stylesheet<'a>, ctx: &mut LintContext<'a>) {
+        if ast.statements.is_empty()
+            && let Some(brace) = ctx.source.find('{')
+        {
+            self.check(&ctx.source[..brace], 0, ctx);
         }
     }
-    fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
+
+    fn check_qualified_rule<'a>(&self, rule: &QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
         if !is_standard_syntax_rule(ctx.source, rule) {
             return;
         }
         let span = rule.selector.span;
-        let raw = ctx.slice(span);
+        let raw = &ctx.source[span.start as usize..span.end as usize];
         self.check(raw, span.start, ctx);
     }
+
     fn check_unknown_qualified_rule<'a>(
         &self,
-        rule: &'a oxc_css_parser::ast::UnknownQualifiedRule<'a>,
+        rule: &UnknownQualifiedRule<'a>,
         ctx: &mut LintContext<'a>,
     ) {
         let span = rule.prelude.span;
-        let raw = ctx.slice(span);
+        let raw = &ctx.source[span.start as usize..span.end as usize];
         self.check(raw, span.start, ctx);
     }
-    fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
-        if !at_rule.name.name.eq_ignore_ascii_case("page") {
-            return;
-        }
-        if !is_standard_syntax_at_rule(ctx.source, at_rule) {
-            return;
-        }
-        if let Some(prelude) = at_rule_prelude_span(ctx.source, at_rule) {
-            let raw = ctx.slice(prelude);
-            self.check(raw, prelude.start, ctx);
-        }
+
+    fn check_at_rule<'a>(&self, at_rule: &AtRule<'a>, ctx: &mut LintContext<'a>) {
+        for_each_at_page_pseudo_class(ctx.source, at_rule, |span, value, name| {
+            if options_matches(&self.disallowed, name) {
+                ctx.report(self.name(), span, reject_msg(value));
+            }
+        });
     }
 }
 

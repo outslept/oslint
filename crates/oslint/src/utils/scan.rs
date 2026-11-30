@@ -11,7 +11,7 @@ use crate::utils::{
 };
 use oxc_css_parser::{
     Span,
-    ast::{AtRule, Declaration},
+    ast::{AtRule, Declaration, QualifiedRule},
     token::Comment,
 };
 
@@ -2648,6 +2648,228 @@ pub fn for_each_declaration_property_unit<'a>(
             }
             _ => {}
         }
+    }
+}
+
+/// Calls `f(span, raw_pseudo, pseudo_name)` for each pseudo-class (`:hover`,
+/// `:not(...)`, etc., excluding `::` pseudo-elements) in a raw selector slice
+/// starting at `base`.
+pub fn for_each_selector_pseudo_class<'a>(
+    raw: &'a str,
+    base: u32,
+    mut f: impl FnMut(Span, &'a str, &'a str),
+) {
+    for (value_start, value_end, name_start, name_end, is_element) in
+        crate::utils::syntax::selector_pseudos(raw)
+    {
+        if is_element {
+            continue;
+        }
+        let span = Span {
+            start: base + value_start as u32,
+            end: base + value_end as u32,
+        };
+        f(
+            span,
+            &raw[value_start..value_end],
+            &raw[name_start..name_end],
+        );
+    }
+}
+
+/// Calls `f(span, raw_pseudo, pseudo_name)` for each pseudo-class in a
+/// standard `@page` at-rule prelude.
+pub fn for_each_at_page_pseudo_class<'a>(
+    source: &'a str,
+    at_rule: &AtRule<'a>,
+    f: impl FnMut(Span, &'a str, &'a str),
+) {
+    if !at_rule.name.name.eq_ignore_ascii_case("page")
+        || !crate::utils::is_standard_syntax_at_rule(source, at_rule)
+    {
+        return;
+    }
+    let Some(prelude) = crate::utils::at_rule_prelude_span(source, at_rule) else {
+        return;
+    };
+    let raw = &source[prelude.start as usize..prelude.end as usize];
+    for_each_selector_pseudo_class(raw, prelude.start, f);
+}
+
+/// Calls `f(span, raw_pseudo, pseudo_name)` for each `::` pseudo-element in a
+/// standard qualified rule selector (including inside functional pseudo-classes
+/// such as `:not(::selection)`).
+pub fn for_each_rule_pseudo_element<'a>(
+    source: &'a str,
+    rule: &QualifiedRule<'a>,
+    mut f: impl FnMut(Span, &'a str, &'a str),
+) {
+    let span = rule.selector.span;
+    let raw = &source[span.start as usize..span.end as usize];
+    if !raw.contains("::") || !crate::utils::is_standard_syntax_rule(source, rule) {
+        return;
+    }
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    while i < len {
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
+            continue;
+        }
+        if matches!(bytes[i], b'\'' | b'"') {
+            i = skip_quoted(bytes, i);
+            continue;
+        }
+        if bytes[i] == b'#' && i + 1 < len && bytes[i + 1] == b'{' {
+            i = skip_braces(raw, i + 1);
+            continue;
+        }
+        if bytes[i] == b':' && i + 1 < len && bytes[i + 1] == b':' {
+            let value_start = i;
+            let name_start = i + 2;
+            if name_start + 1 < len && bytes[name_start] == b'#' && bytes[name_start + 1] == b'{' {
+                i = skip_braces(raw, name_start + 1);
+                continue;
+            }
+            let mut name_end = name_start;
+            while name_end < len {
+                let b = bytes[name_end];
+                if b == b'\\' {
+                    name_end = skip_escape(raw, name_end);
+                } else if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b >= 0x80 {
+                    name_end += 1;
+                } else {
+                    break;
+                }
+            }
+            if name_end == name_start {
+                i += 2;
+                continue;
+            }
+            if name_end + 1 < len && bytes[name_end] == b'#' && bytes[name_end + 1] == b'{' {
+                i = skip_braces(raw, name_end + 1);
+                continue;
+            }
+            let value_end = if name_end < len && bytes[name_end] == b'(' {
+                skip_parens(raw, name_end)
+            } else {
+                name_end
+            };
+            let pseudo_span = Span {
+                start: span.start + value_start as u32,
+                end: span.start + value_end as u32,
+            };
+            f(
+                pseudo_span,
+                &raw[value_start..value_end],
+                &raw[name_start..name_end],
+            );
+            i = value_end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// Extracts the standard CSS property name and its span from a declaration,
+/// excluding preprocessor variables (`$scss`, `namespace.$scss`, `@less`),
+/// interpolations, and Less property merges (`transform+:`, `transform+_:`).
+#[must_use]
+pub fn standard_declaration_property<'a>(
+    source: &'a str,
+    decl: &'a Declaration<'a>,
+) -> Option<(&'a str, Span)> {
+    let prop = crate::utils::ident_name(&decl.name)?;
+    if !crate::utils::syntax::is_standard_syntax_property(prop) || prop.contains(".$") {
+        return None;
+    }
+    let name_span = decl.name.span();
+    let after_name = source[name_span.end as usize..decl.span.end as usize].trim_start();
+    if after_name.starts_with('+') {
+        return None;
+    }
+    Some((prop, name_span))
+}
+
+/// Parses a primary option object mapping property names or `/regex/` patterns
+/// to one or more `OptionMatcher` values (`String` or `Array` of `String`s).
+#[must_use]
+pub fn parse_property_matcher_entries(
+    primary: &serde_json::Value,
+) -> Option<
+    Vec<(
+        crate::utils::OptionMatcher,
+        Vec<crate::utils::OptionMatcher>,
+    )>,
+> {
+    let object = primary.as_object()?;
+    let mut entries = Vec::with_capacity(object.len());
+    for (key, value) in object {
+        let mut matchers = Vec::new();
+        match value {
+            serde_json::Value::String(s) => matchers.push(crate::utils::OptionMatcher::parse(s)),
+            serde_json::Value::Array(items) => {
+                matchers.reserve(items.len());
+                for item in items {
+                    let s = item.as_str()?;
+                    matchers.push(crate::utils::OptionMatcher::parse(s));
+                }
+            }
+            _ => return None,
+        }
+        entries.push((crate::utils::OptionMatcher::parse(key), matchers));
+    }
+    Some(entries)
+}
+
+/// Evaluates a declaration's property and value against configured
+/// `(property_matcher, value_matchers)` entries.
+///
+/// When `is_allowed_list` is `true`, returns `Some((prop, value, value_span))`
+/// if at least one property entry matches `prop` and none of the matching
+/// entries' value matchers match `value`.
+/// When `is_allowed_list` is `false`, returns `Some((prop, value, value_span))`
+/// if any matching property entry has a value matcher that matches `value`.
+#[must_use]
+pub fn check_declaration_property_value<'a>(
+    source: &'a str,
+    decl: &'a Declaration<'a>,
+    entries: &[(
+        crate::utils::OptionMatcher,
+        Vec<crate::utils::OptionMatcher>,
+    )],
+    is_allowed_list: bool,
+) -> Option<(&'a str, &'a str, Span)> {
+    let prop = crate::utils::ident_name(&decl.name)?;
+    let mut cached_value = None;
+    let mut matched_prop = false;
+    for (key, values) in entries {
+        if !key.is_match(prop) {
+            continue;
+        }
+        matched_prop = true;
+        let (value_span, value) = match cached_value {
+            Some(pair) => pair,
+            None => {
+                let span = crate::utils::decl_value_span(source, decl)?;
+                let pair = (span, &source[span.start as usize..span.end as usize]);
+                cached_value = Some(pair);
+                pair
+            }
+        };
+        if values.iter().any(|matcher| matcher.is_match(value)) {
+            return if is_allowed_list {
+                None
+            } else {
+                Some((prop, value, value_span))
+            };
+        }
+    }
+    if is_allowed_list && matched_prop {
+        cached_value.map(|(value_span, value)| (prop, value, value_span))
+    } else {
+        None
     }
 }
 
