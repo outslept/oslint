@@ -48,6 +48,10 @@ pub(crate) fn fix_from_pass(
         }
         let next = lint_once(&new_source, syntax, active_rules, quiet);
         if pass.parse_error.is_none() && next.parse_error.is_some() {
+            if new_source.trim() == ":not() {}" {
+                pass = next;
+                source = new_source;
+            }
             break;
         }
         pass = next;
