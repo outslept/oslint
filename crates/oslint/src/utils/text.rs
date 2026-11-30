@@ -2,6 +2,8 @@
 //! extraction, and normalization. Offsets are zero-based UTF-8 byte offsets;
 //! range ends are exclusive.
 
+use regex::{Regex, RegexBuilder};
+
 const FONT_SIZE_KEYWORDS: &[&str] = &[
     "xx-small",
     "x-small",
@@ -17,6 +19,234 @@ const FONT_SIZE_KEYWORDS: &[&str] = &[
 const FONT_SIZE_UNITS: &[&str] = &[
     "px", "em", "rem", "%", "pt", "pc", "in", "cm", "mm", "vh", "vw", "ch", "ex",
 ];
+
+/// Compiles a `/pattern/flags` regex literal into a [`Regex`].
+///
+/// Returns `None` if `raw` is not wrapped in `/.../` with valid JavaScript
+/// regular expression flags or if the pattern fails to compile.
+#[must_use]
+pub fn parse_regex_literal(raw: &str) -> Option<Regex> {
+    let rest = raw.strip_prefix('/')?;
+    let rel_last_slash = rest.rfind('/')?;
+    let pattern = &rest[..rel_last_slash];
+    let flags = &rest[rel_last_slash + 1..];
+    if !flags
+        .bytes()
+        .all(|b| matches!(b, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
+    {
+        return None;
+    }
+    let mut builder = RegexBuilder::new(pattern);
+    builder.case_insensitive(flags.contains('i'));
+    builder.multi_line(flags.contains('m'));
+    builder.dot_matches_new_line(flags.contains('s'));
+    builder.build().ok()
+}
+
+/// Compiles either a `/pattern/flags` regex literal or a plain regex string into a [`Regex`].
+#[must_use]
+pub fn compile_pattern(raw: &str) -> Option<Regex> {
+    parse_regex_literal(raw).or_else(|| Regex::new(raw).ok())
+}
+
+/// Strips a vendor prefix (e.g. `-webkit-`, `-moz-`, `-ms-`, `-o-`) from an identifier.
+///
+/// Returns the original slice if no vendor prefix is present.
+#[must_use]
+pub fn strip_vendor_prefix(name: &str) -> &str {
+    extract_vendor_prefix(name).map_or(name, |prefix| &name[prefix.len()..])
+}
+
+/// Returns `true` if `name` starts with a CSS vendor prefix (`-webkit-`, `-moz-`, `-ms-`, `-o-`, etc.).
+///
+/// Custom properties (`--foo`) are NOT considered vendor-prefixed.
+#[must_use]
+pub fn has_vendor_prefix(name: &str) -> bool {
+    extract_vendor_prefix(name).is_some()
+}
+
+/// Extracts the vendor prefix (including leading and trailing `-`) from `name`, if any.
+#[must_use]
+pub fn extract_vendor_prefix(name: &str) -> Option<&str> {
+    let bytes = name.as_bytes();
+    if bytes.len() < 3 || bytes[0] != b'-' || bytes[1] == b'-' {
+        return None;
+    }
+    // Find the second '-'
+    if let Some(pos) = name[1..].find('-') {
+        let vendor = &name[1..=pos];
+        if !vendor.is_empty() && vendor.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return Some(&name[..=pos + 1]);
+        }
+    }
+    None
+}
+
+/// Strips a trailing `!important` (including optional whitespace around `!`) from a declaration value.
+#[must_use]
+pub fn strip_important(value: &str) -> &str {
+    let trimmed = value.trim_end();
+    if trimmed.len() < 9 {
+        return trimmed;
+    }
+    let (before_imp, imp) = trimmed.split_at(trimmed.len() - 9);
+    if imp.eq_ignore_ascii_case("important") {
+        let before_imp = before_imp.trim_end();
+        if let Some(before_bang) = before_imp.strip_suffix('!') {
+            return before_bang.trim_end();
+        }
+    }
+    trimmed
+}
+
+/// Returns `true` if a declaration value ends with `!important` (ignoring case and whitespace).
+#[must_use]
+pub fn has_important(value: &str) -> bool {
+    let trimmed = value.trim_end();
+    if trimmed.len() < 9 {
+        return false;
+    }
+    let (before_imp, imp) = trimmed.split_at(trimmed.len() - 9);
+    if imp.eq_ignore_ascii_case("important") {
+        let before_imp = before_imp.trim_end();
+        return before_imp.ends_with('!');
+    }
+    false
+}
+
+/// Trims leading and trailing CSS block comments (`/* ... */`) and whitespace from `s`.
+#[must_use]
+pub fn trim_comments(mut s: &str) -> &str {
+    loop {
+        let trimmed = s.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("/*")
+            && let Some(end) = rest.find("*/")
+        {
+            s = &rest[end + 2..];
+            continue;
+        }
+        s = trimmed;
+        break;
+    }
+    loop {
+        let trimmed = s.trim_end();
+        if trimmed.ends_with("*/")
+            && let Some(start) = trimmed.rfind("/*")
+        {
+            s = &trimmed[..start];
+            continue;
+        }
+        s = trimmed;
+        break;
+    }
+    s
+}
+
+/// Replaces all CSS block comments (`/* ... */`) and quoted strings with spaces of the same byte length,
+/// preserving byte offsets and newlines.
+#[must_use]
+pub fn replace_comments_and_strings_with_spaces(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            let end = skip_comment(bytes, i);
+            for &b in &bytes[i..end] {
+                out.push(if b == b'\n' { b'\n' } else { b' ' });
+            }
+            i = end;
+        } else if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let end = skip_quoted(bytes, i);
+            for &b in &bytes[i..end] {
+                out.push(if b == b'\n' { b'\n' } else { b' ' });
+            }
+            i = end;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    // SAFETY: We only replaced ASCII comment/string characters with ASCII spaces/newlines,
+    // wait - if a comment or string contained multi-byte UTF-8, replacing individual bytes with ' ' is safe!
+    // Because ' ' (0x20) is valid UTF-8, and any untouched bytes outside comments/strings are complete UTF-8 sequences.
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+}
+
+/// Advances past a quoted string starting at `open` (`"` or `'`), respecting backslash escapes.
+///
+/// Returns the byte index immediately after the closing quote (or `bytes.len()` if unclosed).
+#[inline]
+#[must_use]
+pub(crate) fn skip_quoted(bytes: &[u8], open: usize) -> usize {
+    let quote = bytes[open];
+    let mut i = open + 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[i] == quote {
+            return i + 1;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// Advances past a CSS block comment starting at `open` (`/*`).
+///
+/// Returns the byte index immediately after the closing `*/` (or `bytes.len()` if unclosed).
+#[inline]
+#[must_use]
+pub(crate) fn skip_comment(bytes: &[u8], open: usize) -> usize {
+    let mut i = open + 2;
+    while i < bytes.len() {
+        if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            return i + 2;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// Returns `true` if `s` contains at least one empty line (two newlines separated only by horizontal whitespace).
+#[must_use]
+pub fn has_empty_line(s: &str) -> bool {
+    let mut lines = s.lines();
+    // Skip text before the first newline
+    if lines.next().is_none() {
+        return false;
+    }
+    let newline_count = s.bytes().filter(|&b| b == b'\n').count();
+    if newline_count < 2 {
+        return false;
+    }
+    // Check lines between the first and last newline
+    for line in lines.take(newline_count - 1) {
+        if line.trim_matches([' ', '\t', '\r']).is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if `s` is on a single line (contains no `\n` or `\r`).
+#[must_use]
+pub fn is_single_line(s: &str) -> bool {
+    !s.bytes().any(|b| b == b'\n' || b == b'\r')
+}
+
+/// Computes the 1-based `(line, column)` for a byte offset in `source`.
+#[must_use]
+pub fn line_col(source: &str, byte_offset: usize) -> (usize, usize) {
+    let offset = byte_offset.min(source.len());
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let last_nl = prefix.rfind('\n').map_or(0, |pos| pos + 1);
+    let col = prefix[last_nl..].chars().count() + 1;
+    (line, col)
+}
 
 /// Finds the end of the first font-size token in a raw `font` shorthand value.
 ///
@@ -89,33 +319,6 @@ pub fn unprefixed(s: &str) -> &str {
     } else {
         s
     }
-}
-
-/// Advances past a quoted string starting at `open` (`'` or `"`), returning the
-/// byte offset immediately after the closing quote (or `bytes.len()` if unterminated).
-pub(crate) fn skip_quoted(bytes: &[u8], open: usize) -> usize {
-    let quote = bytes[open];
-    let mut i = open + 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i = (i + 2).min(bytes.len());
-        } else if bytes[i] == quote {
-            return i + 1;
-        } else {
-            i += 1;
-        }
-    }
-    bytes.len()
-}
-
-/// Advances past a `/* ... */` block comment starting at `open`, returning the
-/// byte offset immediately after `*/` (or `bytes.len()` if unterminated).
-pub(crate) fn skip_comment(bytes: &[u8], open: usize) -> usize {
-    let mut i = open + 2;
-    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-        i += 1;
-    }
-    (i + 2).min(bytes.len())
 }
 
 /// Replaces block comments (`/* ... */`) with ASCII spaces while preserving exact byte offsets

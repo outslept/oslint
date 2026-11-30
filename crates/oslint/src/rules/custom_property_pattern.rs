@@ -16,11 +16,16 @@
 
 use oxc_css_parser::Span;
 use oxc_css_parser::ast::Stylesheet;
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::context::LintContext;
 use crate::rules::Rule;
+use crate::utils::scan::{
+    CustomPropertyStmt, ValNode, for_each_declaration_and_at_property, parse_value_nodes,
+};
+use crate::utils::syntax::is_standard_syntax_property;
+use crate::utils::text::compile_pattern;
 
 crate::define_stx_lint! {
     /// Require custom property names to match a regular expression.
@@ -60,339 +65,12 @@ impl CustomPropertyPattern {
     #[inline]
     #[must_use]
     fn check_prop(&self, property: &str) -> bool {
-        if !property.starts_with("--") {
-            return true;
-        }
-        if !is_standard_syntax_property(property) {
+        if !property.starts_with("--") || !is_standard_syntax_property(property) {
             return true;
         }
         self.regex.is_match(&property[2..])
     }
-}
 
-/// Compiles a raw pattern string or `/pattern/flags` literal into a [`Regex`].
-#[must_use]
-fn compile_pattern(raw: &str) -> Option<Regex> {
-    if let Some(rest) = raw.strip_prefix('/')
-        && let Some(rel_last_slash) = rest.rfind('/')
-    {
-        let pattern = &rest[..rel_last_slash];
-        let flags = &rest[rel_last_slash + 1..];
-        if flags
-            .bytes()
-            .all(|b| matches!(b, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
-        {
-            let mut builder = RegexBuilder::new(pattern);
-            builder.case_insensitive(flags.contains('i'));
-            builder.multi_line(flags.contains('m'));
-            builder.dot_matches_new_line(flags.contains('s'));
-            return builder.build().ok();
-        }
-    }
-    Regex::new(raw).ok()
-}
-
-/// Formats the diagnostic message when a custom property does not match `pattern`.
-#[must_use]
-pub fn expected_message(property: &str, pattern: &str) -> String {
-    format!("Expected \"{property}\" to match pattern \"{pattern}\"")
-}
-
-/// Mirrors Stylelint's `isStandardSyntaxProperty`.
-#[inline]
-#[must_use]
-fn is_standard_syntax_property(prop: &str) -> bool {
-    !prop.starts_with('$')
-        && !prop.starts_with('@')
-        && !prop.ends_with('+')
-        && !prop.ends_with("+_")
-        && !prop.contains("#{")
-        && !prop.contains("@{")
-        && !prop.contains("$(")
-        && !prop.contains("${")
-}
-
-/// Fast, zero-allocation check for `/var\(/i` (`mayIncludeRegexes.varFunction`).
-#[inline]
-#[must_use]
-fn contains_var_function(s: &str) -> bool {
-    s.as_bytes()
-        .windows(4)
-        .any(|w| w.eq_ignore_ascii_case(b"var("))
-}
-
-/// Advances past a backslash escape sequence in `s` starting at byte index `i`,
-/// respecting UTF-8 character boundaries.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, i: usize) -> usize {
-    if i + 1 >= s.len() {
-        s.len()
-    } else {
-        i + 1 + s[i + 1..].chars().next().map_or(1, char::len_utf8)
-    }
-}
-
-/// Trims leading and trailing ASCII whitespace and `/* ... */` block comments from `s`.
-#[must_use]
-fn trim_whitespace_and_comments(mut s: &str) -> &str {
-    loop {
-        s = s.trim_start();
-        if let Some(rest) = s.strip_prefix("/*") {
-            if let Some(end) = rest.find("*/") {
-                s = &rest[end + 2..];
-                continue;
-            }
-            return "";
-        }
-        break;
-    }
-    loop {
-        s = s.trim_end();
-        if s.ends_with("*/")
-            && let Some(start) = s.rfind("/*")
-        {
-            s = &s[..start];
-            continue;
-        }
-        break;
-    }
-    s
-}
-
-/// A parsed declaration value node modeled after `postcss-value-parser`.
-#[derive(Debug)]
-enum ValNode<'a> {
-    /// A word token and its byte offset relative to the start of the value.
-    Word { value: &'a str, offset: usize },
-    /// A divider token (`,`, `/`, or `:`).
-    Div,
-    /// A function call or parenthesized group and its child nodes.
-    Function {
-        name: &'a str,
-        args: Vec<ValNode<'a>>,
-    },
-}
-
-/// Advances from an opening `(` at `i` to the byte index immediately following
-/// its matching `)` (or `s.len()` if unclosed), skipping escapes, strings, and comments.
-#[must_use]
-fn skip_parens(s: &str, mut i: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut depth = 0usize;
-
-    while i < len {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b'(' {
-            depth += 1;
-        } else if b == b')' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                i += 1;
-                break;
-            }
-        }
-        i += 1;
-    }
-
-    i.min(len)
-}
-
-/// Advances from an opening `{` at `i` (such as `#{...}` or `@{...}`) to the byte
-/// index immediately following its matching `}`, respecting UTF-8 escapes and strings.
-#[must_use]
-fn skip_braces(s: &str, mut i: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut depth = 0usize;
-
-    while i < len {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'{' {
-            depth += 1;
-        } else if b == b'}' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                i += 1;
-                break;
-            }
-        }
-        i += 1;
-    }
-
-    i.min(len)
-}
-
-/// Parses a CSS value string into a tree of [`ValNode`]s with byte offsets relative to `base_offset`.
-#[must_use]
-fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-    let mut nodes = Vec::new();
-
-    while i < len {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if b == b',' || b == b'/' || b == b':' {
-            nodes.push(ValNode::Div);
-            i += 1;
-            continue;
-        }
-        if b == b'(' {
-            let open_paren = i;
-            let close_paren = skip_parens(s, open_paren);
-            let inner_end = if close_paren > open_paren + 1 && bytes[close_paren - 1] == b')' {
-                close_paren - 1
-            } else {
-                close_paren
-            };
-            let args =
-                parse_value_nodes(&s[open_paren + 1..inner_end], base_offset + open_paren + 1);
-            nodes.push(ValNode::Function { name: "", args });
-            i = close_paren;
-            continue;
-        }
-        if b == b')' {
-            i += 1;
-            continue;
-        }
-
-        let start = i;
-        while i < len {
-            let c = bytes[i];
-            if c == b'\\' {
-                i = skip_escape(s, i);
-                continue;
-            }
-            if c == b'{' && i > start && (bytes[i - 1] == b'#' || bytes[i - 1] == b'@') {
-                i = skip_braces(s, i);
-                continue;
-            }
-            if c.is_ascii_whitespace()
-                || c == b','
-                || c == b'/'
-                || c == b':'
-                || c == b'('
-                || c == b')'
-                || c == b'"'
-                || c == b'\''
-            {
-                break;
-            }
-            i += 1;
-        }
-
-        if i < len && bytes[i] == b'(' {
-            let func_name = &s[start..i];
-            let open_paren = i;
-            let close_paren = skip_parens(s, open_paren);
-            let inner_end = if close_paren > open_paren + 1 && bytes[close_paren - 1] == b')' {
-                close_paren - 1
-            } else {
-                close_paren
-            };
-            let args =
-                parse_value_nodes(&s[open_paren + 1..inner_end], base_offset + open_paren + 1);
-            nodes.push(ValNode::Function {
-                name: func_name,
-                args,
-            });
-            i = close_paren;
-        } else if i > start {
-            nodes.push(ValNode::Word {
-                value: &s[start..i],
-                offset: base_offset + start,
-            });
-        }
-    }
-
-    nodes
-}
-
-/// Recorded `@property` prelude slice and its starting byte offset in the stylesheet.
-struct AtPropertyRecord<'a> {
-    params: &'a str,
-    params_start: usize,
-}
-
-impl CustomPropertyPattern {
     /// Recursively walks a parsed value node tree and checks the first argument of `var(...)` calls.
     fn walk_value_node<'a>(
         &self,
@@ -420,177 +98,66 @@ impl CustomPropertyPattern {
     }
 }
 
+/// Formats the diagnostic message when a custom property does not match `pattern`.
+#[must_use]
+pub fn expected_message(property: &str, pattern: &str) -> String {
+    format!("Expected \"{property}\" to match pattern \"{pattern}\"")
+}
+
+/// Fast, zero-allocation check for `/var\(/i` (`mayIncludeRegexes.varFunction`).
+#[inline]
+#[must_use]
+fn contains_var_function(s: &str) -> bool {
+    s.as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"var("))
+}
+
 impl Rule for CustomPropertyPattern {
     fn name(&self) -> &'static str {
         Self::NAME
     }
 
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        let source = ctx.source;
-        let bytes = source.as_bytes();
-        let len = bytes.len();
+        let mut at_properties: Vec<(&'a str, usize)> = Vec::new();
 
-        let mut at_properties: Vec<AtPropertyRecord<'a>> = Vec::new();
-        let mut block_depth = 0usize;
-        let mut i = 0;
-
-        while i < len {
-            let b = bytes[i];
-            if b.is_ascii_whitespace() {
-                i += 1;
-                continue;
+        for_each_declaration_and_at_property(ctx.source, |stmt| match stmt {
+            CustomPropertyStmt::AtProperty {
+                params,
+                params_start,
+            } => {
+                at_properties.push((params, params_start));
             }
-            if b == b'}' {
-                block_depth = block_depth.saturating_sub(1);
-                i += 1;
-                continue;
-            }
-            // Block comment `/* ... */`
-            if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-                continue;
-            }
-            // Single-line comment `// ...` (SCSS / Less)
-            if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-
-            let stmt_start = i;
-            let mut paren_depth = 0usize;
-            let mut first_colon: Option<usize> = None;
-
-            while i < len {
-                let c = bytes[i];
-                if c == b'\\' {
-                    i = skip_escape(source, i);
-                    continue;
-                }
-                if c == b'"' || c == b'\'' {
-                    let quote = c;
-                    i += 1;
-                    while i < len {
-                        if bytes[i] == b'\\' {
-                            i = skip_escape(source, i);
-                            continue;
-                        }
-                        if bytes[i] == quote {
-                            i += 1;
-                            break;
-                        }
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                    i += 2;
-                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        i += 1;
-                    }
-                    i = (i + 2).min(len);
-                    continue;
-                }
-                if c == b'/'
-                    && i + 1 < len
-                    && bytes[i + 1] == b'/'
-                    && paren_depth == 0
-                    && (i == 0 || bytes[i - 1] != b':')
-                {
-                    while i < len && bytes[i] != b'\n' {
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'{' && i > stmt_start && (bytes[i - 1] == b'#' || bytes[i - 1] == b'@') {
-                    i = skip_braces(source, i);
-                    continue;
-                }
-                if c == b'(' {
-                    paren_depth += 1;
-                } else if c == b')' {
-                    paren_depth = paren_depth.saturating_sub(1);
-                } else if paren_depth == 0 {
-                    if c == b':' && first_colon.is_none() {
-                        first_colon = Some(i);
-                    } else if c == b'{' || c == b';' || c == b'}' {
-                        break;
+            CustomPropertyStmt::Declaration {
+                prop,
+                prop_start,
+                value,
+                value_start,
+            } => {
+                if contains_var_function(value) {
+                    for node in &parse_value_nodes(value, 0) {
+                        self.walk_value_node(node, value_start, ctx);
                     }
                 }
-                i += 1;
-            }
-
-            let stmt_slice = &source[stmt_start..i];
-            if let Some(rest) = stmt_slice.strip_prefix('@') {
-                let name_len = rest
-                    .bytes()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_')
-                    .count();
-                let at_name = &rest[..name_len];
-                if at_name.eq_ignore_ascii_case("property") {
-                    let raw_params = &rest[name_len..];
-                    let trimmed_start = raw_params.len() - raw_params.trim_start().len();
-                    let params_trimmed = raw_params.trim();
-                    let params_abs_start = stmt_start + 1 + name_len + trimmed_start;
-                    at_properties.push(AtPropertyRecord {
-                        params: params_trimmed,
-                        params_start: params_abs_start,
-                    });
+                if !self.check_prop(prop) {
+                    let start = prop_start as u32;
+                    let end = start + prop.len() as u32;
+                    ctx.report(
+                        self.name(),
+                        Span { start, end },
+                        expected_message(prop, &self.raw_pattern),
+                    );
                 }
             }
-
-            if i < len && bytes[i] == b'{' {
-                block_depth += 1;
-                i += 1;
-            } else {
-                if block_depth > 0
-                    && !stmt_slice.starts_with('@')
-                    && let Some(colon_pos) = first_colon
-                {
-                    let prop_raw = &source[stmt_start..colon_pos];
-                    let prop = trim_whitespace_and_comments(prop_raw);
-                    let raw_val = &source[colon_pos + 1..i];
-                    let val_trimmed_start = raw_val.len() - raw_val.trim_start().len();
-                    let val_trimmed = raw_val.trim();
-                    let val_start = colon_pos + 1 + val_trimmed_start;
-
-                    if contains_var_function(val_trimmed) {
-                        let nodes = parse_value_nodes(val_trimmed, 0);
-                        for node in &nodes {
-                            self.walk_value_node(node, val_start, ctx);
-                        }
-                    }
-
-                    if !self.check_prop(prop) {
-                        let prop_offset = prop.as_ptr() as usize - source.as_ptr() as usize;
-                        let start = prop_offset as u32;
-                        let end = start + prop.len() as u32;
-                        ctx.report(
-                            self.name(),
-                            Span { start, end },
-                            expected_message(prop, &self.raw_pattern),
-                        );
-                    }
-                }
-                if i < len && bytes[i] == b';' {
-                    i += 1;
-                }
-            }
-        }
+        });
 
         // Stylelint runs `root.walkAtRules(atRuleRegexes.propertyName, ...)` after `root.walkDecls`.
-        for at_prop in at_properties {
-            for node in parse_value_nodes(at_prop.params, 0) {
+        for (params, params_start) in at_properties {
+            for node in parse_value_nodes(params, 0) {
                 if let ValNode::Word { value, offset } = node
                     && !self.check_prop(value)
                 {
-                    let start = (at_prop.params_start + offset) as u32;
+                    let start = (params_start + offset) as u32;
                     let end = start + value.len() as u32;
                     ctx.report(
                         self.name(),

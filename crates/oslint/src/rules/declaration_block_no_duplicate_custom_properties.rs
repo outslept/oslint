@@ -15,11 +15,14 @@ use std::collections::HashSet;
 
 use oxc_css_parser::Span;
 use oxc_css_parser::ast::Stylesheet;
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::context::LintContext;
 use crate::rules::Rule;
+use crate::utils::scan::{scan_statement_head, skip_braces};
+use crate::utils::syntax::{is_custom_property, is_standard_syntax_property};
+use crate::utils::text::{parse_regex_literal, skip_comment, trim_comments};
 
 /// Matcher for the `ignoreProperties` secondary option.
 #[derive(Debug)]
@@ -33,24 +36,8 @@ enum IgnoreMatcher {
 impl IgnoreMatcher {
     /// Parses a string or `/pattern/flags` literal into an [`IgnoreMatcher`].
     #[must_use]
-    fn from_str(s: &str) -> Option<Self> {
-        if let Some(rest) = s.strip_prefix('/')
-            && let Some(rel_last_slash) = rest.rfind('/')
-        {
-            let pattern = &rest[..rel_last_slash];
-            let flags = &rest[rel_last_slash + 1..];
-            if flags
-                .bytes()
-                .all(|b| matches!(b, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
-            {
-                let mut builder = RegexBuilder::new(pattern);
-                builder.case_insensitive(flags.contains('i'));
-                builder.multi_line(flags.contains('m'));
-                builder.dot_matches_new_line(flags.contains('s'));
-                return builder.build().ok().map(Self::Regex);
-            }
-        }
-        Some(Self::Exact(s.to_string()))
+    fn from_str(s: &str) -> Self {
+        parse_regex_literal(s).map_or_else(|| Self::Exact(s.to_string()), Self::Regex)
     }
 
     /// Returns `true` if `prop` matches this ignore pattern.
@@ -95,17 +82,11 @@ impl DeclarationBlockNoDuplicateCustomProperties {
         {
             match ig {
                 Value::String(s) => {
-                    if let Some(m) = IgnoreMatcher::from_str(s) {
-                        ignore_properties.push(m);
-                    }
+                    ignore_properties.push(IgnoreMatcher::from_str(s));
                 }
                 Value::Array(arr) => {
-                    for item in arr {
-                        if let Some(s) = item.as_str()
-                            && let Some(m) = IgnoreMatcher::from_str(s)
-                        {
-                            ignore_properties.push(m);
-                        }
+                    for s in arr.iter().filter_map(Value::as_str) {
+                        ignore_properties.push(IgnoreMatcher::from_str(s));
                     }
                 }
                 _ => {}
@@ -134,10 +115,7 @@ impl DeclarationBlockNoDuplicateCustomProperties {
         if !block.decls.is_empty() {
             seen.clear();
             for &prop in &block.decls {
-                if !is_standard_syntax_property(prop) {
-                    continue;
-                }
-                if !prop.starts_with("--") || prop.len() <= 2 {
+                if !is_standard_syntax_property(prop) || !is_custom_property(prop) {
                     continue;
                 }
                 if self.is_ignored(prop) {
@@ -150,7 +128,6 @@ impl DeclarationBlockNoDuplicateCustomProperties {
                 }
             }
         }
-
         for &child_idx in &block.children {
             self.check_block(child_idx, blocks, source, seen, ctx);
         }
@@ -161,112 +138,6 @@ impl DeclarationBlockNoDuplicateCustomProperties {
 #[must_use]
 pub fn rejected_message(property: &str) -> String {
     format!("Duplicate custom property \"{property}\"")
-}
-
-/// Mirrors Stylelint's `isStandardSyntaxProperty`.
-#[inline]
-#[must_use]
-fn is_standard_syntax_property(prop: &str) -> bool {
-    !prop.starts_with('$')
-        && !prop.starts_with('@')
-        && !prop.ends_with('+')
-        && !prop.ends_with("+_")
-        && !prop.contains("#{")
-        && !prop.contains("@{")
-        && !prop.contains("$(")
-        && !prop.contains("${")
-}
-
-/// Advances past a backslash escape sequence in `s` starting at byte index `i`,
-/// respecting UTF-8 character boundaries.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, i: usize) -> usize {
-    if i + 1 >= s.len() {
-        s.len()
-    } else {
-        i + 1 + s[i + 1..].chars().next().map_or(1, char::len_utf8)
-    }
-}
-
-/// Trims leading and trailing ASCII whitespace and `/* ... */` block comments from `s`.
-#[must_use]
-fn trim_whitespace_and_comments(mut s: &str) -> &str {
-    loop {
-        s = s.trim_start();
-        if let Some(rest) = s.strip_prefix("/*") {
-            if let Some(end) = rest.find("*/") {
-                s = &rest[end + 2..];
-                continue;
-            }
-            return "";
-        }
-        break;
-    }
-    loop {
-        s = s.trim_end();
-        if s.ends_with("*/")
-            && let Some(start) = s.rfind("/*")
-        {
-            s = &s[..start];
-            continue;
-        }
-        break;
-    }
-    s
-}
-
-/// Advances from an opening `{` at `i` to the byte index immediately following
-/// its matching `}`, skipping escapes, strings, and comments.
-#[must_use]
-fn skip_braces(s: &str, mut i: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut depth = 0usize;
-
-    while i < len {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b'{' {
-            depth += 1;
-        } else if b == b'}' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                i += 1;
-                break;
-            }
-        }
-        i += 1;
-    }
-
-    i.min(len)
 }
 
 /// Represents a declaration block and its nested child blocks.
@@ -287,7 +158,6 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
         let source = ctx.source;
         let bytes = source.as_bytes();
         let len = bytes.len();
-
         let mut blocks: Vec<BlockNode<'a>> = vec![BlockNode::default()];
         let mut stack: Vec<usize> = vec![0];
         let mut i = 0;
@@ -317,11 +187,7 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
             }
             // Block comment `/* ... */`
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
+                i = skip_comment(bytes, i);
                 continue;
             }
             // Single-line comment `// ...` (SCSS / Less)
@@ -334,73 +200,14 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
             }
 
             let stmt_start = i;
-            let mut paren_depth = 0usize;
-            let mut first_colon: Option<usize> = None;
-
-            while i < len {
-                let c = bytes[i];
-                if c == b'\\' {
-                    i = skip_escape(source, i);
-                    continue;
-                }
-                if c == b'"' || c == b'\'' {
-                    let quote = c;
-                    i += 1;
-                    while i < len {
-                        if bytes[i] == b'\\' {
-                            i = skip_escape(source, i);
-                            continue;
-                        }
-                        if bytes[i] == quote {
-                            i += 1;
-                            break;
-                        }
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                    i += 2;
-                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        i += 1;
-                    }
-                    i = (i + 2).min(len);
-                    continue;
-                }
-                if c == b'/'
-                    && i + 1 < len
-                    && bytes[i + 1] == b'/'
-                    && paren_depth == 0
-                    && (i == 0 || bytes[i - 1] != b':')
-                {
-                    while i < len && bytes[i] != b'\n' {
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'{' && i > stmt_start && (bytes[i - 1] == b'#' || bytes[i - 1] == b'@') {
-                    i = skip_braces(source, i);
-                    continue;
-                }
-                if c == b'(' {
-                    paren_depth += 1;
-                } else if c == b')' {
-                    paren_depth = paren_depth.saturating_sub(1);
-                } else if paren_depth == 0 {
-                    if c == b':' && first_colon.is_none() {
-                        first_colon = Some(i);
-                    } else if c == b'{' || c == b';' || c == b'}' {
-                        break;
-                    }
-                }
-                i += 1;
-            }
+            let (end, first_colon) = scan_statement_head(source, stmt_start);
+            i = end;
 
             if i < len && bytes[i] == b'{' {
                 // Check if this is a custom property declaration with a block value (`--foo: { ... };`)
                 if let Some(colon_pos) = first_colon {
-                    let prop = trim_whitespace_and_comments(&source[stmt_start..colon_pos]);
-                    let after_colon = trim_whitespace_and_comments(&source[colon_pos + 1..i]);
+                    let prop = trim_comments(&source[stmt_start..colon_pos]);
+                    let after_colon = trim_comments(&source[colon_pos + 1..i]);
                     if prop.starts_with("--")
                         && !prop.contains(char::is_whitespace)
                         && after_colon.is_empty()
@@ -418,7 +225,6 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
                         continue;
                     }
                 }
-
                 let new_idx = blocks.len();
                 blocks.push(BlockNode::default());
                 if let Some(&parent_idx) = stack.last() {
@@ -427,11 +233,11 @@ impl Rule for DeclarationBlockNoDuplicateCustomProperties {
                 stack.push(new_idx);
                 i += 1;
             } else {
-                let stmt_slice = trim_whitespace_and_comments(&source[stmt_start..i]);
+                let stmt_slice = trim_comments(&source[stmt_start..i]);
                 if !stmt_slice.starts_with('@')
                     && let Some(colon_pos) = first_colon
                 {
-                    let prop = trim_whitespace_and_comments(&source[stmt_start..colon_pos]);
+                    let prop = trim_comments(&source[stmt_start..colon_pos]);
                     if let Some(&current_idx) = stack.last() {
                         blocks[current_idx].decls.push(prop);
                     }

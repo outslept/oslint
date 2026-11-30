@@ -14,11 +14,15 @@
 
 use oxc_css_parser::Span;
 use oxc_css_parser::ast::Stylesheet;
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::context::{Fix, LintContext};
 use crate::rules::Rule;
+use crate::utils::reference::NAMED_COLORS_KEYWORDS;
+use crate::utils::scan::{scan_statement_head, skip_parens};
+use crate::utils::syntax::is_standard_syntax_property;
+use crate::utils::text::{parse_regex_literal, skip_comment, skip_quoted, strip_vendor_prefix};
 
 /// Matcher for the `ignoreProperties` secondary option.
 #[derive(Debug)]
@@ -32,24 +36,8 @@ enum IgnoreMatcher {
 impl IgnoreMatcher {
     /// Parses a string or `/pattern/flags` literal into an [`IgnoreMatcher`].
     #[must_use]
-    fn from_str(s: &str) -> Option<Self> {
-        if let Some(rest) = s.strip_prefix('/')
-            && let Some(rel_last_slash) = rest.rfind('/')
-        {
-            let pattern = &rest[..rel_last_slash];
-            let flags = &rest[rel_last_slash + 1..];
-            if flags
-                .bytes()
-                .all(|b| matches!(b, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
-            {
-                let mut builder = RegexBuilder::new(pattern);
-                builder.case_insensitive(flags.contains('i'));
-                builder.multi_line(flags.contains('m'));
-                builder.dot_matches_new_line(flags.contains('s'));
-                return builder.build().ok().map(Self::Regex);
-            }
-        }
-        Some(Self::Exact(s.to_string()))
+    fn from_str(s: &str) -> Self {
+        parse_regex_literal(s).map_or_else(|| Self::Exact(s.to_string()), Self::Regex)
     }
 
     /// Returns `true` if `prop` matches this ignore pattern.
@@ -125,17 +113,11 @@ impl DeclarationBlockNoDuplicateProperties {
             if let Some(ig) = sec.get("ignoreProperties") {
                 match ig {
                     Value::String(s) => {
-                        if let Some(m) = IgnoreMatcher::from_str(s) {
-                            rule.ignore_properties.push(m);
-                        }
+                        rule.ignore_properties.push(IgnoreMatcher::from_str(s));
                     }
                     Value::Array(arr) => {
-                        for item in arr {
-                            if let Some(s) = item.as_str()
-                                && let Some(m) = IgnoreMatcher::from_str(s)
-                            {
-                                rule.ignore_properties.push(m);
-                            }
+                        for s in arr.iter().filter_map(Value::as_str) {
+                            rule.ignore_properties.push(IgnoreMatcher::from_str(s));
                         }
                     }
                     _ => {}
@@ -169,20 +151,6 @@ pub fn rejected_message(property: &str) -> String {
     format!("Duplicate property \"{property}\"")
 }
 
-/// Mirrors Stylelint's `isStandardSyntaxProperty`.
-#[inline]
-#[must_use]
-fn is_standard_syntax_property(prop: &str) -> bool {
-    !prop.starts_with('$')
-        && !prop.starts_with('@')
-        && !prop.ends_with('+')
-        && !prop.ends_with("+_")
-        && !prop.contains("#{")
-        && !prop.contains("@{")
-        && !prop.contains("$(")
-        && !prop.contains("${")
-}
-
 /// Mirrors Stylelint's `isStandardSyntaxValue`.
 #[inline]
 #[must_use]
@@ -192,35 +160,6 @@ fn is_standard_syntax_value(val: &str) -> bool {
         && !val.contains('$')
         && !val.contains("#{")
         && !val.contains("@{")
-}
-
-/// Strips a leading vendor prefix (`-webkit-`, `-moz-`, etc.) from `s`, if present.
-#[inline]
-#[must_use]
-fn vendor_unprefixed(s: &str) -> &str {
-    let bytes = s.as_bytes();
-    if bytes.first() == Some(&b'-') {
-        let mut i = 1;
-        while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-            i += 1;
-        }
-        if i > 1 && i < bytes.len() && bytes[i] == b'-' {
-            return &s[i + 1..];
-        }
-    }
-    s
-}
-
-/// Advances past a backslash escape sequence in `s` starting at byte index `i`,
-/// respecting UTF-8 character boundaries.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, i: usize) -> usize {
-    if i + 1 >= s.len() {
-        s.len()
-    } else {
-        i + 1 + s[i + 1..].chars().next().map_or(1, char::len_utf8)
-    }
 }
 
 /// Properties in Stylelint's `colorProperties` reference set.
@@ -260,164 +199,13 @@ fn is_color_property(prop: &str) -> bool {
         .any(|p| p.eq_ignore_ascii_case(prop))
 }
 
-/// Named color keywords in Stylelint's `namedColorsKeywords` reference set.
-const NAMED_COLORS: &[&str] = &[
-    "aliceblue",
-    "antiquewhite",
-    "aqua",
-    "aquamarine",
-    "azure",
-    "beige",
-    "bisque",
-    "black",
-    "blanchedalmond",
-    "blue",
-    "blueviolet",
-    "brown",
-    "burlywood",
-    "cadetblue",
-    "chartreuse",
-    "chocolate",
-    "coral",
-    "cornflowerblue",
-    "cornsilk",
-    "crimson",
-    "currentcolor",
-    "cyan",
-    "darkblue",
-    "darkcyan",
-    "darkgoldenrod",
-    "darkgray",
-    "darkgreen",
-    "darkgrey",
-    "darkkhaki",
-    "darkmagenta",
-    "darkolivegreen",
-    "darkorange",
-    "darkorchid",
-    "darkred",
-    "darksalmon",
-    "darkseagreen",
-    "darkslateblue",
-    "darkslategray",
-    "darkslategrey",
-    "darkturquoise",
-    "darkviolet",
-    "deeppink",
-    "deepskyblue",
-    "dimgray",
-    "dimgrey",
-    "dodgerblue",
-    "firebrick",
-    "floralwhite",
-    "forestgreen",
-    "fuchsia",
-    "gainsboro",
-    "ghostwhite",
-    "gold",
-    "goldenrod",
-    "gray",
-    "green",
-    "greenyellow",
-    "grey",
-    "honeydew",
-    "hotpink",
-    "indianred",
-    "indigo",
-    "ivory",
-    "khaki",
-    "lavender",
-    "lavenderblush",
-    "lawngreen",
-    "lemonchiffon",
-    "lightblue",
-    "lightcoral",
-    "lightcyan",
-    "lightgoldenrodyellow",
-    "lightgray",
-    "lightgreen",
-    "lightgrey",
-    "lightpink",
-    "lightsalmon",
-    "lightseagreen",
-    "lightskyblue",
-    "lightslategray",
-    "lightslategrey",
-    "lightsteelblue",
-    "lightyellow",
-    "lime",
-    "limegreen",
-    "linen",
-    "magenta",
-    "maroon",
-    "mediumaquamarine",
-    "mediumblue",
-    "mediumorchid",
-    "mediumpurple",
-    "mediumseagreen",
-    "mediumslateblue",
-    "mediumspringgreen",
-    "mediumturquoise",
-    "mediumvioletred",
-    "midnightblue",
-    "mintcream",
-    "mistyrose",
-    "moccasin",
-    "navajowhite",
-    "navy",
-    "oldlace",
-    "olive",
-    "olivedrab",
-    "orange",
-    "orangered",
-    "orchid",
-    "palegoldenrod",
-    "palegreen",
-    "paleturquoise",
-    "palevioletred",
-    "papayawhip",
-    "peachpuff",
-    "peru",
-    "pink",
-    "plum",
-    "powderblue",
-    "purple",
-    "rebeccapurple",
-    "red",
-    "rosybrown",
-    "royalblue",
-    "saddlebrown",
-    "salmon",
-    "sandybrown",
-    "seagreen",
-    "seashell",
-    "sienna",
-    "silver",
-    "skyblue",
-    "slateblue",
-    "slategray",
-    "slategrey",
-    "snow",
-    "springgreen",
-    "steelblue",
-    "tan",
-    "teal",
-    "thistle",
-    "tomato",
-    "transparent",
-    "turquoise",
-    "violet",
-    "wheat",
-    "white",
-    "whitesmoke",
-    "yellow",
-    "yellowgreen",
-];
-
 #[inline]
 #[must_use]
 fn is_named_color(ident: &str) -> bool {
-    NAMED_COLORS.iter().any(|c| c.eq_ignore_ascii_case(ident))
+    ident.eq_ignore_ascii_case("currentcolor")
+        || NAMED_COLORS_KEYWORDS
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(ident))
 }
 
 /// AST node representation of a CSS value for syntax comparison (`css-tree` `context: 'value'`).
@@ -435,59 +223,6 @@ enum CssValNode<'a> {
     Parentheses(Vec<CssValNode<'a>>),
 }
 
-/// Advances from an opening `(` at `i` to the byte index immediately following
-/// its matching `)`, skipping escapes, strings, and comments.
-#[must_use]
-fn skip_parens(s: &str, mut i: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut depth = 0usize;
-
-    while i < len {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b'(' {
-            depth += 1;
-        } else if b == b')' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                i += 1;
-                break;
-            }
-        }
-        i += 1;
-    }
-
-    i.min(len)
-}
-
 /// Parses a CSS value string into [`CssValNode`]s, returning `None` if invalid.
 #[must_use]
 fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode<'_>>> {
@@ -495,7 +230,6 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode<'_>>> {
     let len = bytes.len();
     let mut i = 0;
     let mut out = Vec::new();
-
     while i < len {
         let b = bytes[i];
         if b.is_ascii_whitespace() {
@@ -503,27 +237,11 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode<'_>>> {
             continue;
         }
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
+            i = skip_comment(bytes, i);
             continue;
         }
         if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
+            i = skip_quoted(bytes, i);
             out.push(CssValNode::StringLit);
             continue;
         }
@@ -625,7 +343,6 @@ fn parse_css_value_nodes(s: &str) -> Option<Vec<CssValNode<'_>>> {
             out.push(CssValNode::Identifier(name));
         }
     }
-
     Some(out)
 }
 
@@ -752,59 +469,6 @@ fn split_value_and_important(raw_val: &str) -> (&str, bool) {
     (trimmed, false)
 }
 
-/// Advances from an opening `{` at `i` to the byte index immediately following
-/// its matching `}`, skipping escapes, strings, and comments.
-#[must_use]
-fn skip_braces(s: &str, mut i: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut depth = 0usize;
-
-    while i < len {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b'{' {
-            depth += 1;
-        } else if b == b'}' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                i += 1;
-                break;
-            }
-        }
-        i += 1;
-    }
-
-    i.min(len)
-}
-
 impl DeclarationBlockNoDuplicateProperties {
     /// Evaluates a single declaration against the active declarations in `block`.
     fn process_declaration<'a>(&self, block: &mut BlockState<'a>, decl: DeclInfo<'a>) {
@@ -821,7 +485,6 @@ impl DeclarationBlockNoDuplicateProperties {
         if prop.eq_ignore_ascii_case("src") {
             return;
         }
-
         let index_duplicate = block
             .active_decls
             .iter()
@@ -830,17 +493,14 @@ impl DeclarationBlockNoDuplicateProperties {
             .previous_considered_prop
             .is_some_and(|prev| prev.eq_ignore_ascii_case(prop));
         block.previous_considered_prop = Some(prop);
-
         let Some(idx) = index_duplicate else {
             block.active_decls.push(decl);
             return;
         };
-
         let duplicate_decl = block.active_decls[idx];
         let duplicate_is_more_important = !decl.important && duplicate_decl.important;
         let unprefixed_duplicates_are_equal =
-            vendor_unprefixed(decl.value) == vendor_unprefixed(duplicate_decl.value);
-
+            strip_vendor_prefix(decl.value) == strip_vendor_prefix(duplicate_decl.value);
         let fix_or_report = |block: &mut BlockState<'a>| {
             let target = if duplicate_is_more_important {
                 decl
@@ -850,7 +510,6 @@ impl DeclarationBlockNoDuplicateProperties {
             };
             block.reports.push(PendingReport { decl: target });
         };
-
         if self.ignore_diff_values
             || self.ignore_diff_syntaxes
             || self.ignore_prefixless_same_values
@@ -876,11 +535,9 @@ impl DeclarationBlockNoDuplicateProperties {
             });
             return;
         }
-
         if self.ignore_duplicates && duplicates_are_consecutive {
             return;
         }
-
         fix_or_report(block);
     }
 
@@ -892,7 +549,6 @@ impl DeclarationBlockNoDuplicateProperties {
         let bytes = ctx.source.as_bytes();
         let n = block.reports.len();
         let mut prev_del_end = 0usize;
-
         for (idx, report) in block.reports.iter().enumerate() {
             let d = &report.decl;
             let mut del_start = d.raw_before_start.max(prev_del_end);
@@ -937,7 +593,6 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
         let source = ctx.source;
         let bytes = source.as_bytes();
         let len = bytes.len();
-
         let mut blocks: Vec<BlockState<'a>> = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
         let mut i = 0;
@@ -965,11 +620,7 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
             }
             // Block comment `/* ... */`
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
+                i = skip_comment(bytes, i);
                 if let Some(&current_idx) = stack.last() {
                     blocks[current_idx].last_token_end = i;
                 }
@@ -988,67 +639,8 @@ impl Rule for DeclarationBlockNoDuplicateProperties {
             }
 
             let stmt_start = i;
-            let mut paren_depth = 0usize;
-            let mut first_colon: Option<usize> = None;
-
-            while i < len {
-                let c = bytes[i];
-                if c == b'\\' {
-                    i = skip_escape(source, i);
-                    continue;
-                }
-                if c == b'"' || c == b'\'' {
-                    let quote = c;
-                    i += 1;
-                    while i < len {
-                        if bytes[i] == b'\\' {
-                            i = skip_escape(source, i);
-                            continue;
-                        }
-                        if bytes[i] == quote {
-                            i += 1;
-                            break;
-                        }
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                    i += 2;
-                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        i += 1;
-                    }
-                    i = (i + 2).min(len);
-                    continue;
-                }
-                if c == b'/'
-                    && i + 1 < len
-                    && bytes[i + 1] == b'/'
-                    && paren_depth == 0
-                    && (i == 0 || bytes[i - 1] != b':')
-                {
-                    while i < len && bytes[i] != b'\n' {
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'{' && i > stmt_start && (bytes[i - 1] == b'#' || bytes[i - 1] == b'@') {
-                    i = skip_braces(source, i);
-                    continue;
-                }
-                if c == b'(' {
-                    paren_depth += 1;
-                } else if c == b')' {
-                    paren_depth = paren_depth.saturating_sub(1);
-                } else if paren_depth == 0 {
-                    if c == b':' && first_colon.is_none() {
-                        first_colon = Some(i);
-                    } else if c == b'{' || c == b';' || c == b'}' {
-                        break;
-                    }
-                }
-                i += 1;
-            }
+            let (end, first_colon) = scan_statement_head(source, stmt_start);
+            i = end;
 
             if i < len && bytes[i] == b'{' {
                 let idx = blocks.len();

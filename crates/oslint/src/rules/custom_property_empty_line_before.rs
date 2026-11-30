@@ -17,6 +17,8 @@ use serde_json::{Map, Value};
 
 use crate::context::{Fix, LintContext};
 use crate::rules::Rule;
+use crate::utils::scan::skip_escape;
+use crate::utils::text::{skip_comment, skip_quoted};
 
 /// Diagnostic message when an empty line is expected before a custom property.
 pub const EXPECTED_MSG: &str = "Expected empty line before custom property";
@@ -67,7 +69,6 @@ crate::define_stx_lint! {
     /// ```
     "custom-property-empty-line-before", style, fix = fix,
     short_description = "Require or disallow an empty line before custom properties.";
-
     #[derive(Debug)]
     pub struct CustomPropertyEmptyLineBefore {
         /// Primary mode (`"always"` or `"never"`).
@@ -139,19 +140,6 @@ struct BlockState {
     close_brace_pos: usize,
     last_token_end: usize,
     items: Vec<ChildItem>,
-}
-
-/// Advances past a backslash escape in `s` starting at byte index `i`, respecting UTF-8
-/// character boundaries.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, i: usize) -> usize {
-    let len = s.len();
-    if i + 1 >= len {
-        return len;
-    }
-    let next_len = s[i + 1..].chars().next().map_or(1, char::len_utf8);
-    (i + 1 + next_len).min(len)
 }
 
 /// Detects the dominant newline sequence (`"\r\n"` or `"\n"`) in `source`.
@@ -258,28 +246,12 @@ fn find_matching_close_brace(source: &str, open_brace_pos: usize) -> usize {
             continue;
         }
         if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(source, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
+            i = skip_quoted(bytes, i);
             continue;
         }
         if b == b'/' && i + 1 < len {
             if bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
+                i = skip_comment(bytes, i);
                 continue;
             } else if bytes[i + 1] == b'/' {
                 i += 2;
@@ -435,14 +407,13 @@ impl Rule for CustomPropertyEmptyLineBefore {
         let newline = detect_newline(source);
         let mut stack: Vec<BlockState> = Vec::new();
         let mut i = 0;
+
         while i < len {
             let b = bytes[i];
-            // Skip whitespace
             if b.is_ascii_whitespace() {
                 i += 1;
                 continue;
             }
-            // Closing brace of current block
             if b == b'}' {
                 if let Some(popped) = stack.pop() {
                     let block_end = i + 1;
@@ -462,11 +433,7 @@ impl Rule for CustomPropertyEmptyLineBefore {
             if b == b'/' && i + 1 < len {
                 if bytes[i + 1] == b'*' {
                     let comment_start = i;
-                    i += 2;
-                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        i += 1;
-                    }
-                    i = (i + 2).min(len);
+                    i = skip_comment(bytes, i);
                     let comment_end = i;
                     if let Some(current) = stack.last_mut() {
                         current.items.push(ChildItem {
@@ -496,11 +463,11 @@ impl Rule for CustomPropertyEmptyLineBefore {
                 }
             }
 
-            // Statement or block header starting at `stmt_start`
             let stmt_start = i;
             let starts_with_double_dash = source[stmt_start..].starts_with("--");
             let mut seen_colon_in_custom_prop = false;
             let mut paren_depth = 0usize;
+
             while i < len {
                 let c = bytes[i];
                 if c == b'\\' {
@@ -508,28 +475,12 @@ impl Rule for CustomPropertyEmptyLineBefore {
                     continue;
                 }
                 if c == b'"' || c == b'\'' {
-                    let quote = c;
-                    i += 1;
-                    while i < len {
-                        if bytes[i] == b'\\' {
-                            i = skip_escape(source, i);
-                            continue;
-                        }
-                        if bytes[i] == quote {
-                            i += 1;
-                            break;
-                        }
-                        i += 1;
-                    }
+                    i = skip_quoted(bytes, i);
                     continue;
                 }
                 if c == b'/' && i + 1 < len {
                     if bytes[i + 1] == b'*' {
-                        i += 2;
-                        while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                            i += 1;
-                        }
-                        i = (i + 2).min(len);
+                        i = skip_comment(bytes, i);
                         continue;
                     } else if bytes[i + 1] == b'/' {
                         i += 2;
@@ -556,6 +507,7 @@ impl Rule for CustomPropertyEmptyLineBefore {
                 }
                 i += 1;
             }
+
             if i < len && bytes[i] == b'{' {
                 let open_brace_pos = i;
                 let close_brace_pos = find_matching_close_brace(source, open_brace_pos);

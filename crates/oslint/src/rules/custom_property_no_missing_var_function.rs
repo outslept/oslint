@@ -31,6 +31,10 @@ use oxc_css_parser::ast::Stylesheet;
 
 use crate::context::LintContext;
 use crate::rules::Rule;
+use crate::utils::scan::{
+    CustomPropertyStmt, ValNode, for_each_declaration_and_at_property, parse_value_nodes,
+};
+use crate::utils::text::strip_important;
 
 crate::define_stx_lint! {
     /// Flag references to known custom properties that omit `var()`.
@@ -124,286 +128,6 @@ fn is_property_accepting_dashed_ident(prop: &str) -> bool {
         .any(|p| p.eq_ignore_ascii_case(prop))
 }
 
-/// Advances past a backslash escape sequence in `s` starting at byte index `i`,
-/// respecting UTF-8 character boundaries.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, i: usize) -> usize {
-    if i + 1 >= s.len() {
-        s.len()
-    } else {
-        i + 1 + s[i + 1..].chars().next().map_or(1, char::len_utf8)
-    }
-}
-
-/// A parsed declaration value node modeled after `postcss-value-parser`.
-#[derive(Debug)]
-enum ValNode<'a> {
-    /// A word token and its byte offset relative to the start of the declaration value.
-    Word { value: &'a str, offset: usize },
-    /// A divider token (`,`, `/`, or `:`).
-    Div { value: &'a str },
-    /// A function call or parenthesized group and its child nodes.
-    Function {
-        name: &'a str,
-        args: Vec<ValNode<'a>>,
-    },
-}
-
-impl ValNode<'_> {
-    /// Returns `true` if this node is a word starting with `--`.
-    #[inline]
-    #[must_use]
-    fn is_dashed_ident(&self) -> bool {
-        matches!(self, Self::Word { value, .. } if value.starts_with("--"))
-    }
-
-    /// Returns `true` if this node is a comma divider (`,`).
-    #[inline]
-    #[must_use]
-    fn is_comma(&self) -> bool {
-        matches!(self, Self::Div { value: "," })
-    }
-}
-
-/// Advances from an opening `(` at `i` to the byte index immediately following
-/// its matching `)` (or `s.len()` if unclosed), skipping escapes, strings, and comments.
-#[must_use]
-fn skip_parens(s: &str, mut i: usize) -> usize {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut depth = 0usize;
-
-    while i < len {
-        let b = bytes[i];
-        if b == b'\\' {
-            i = skip_escape(s, i);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-        if b == b'(' {
-            depth += 1;
-        } else if b == b')' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                i += 1;
-                break;
-            }
-        }
-        i += 1;
-    }
-
-    i.min(len)
-}
-
-/// Parses a CSS value string into a tree of [`ValNode`]s with byte offsets relative to `base_offset`.
-#[must_use]
-fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>> {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-    let mut nodes = Vec::new();
-
-    while i < len {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-
-        // Block comment `/* ... */`
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            continue;
-        }
-
-        // Quoted string
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' {
-                    i = skip_escape(s, i);
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-
-        // Dividers: `,`, `/`, `:`
-        if b == b',' || b == b'/' || b == b':' {
-            nodes.push(ValNode::Div {
-                value: &s[i..i + 1],
-            });
-            i += 1;
-            continue;
-        }
-
-        // Standalone parenthesized group `(...)`
-        if b == b'(' {
-            let open_paren = i;
-            let close_paren = skip_parens(s, open_paren);
-            let inner_end = if close_paren > open_paren + 1 && bytes[close_paren - 1] == b')' {
-                close_paren - 1
-            } else {
-                close_paren
-            };
-            let args =
-                parse_value_nodes(&s[open_paren + 1..inner_end], base_offset + open_paren + 1);
-            nodes.push(ValNode::Function { name: "", args });
-            i = close_paren;
-            continue;
-        }
-
-        if b == b')' {
-            i += 1;
-            continue;
-        }
-
-        // Word or Function
-        let start = i;
-        while i < len {
-            let c = bytes[i];
-            if c == b'\\' {
-                i = skip_escape(s, i);
-                continue;
-            }
-            if c.is_ascii_whitespace()
-                || c == b','
-                || c == b'/'
-                || c == b':'
-                || c == b'('
-                || c == b')'
-                || c == b'"'
-                || c == b'\''
-            {
-                break;
-            }
-            i += 1;
-        }
-
-        if i < len && bytes[i] == b'(' {
-            let func_name = &s[start..i];
-            let open_paren = i;
-            let close_paren = skip_parens(s, open_paren);
-            let inner_end = if close_paren > open_paren + 1 && bytes[close_paren - 1] == b')' {
-                close_paren - 1
-            } else {
-                close_paren
-            };
-
-            // In `postcss-value-parser`, `url(...)` with an unquoted URL keeps the
-            // entire URL as a single word token rather than splitting on `:` or `/`.
-            let args = if func_name.eq_ignore_ascii_case("url") {
-                let inner = &s[open_paren + 1..inner_end];
-                let trimmed_inner = trim_whitespace_and_comments(inner);
-                if trimmed_inner.is_empty()
-                    || trimmed_inner.starts_with('"')
-                    || trimmed_inner.starts_with('\'')
-                {
-                    Vec::new()
-                } else {
-                    let offset_in_inner = trimmed_inner.as_ptr() as usize - inner.as_ptr() as usize;
-                    vec![ValNode::Word {
-                        value: trimmed_inner,
-                        offset: base_offset + open_paren + 1 + offset_in_inner,
-                    }]
-                }
-            } else {
-                parse_value_nodes(&s[open_paren + 1..inner_end], base_offset + open_paren + 1)
-            };
-
-            nodes.push(ValNode::Function {
-                name: func_name,
-                args,
-            });
-            i = close_paren;
-        } else if i > start {
-            nodes.push(ValNode::Word {
-                value: &s[start..i],
-                offset: base_offset + start,
-            });
-        }
-    }
-
-    nodes
-}
-
-/// Trims leading and trailing ASCII whitespace and `/* ... */` block comments from `s`.
-#[must_use]
-fn trim_whitespace_and_comments(mut s: &str) -> &str {
-    loop {
-        s = s.trim_start();
-        if let Some(rest) = s.strip_prefix("/*") {
-            if let Some(end) = rest.find("*/") {
-                s = &rest[end + 2..];
-                continue;
-            }
-            return "";
-        }
-        break;
-    }
-    loop {
-        s = s.trim_end();
-        if s.ends_with("*/")
-            && let Some(start) = s.rfind("/*")
-        {
-            s = &s[..start];
-            continue;
-        }
-        break;
-    }
-    s
-}
-
-/// Strips a trailing `!important` annotation (and any surrounding whitespace) from a raw value slice.
-#[must_use]
-fn strip_trailing_important(s: &str) -> &str {
-    let trimmed = s.trim_end();
-    if trimmed.len() >= 9 {
-        let (head, tail) = trimmed.split_at(trimmed.len() - 9);
-        if tail.eq_ignore_ascii_case("important") {
-            let head_trimmed = head.trim_end();
-            if let Some(before_bang) = head_trimmed.strip_suffix('!') {
-                return before_bang.trim_end();
-            }
-        }
-    }
-    trimmed
-}
-
 /// A scanned declaration record within the stylesheet.
 struct DeclRecord<'a> {
     prop: &'a str,
@@ -489,177 +213,51 @@ fn check_node<'a>(
     }
 }
 
-/// Extracts custom property names (`--*`) from an `@property` statement slice.
-fn collect_at_property_names<'a>(stmt_slice: &'a str, known: &mut HashSet<&'a str>) {
-    if let Some(rest) = stmt_slice.strip_prefix('@') {
-        let name_len = rest
-            .bytes()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_')
-            .count();
-        let at_name = &rest[..name_len];
-        if at_name.eq_ignore_ascii_case("property") {
-            let params = &rest[name_len..];
-            for node in parse_value_nodes(params, 0) {
-                if let ValNode::Word { value, .. } = node
-                    && value.starts_with("--")
-                {
-                    known.insert(value);
-                }
-            }
-        }
-    }
-}
-
 impl Rule for CustomPropertyNoMissingVarFunction {
     fn name(&self) -> &'static str {
         Self::NAME
     }
 
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        let source = ctx.source;
-        let bytes = source.as_bytes();
-        let len = bytes.len();
-
         let mut known_custom_properties: HashSet<&'a str> = HashSet::new();
         let mut decls: Vec<DeclRecord<'a>> = Vec::new();
-        let mut block_depth = 0usize;
-        let mut i = 0;
 
-        while i < len {
-            let b = bytes[i];
-            if b.is_ascii_whitespace() {
-                i += 1;
-                continue;
-            }
-            if b == b'}' {
-                block_depth = block_depth.saturating_sub(1);
-                i += 1;
-                continue;
-            }
-            // Block comment `/* ... */`
-            if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-                continue;
-            }
-            // Single-line comment `// ...` (SCSS / Less)
-            if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-
-            let stmt_start = i;
-            let mut paren_depth = 0usize;
-            let mut first_colon: Option<usize> = None;
-
-            while i < len {
-                let c = bytes[i];
-                if c == b'\\' {
-                    i = skip_escape(source, i);
-                    continue;
-                }
-                if c == b'"' || c == b'\'' {
-                    let quote = c;
-                    i += 1;
-                    while i < len {
-                        if bytes[i] == b'\\' {
-                            i = skip_escape(source, i);
-                            continue;
-                        }
-                        if bytes[i] == quote {
-                            i += 1;
-                            break;
-                        }
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                    i += 2;
-                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        i += 1;
-                    }
-                    i = (i + 2).min(len);
-                    continue;
-                }
-                if c == b'/'
-                    && i + 1 < len
-                    && bytes[i + 1] == b'/'
-                    && paren_depth == 0
-                    && (i == 0 || bytes[i - 1] != b':')
-                {
-                    while i < len && bytes[i] != b'\n' {
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'(' {
-                    paren_depth += 1;
-                } else if c == b')' {
-                    paren_depth = paren_depth.saturating_sub(1);
-                } else if paren_depth == 0 {
-                    if c == b':' && first_colon.is_none() {
-                        first_colon = Some(i);
-                    } else if c == b'{' || c == b';' || c == b'}' {
-                        break;
+        for_each_declaration_and_at_property(ctx.source, |stmt| match stmt {
+            CustomPropertyStmt::AtProperty { params, .. } => {
+                for node in parse_value_nodes(params, 0) {
+                    if let ValNode::Word { value, .. } = node
+                        && value.starts_with("--")
+                    {
+                        known_custom_properties.insert(value);
                     }
                 }
-                i += 1;
             }
-
-            let stmt_slice = &source[stmt_start..i];
-            if stmt_slice.starts_with('@') {
-                collect_at_property_names(stmt_slice, &mut known_custom_properties);
-            }
-
-            if i < len && bytes[i] == b'{' {
-                block_depth += 1;
-                i += 1;
-            } else {
-                // Declaration ending in `;` or before `}`
-                if block_depth > 0
-                    && !stmt_slice.starts_with('@')
-                    && let Some(colon_pos) = first_colon
-                {
-                    let prop = trim_whitespace_and_comments(&source[stmt_start..colon_pos]);
-                    if prop.starts_with("--") {
-                        known_custom_properties.insert(prop);
-                    }
-                    let raw_val = &source[colon_pos + 1..i];
-                    let trimmed_start = raw_val.len() - raw_val.trim_start().len();
-                    let val_trimmed = strip_trailing_important(raw_val.trim_start());
-                    let val_start = colon_pos + 1 + trimmed_start;
-                    decls.push(DeclRecord {
-                        prop,
-                        value: val_trimmed,
-                        value_start: val_start,
-                    });
+            CustomPropertyStmt::Declaration {
+                prop,
+                value,
+                value_start,
+                ..
+            } => {
+                if prop.starts_with("--") {
+                    known_custom_properties.insert(prop);
                 }
-                if i < len && bytes[i] == b';' {
-                    i += 1;
-                }
+                decls.push(DeclRecord {
+                    prop,
+                    value: strip_important(value),
+                    value_start,
+                });
             }
-        }
+        });
 
         if known_custom_properties.is_empty() {
             return;
         }
 
         for decl in decls {
-            if !decl.value.contains("--") {
+            if !decl.value.contains("--") || is_property_accepting_dashed_ident(decl.prop) {
                 continue;
             }
-            if is_property_accepting_dashed_ident(decl.prop) {
-                continue;
-            }
-            let nodes = parse_value_nodes(decl.value, 0);
-            for node in &nodes {
+            for node in &parse_value_nodes(decl.value, 0) {
                 check_node(
                     node,
                     decl.value_start,
