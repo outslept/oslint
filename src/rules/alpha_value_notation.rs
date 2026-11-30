@@ -110,7 +110,7 @@ const ALPHA_FUNCTION_NAMES: &[&str] = &[
 /// exactly 4 arguments.
 const LEGACY_COMMA_ARG_COUNT: usize = 4;
 
-/// Formats the diagnostic message matching Stylelint's `messages.expected`.
+/// Formats the diagnostic message
 fn expected(unfixed: &str, fixed: &str) -> String {
     format!("Expected \"{unfixed}\" to be \"{fixed}\"")
 }
@@ -145,7 +145,6 @@ impl AlphaValueNotation {
     /// emits diagnostics with autofixes for any notation mismatches.
     fn check_value(&self, prop_name: &str, val_span: Span, ctx: &mut LintContext<'_>) {
         let val_raw = ctx.slice_range(val_span.start, val_span.end);
-        // Fast path matching Stylelint's `DIGIT.test(declarationValue)` guard.
         if !val_raw.bytes().any(|b| b.is_ascii_digit()) {
             return;
         }
@@ -157,8 +156,6 @@ impl AlphaValueNotation {
         let tokens = tokenize_value(ctx.source, val_span);
         for (i, tok) in tokens.iter().enumerate() {
             if is_alpha_prop {
-                // In Stylelint: `const inVal = isAlphaProp && DIGIT.test(node.value)`
-                // followed by `findAlphaInValue` which accepts standalone `word` nodes.
                 if matches!(
                     tok.kind,
                     ValueTokenKind::Number | ValueTokenKind::Percentage
@@ -239,12 +236,7 @@ impl Rule for AlphaValueNotation {
     }
 }
 
-/// Zero-allocation pre-tokenization check equivalent to Stylelint's
 /// `ALPHA_FUNCTION = /(?:color|hsla?|rgba?|hwb|lab|lch|oklab|oklch)\(/i`.
-///
-/// Notice that `ALPHA_FUNCTION` has no leading anchor in Stylelint, so a suffix
-/// of an identifier before `(` also passes this fast check and is subsequently
-/// filtered out by exact function-name matching on `ValueTokenKind::Function`.
 fn contains_alpha_function(val_raw: &str) -> bool {
     let bytes = val_raw.as_bytes();
     for (paren_idx, &b) in bytes.iter().enumerate() {
@@ -387,7 +379,7 @@ fn skip_past_top_level_slash<'t, 'a>(args: &'t [ValueToken<'a>]) -> Option<&'t [
 }
 
 /// Extracts the alpha argument token from the interior tokens of a color
-/// function call (`findAlphaInFunction` in Stylelint).
+/// function call.
 ///
 /// - **Comma-separated legacy syntax** (any top-level `,` present): counts
 ///   top-level `word` and `function` arguments; if the total count is
@@ -395,7 +387,7 @@ fn skip_past_top_level_slash<'t, 'a>(args: &'t [ValueToken<'a>]) -> Option<&'t [
 ///   returns it.
 /// - **Modern slash-separated syntax**: locates the first top-level `/` and
 ///   returns the first top-level `word` after it (skipping any `function` calls
-///   like `var(--alpha)` before it, matching `nodesAfterSlash.find(isValueWord)`).
+///   like `var(--alpha)` before it).
 fn find_alpha_in_function<'t, 'a>(args: &'t [ValueToken<'a>]) -> Option<&'t ValueToken<'a>> {
     if has_top_level_comma(args) {
         let mut count = 0usize;
@@ -426,8 +418,6 @@ fn find_alpha_in_function<'t, 'a>(args: &'t [ValueToken<'a>]) -> Option<&'t Valu
         if is_non_word_delimiter(&after_slash[i]) {
             i += 1;
         } else if is_open_paren(&after_slash[i]) {
-            // In Stylelint: `nodesAfterSlash.find(isValueWord)` skips `function`
-            // nodes (such as `var(--alpha)`) and keeps searching for a `word`.
             i = skip_parenthesized(after_slash, i);
         } else {
             return next_single_word_token(after_slash, &mut i);
@@ -447,7 +437,7 @@ fn parse_css_number(raw: &str) -> Option<f64> {
 }
 
 /// Converts a unitless CSS number string (e.g. `"0.5"`) into a percentage
-/// string (e.g. `"50%"`), matching Stylelint's `asPercentage`.
+/// string (e.g. `"50%"`).
 fn to_percentage(value: &str) -> Option<String> {
     let number = parse_css_number(value)?;
     let mut formatted = format_float(number * 100.0);
@@ -456,7 +446,7 @@ fn to_percentage(value: &str) -> Option<String> {
 }
 
 /// Converts a CSS percentage string (e.g. `"50%"`) into a unitless number
-/// string (e.g. `"0.5"`), matching Stylelint's `asNumber`.
+/// string (e.g. `"0.5"`).
 fn to_number(value: &str) -> Option<String> {
     let num_str = value.strip_suffix('%')?;
     let number = parse_css_number(num_str)?;
