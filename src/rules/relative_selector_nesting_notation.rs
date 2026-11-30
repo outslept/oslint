@@ -1,18 +1,41 @@
-use oxc_css_parser::{Span, ast::QualifiedRule};
+//! Specifies explicit or implicit notation for relative selector nesting (`relative-selector-nesting-notation`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Nested style rules (`isNestedStyleRule`)**: Inspects each selector in
+//!    the selector list of a style rule that has at least one ancestor style
+//!    rule (including when nested inside `@media` or other at-rules within a
+//!    style rule). Top-level style rules and rules only nested inside at-rules
+//!    are ignored.
+//! 2. **`"explicit"` mode**: Requires every nested selector to contain a
+//!    nesting selector (`&`) and not start with a combinator (`>`, `+`, `~`,
+//!    `||`). Autofix prepends `& ` before the first non-comment token.
+//! 3. **`"implicit"` mode**: Disallows a leading `&` when immediately followed
+//!    by a combinator (including a descendant whitespace combinator, even with
+//!    intervening comments like `& /* foo */ a`). Selectors where `&` is
+//!    attached to a compound selector (such as `&:hover` or `&.foo`) are
+//!    preserved. Autofix removes the leading `&` and its trailing whitespace.
 
 use crate::{
     context::{AstParent, LintContext},
     fix::Fix,
     rules::Rule,
 };
+use oxc_css_parser::{Span, ast::QualifiedRule};
+
+/// Formats the diagnostic message for a relative selector nesting notation violation.
+#[inline]
+#[must_use]
+pub fn expected_message(primary: &str) -> String {
+    format!("Expected {primary} nesting notation")
+}
 
 crate::define_stx_lint! {
     /// Enforce explicit or implicit notation for nested relative selectors.
     ///
     /// Reference: <https://stylelint.io/user-guide/rules/relative-selector-nesting-notation>
     ///
-    /// Set the primary option to `"explicit"` or `"implicit"`. A non-string
-    /// disables the rule; any other string is treated as `"implicit"`.
+    /// Set the primary option to `"explicit"` or `"implicit"`.
     /// Explicit mode adds `& ` when `&` is absent or the selector starts with
     /// a combinator. Implicit mode removes a leading `&` used before a
     /// combinator, whitespace, or comment; it leaves forms like `&:hover` intact.
@@ -24,19 +47,28 @@ crate::define_stx_lint! {
     /// a { > b { color: red; } }
     /// ```
     "relative-selector-nesting-notation", style, fix = fix;
+
+    #[derive(Debug, Default, Clone)]
     pub struct RelativeSelectorNestingNotation {
+        /// `true` when `"explicit"` is configured; `false` when `"implicit"` is configured.
         explicit: bool,
     }
 }
 
 impl RelativeSelectorNestingNotation {
+    /// Creates a new rule instance from the primary option value.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
-        Some(Self {
-            explicit: primary.as_str()? == "explicit",
-        })
+        let explicit = match primary.as_str()? {
+            "explicit" => true,
+            "implicit" => false,
+            _ => return None,
+        };
+        Some(Self { explicit })
     }
 }
 
+/// Strips leading whitespace and `/* ... */` comments from a selector slice.
 fn strip_leading_comments(mut selector: &str) -> &str {
     loop {
         let trimmed = selector.trim_start();
@@ -50,8 +82,69 @@ fn strip_leading_comments(mut selector: &str) -> &str {
     }
 }
 
+/// Checks whether a comment-stripped selector starts with an explicit combinator (`>`, `+`, `~`, `||`).
+#[inline]
 fn starts_with_combinator(selector: &str) -> bool {
     selector.starts_with(['>', '+', '~']) || selector.starts_with("||")
+}
+
+/// Checks whether a selector contains an unescaped `&` outside comments and string literals.
+fn contains_nesting_selector(selector: &str) -> bool {
+    let bytes = selector.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    i += selector[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            b'"' | b'\'' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                    } else if bytes[i] == quote {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'&' => return true,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// Checks whether the slice immediately following a leading `&` begins with a combinator
+/// (either whitespace, whitespace/combinator after comments, or an explicit `>`/`+`/`~`/`||`).
+fn has_combinator_after_ampersand(rest: &str) -> bool {
+    if rest.starts_with(char::is_whitespace) || starts_with_combinator(rest) {
+        return true;
+    }
+    let mut s = rest;
+    while let Some(comment) = s.strip_prefix("/*") {
+        let Some(end) = comment.find("*/") else {
+            return false;
+        };
+        s = &comment[end + 2..];
+        if s.starts_with(char::is_whitespace) || starts_with_combinator(s) {
+            return true;
+        }
+    }
+    false
 }
 
 impl Rule for RelativeSelectorNestingNotation {
@@ -60,17 +153,27 @@ impl Rule for RelativeSelectorNestingNotation {
     }
 
     fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
-        if !ctx
-            .ancestors
-            .iter()
-            .any(|parent| matches!(parent, AstParent::QualifiedRule(_)))
+        if ctx.in_keyframes()
+            || ctx.less_detached_depth > 0
+            || !ctx
+                .ancestors
+                .iter()
+                .any(|parent| matches!(parent, AstParent::QualifiedRule(_)))
         {
             return;
         }
+
+        let rule_selector_raw = ctx.slice(rule.selector.span);
+        if rule_selector_raw.trim_end().ends_with(':')
+            || !crate::utils::is_standard_syntax_selector(rule_selector_raw)
+        {
+            return;
+        }
+
         let mut prev_end = None;
         for selector in &rule.selector.selectors {
             let report_span = match prev_end.replace(selector.span.end) {
-                // postcss-selector-parser starts later selectors right after the comma and
+                // `postcss-selector-parser` starts subsequent selectors right after the comma and
                 // measures them by their trimmed text, leading comments included.
                 Some(prev) => {
                     let between = ctx.slice_range(prev, selector.span.start);
@@ -86,12 +189,10 @@ impl Rule for RelativeSelectorNestingNotation {
             let raw = ctx.slice(selector.span);
             let trimmed = raw.trim();
             let leading = strip_leading_comments(trimmed);
-            let has_ampersand = trimmed.contains('&');
+            let has_ampersand = contains_nesting_selector(trimmed);
             let explicit_ampersand = leading.strip_prefix('&');
-            // Implicit nesting applies only when `&` is followed by a combinator.
-            let implicit_valid = explicit_ampersand.is_none_or(|rest| {
-                !rest.starts_with(|c: char| c.is_whitespace() || "/>+~|".contains(c))
-            });
+            let implicit_valid =
+                explicit_ampersand.is_none_or(|rest| !has_combinator_after_ampersand(rest));
             let valid = if self.explicit {
                 has_ampersand && !starts_with_combinator(leading)
             } else {
@@ -104,7 +205,7 @@ impl Rule for RelativeSelectorNestingNotation {
                 let at =
                     selector.span.start + (raw.len() - strip_leading_comments(raw).len()) as u32;
                 Some(Fix::single(Span { start: at, end: at }, "& "))
-            } else if let Some(rest) = explicit_ampersand.filter(|_| !self.explicit) {
+            } else if let Some(rest) = explicit_ampersand {
                 let amp_start = selector.span.start + (raw.len() - leading.len()) as u32;
                 let whitespace = rest.len() - rest.trim_start().len();
                 Some(Fix::single(
@@ -117,108 +218,216 @@ impl Rule for RelativeSelectorNestingNotation {
             } else {
                 None
             };
-            ctx.report_with_fix(
-                self.name(),
-                report_span,
-                format!(
-                    "Expected {} nesting notation",
-                    if self.explicit {
-                        "explicit"
-                    } else {
-                        "implicit"
-                    }
-                ),
-                fix,
-            );
+            let mode = if self.explicit {
+                "explicit"
+            } else {
+                "implicit"
+            };
+            ctx.report_with_fix(self.name(), report_span, expected_message(mode), fix);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::tester::{Tester, reject_message, reject_warnings};
+    use super::expected_message;
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     #[test]
-    fn explicit_autofix() {
+    fn stylelint_explicit() {
+        let pass = [
+            "a {}",
+            "@media all { a {} }",
+            "a { & a {} }",
+            "a { & > a {} }",
+            "a { &:hover {} }",
+            "a { &.foo {} }",
+            "a { :not(&) {} }",
+            "a { a & {} }",
+            "a { & /* foo */ a, .bar /* baz */ & {} }",
+            "a { /* bar */ & a, /* baz */ .foo & {} }",
+            ".a {\n\t& .foo {\n\t\t& > #bar {}\n\t}\n}",
+        ];
+
         let fail = [
-            reject_message(
+            reject(
                 "a { a {} }",
                 Some("a { & a {} }"),
-                "Expected explicit nesting notation",
-            ),
-            reject_message(
+                expected_message("explicit"),
+                (1, 5, 1, 6),
+            )
+            .with_edit_info(0, (4, 5, "& a")),
+            reject(
                 "a { > a {} }",
                 Some("a { & > a {} }"),
-                "Expected explicit nesting notation",
-            ),
-            reject_message(
+                expected_message("explicit"),
+                (1, 5, 1, 8),
+            )
+            .with_edit_info(0, (4, 5, "& >")),
+            reject(
+                "a { [foo] {} }",
+                Some("a { & [foo] {} }"),
+                expected_message("explicit"),
+                (1, 5, 1, 10),
+            )
+            .with_edit_info(0, (4, 5, "& [")),
+            reject(
                 "a { + a & {} }",
                 Some("a { & + a & {} }"),
-                "Expected explicit nesting notation",
-            ),
+                expected_message("explicit"),
+                (1, 5, 1, 10),
+            )
+            .with_edit_info(0, (4, 5, "& +")),
+            reject(
+                "a { @media all { a {} } }",
+                Some("a { @media all { & a {} } }"),
+                expected_message("explicit"),
+                (1, 18, 1, 19),
+            )
+            .with_edit_info(0, (17, 18, "& a")),
+            reject(
+                "a { ~ /* foo */ a {} }",
+                Some("a { & ~ /* foo */ a {} }"),
+                expected_message("explicit"),
+                (1, 5, 1, 18),
+            )
+            .with_edit_info(0, (4, 5, "& ~")),
+            reject_warnings(
+                "a { > .foo, /* bar */ + .baz {} }",
+                Some("a { & > .foo, /* bar */ & + .baz {} }"),
+                vec![
+                    (expected_message("explicit"), (1, 5, 1, 11)),
+                    (expected_message("explicit"), (1, 12, 1, 28)),
+                ],
+            )
+            .with_edit_info(0, (4, 5, "& >")),
+            reject_warnings(
+                "a {\n\t>  .foo {}\n\t+\n\t.bar {}\n}",
+                Some("a {\n\t& >  .foo {}\n\t& +\n\t.bar {}\n}"),
+                vec![
+                    (expected_message("explicit"), (2, 2, 2, 9)),
+                    (expected_message("explicit"), (3, 2, 4, 6)),
+                ],
+            )
+            .with_edit_info(0, (5, 6, "& >"))
+            .with_edit_info(1, (17, 18, "& +")),
         ];
+
         Tester::new(
             "relative-selector-nesting-notation",
             json!(["explicit"]),
-            [],
+            pass,
             fail,
         )
-        .with_fix(true)
         .test();
     }
 
     #[test]
-    fn implicit_accepts_type_selectors_and_autofixes_relative_ampersands() {
+    fn stylelint_implicit() {
         let pass = [
             "a {}",
             "a { a {} }",
             "a { > a {} }",
             "a { &:hover {} }",
             "a { &.foo {} }",
+            "a { :not(&) {} }",
+            "a { [foo] {} }",
+            "a { a & {} }",
+            "a { + a & {} }",
+            "a { a, .foo /* bar */ {} }",
+            "a { /* bar */ a, /* baz */ .foo {} }",
         ];
+
         let fail = [
-            reject_message(
+            reject(
                 "a { & a {} }",
                 Some("a { a {} }"),
-                "Expected implicit nesting notation",
-            ),
-            reject_message(
+                expected_message("implicit"),
+                (1, 5, 1, 8),
+            )
+            .with_edit_info(0, (4, 6, "")),
+            reject(
                 "a { & > a {} }",
                 Some("a { > a {} }"),
-                "Expected implicit nesting notation",
-            ),
+                expected_message("implicit"),
+                (1, 5, 1, 10),
+            )
+            .with_edit_info(0, (4, 6, "")),
+            reject(
+                "a { & > a & {} }",
+                Some("a { > a & {} }"),
+                expected_message("implicit"),
+                (1, 5, 1, 12),
+            )
+            .with_edit_info(0, (4, 6, "")),
+            reject(
+                "a { & /* foo */ a {} }",
+                Some("a { /* foo */ a {} }"),
+                expected_message("implicit"),
+                (1, 5, 1, 18),
+            )
+            .with_edit_info(0, (4, 6, "")),
+            reject_warnings(
+                "a { & .foo, /* bar */ & .baz {} }",
+                Some("a { .foo, /* bar */ .baz {} }"),
+                vec![
+                    (expected_message("implicit"), (1, 5, 1, 11)),
+                    (expected_message("implicit"), (1, 12, 1, 28)),
+                ],
+            )
+            .with_edit_info(0, (4, 6, "")),
+            reject_warnings(
+                "a {\n\t& .foo {}\n\t& .bar {}\n}",
+                Some("a {\n\t.foo {}\n\t.bar {}\n}"),
+                vec![
+                    (expected_message("implicit"), (2, 2, 2, 8)),
+                    (expected_message("implicit"), (3, 2, 3, 8)),
+                ],
+            )
+            .with_edit_info(0, (5, 7, ""))
+            .with_edit_info(1, (16, 18, "")),
         ];
+
         Tester::new(
             "relative-selector-nesting-notation",
             json!(["implicit"]),
             pass,
             fail,
         )
-        .with_fix(true)
         .test();
     }
 
     #[test]
-    fn later_selectors_span_from_the_comma() {
-        let msg = || "Expected explicit nesting notation".to_string();
-        let fail = [
-            reject_warnings(
-                "a { > .foo, /* bar */ + .baz {} }",
-                None,
-                vec![(msg(), (1, 5, 1, 11)), (msg(), (1, 12, 1, 28))],
-            ),
-            reject_warnings(
-                "a { > .foo,\n  + .baz {} }",
-                None,
-                vec![(msg(), (1, 5, 1, 11)), (msg(), (1, 12, 2, 6))],
-            ),
-        ];
+    fn comments_and_strings_edge_cases() {
         Tester::new(
             "relative-selector-nesting-notation",
             json!(["explicit"]),
             [],
-            fail,
+            [
+                reject(
+                    "a { [data-val=\"a&b\"] {} }",
+                    Some("a { & [data-val=\"a&b\"] {} }"),
+                    expected_message("explicit"),
+                    (1, 5, 1, 21),
+                ),
+                reject_warnings(
+                    "a { > .foo,\n  + .baz {} }",
+                    Some("a { & > .foo,\n  & + .baz {} }"),
+                    vec![
+                        (expected_message("explicit"), (1, 5, 1, 11)),
+                        (expected_message("explicit"), (1, 12, 2, 6)),
+                    ],
+                ),
+            ],
+        )
+        .test();
+
+        Tester::new(
+            "relative-selector-nesting-notation",
+            json!(["implicit"]),
+            ["a { &/* comment */:hover {} }"],
+            [],
         )
         .test();
     }

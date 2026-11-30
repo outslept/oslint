@@ -4,8 +4,9 @@ use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        LONGHAND_TIME_PROPERTIES, SHORTHAND_TIME_PROPERTIES, ValueTokenKind, decl_value_span,
-        ident_name, secondary_has_flag, tokenize_value, unprefixed,
+        LONGHAND_TIME_PROPERTIES, SHORTHAND_TIME_PROPERTIES, ValueToken, ValueTokenKind,
+        decl_value_span, ident_name, is_standard_syntax_value, secondary_has_flag, tokenize_value,
+        unprefixed,
     },
 };
 
@@ -43,14 +44,35 @@ fn expected_message(minimum: f64) -> String {
     format!("Too short duration, minimum {minimum} milliseconds")
 }
 
-fn is_acceptable(unit: &str, number: f64, minimum: f64) -> bool {
-    if unit.is_empty() || number <= 0.0 {
+fn get_dimension<'a>(token: &ValueToken<'a>) -> Option<(f64, &'a str)> {
+    if !is_standard_syntax_value(token.raw) {
+        return None;
+    }
+    match token.kind {
+        ValueTokenKind::Dimension { num_len } => {
+            let number = token.raw[..num_len].parse::<f64>().ok()?;
+            let unit = &token.raw[num_len..];
+            Some((number, unit))
+        }
+        ValueTokenKind::Number => {
+            let number = token.raw.parse::<f64>().ok()?;
+            Some((number, ""))
+        }
+        _ => None,
+    }
+}
+
+fn is_acceptable(dimension: Option<(f64, &str)>, minimum: f64) -> bool {
+    let Some((num_time, unit)) = dimension else {
+        return true;
+    };
+    if num_time <= 0.0 {
         return true;
     }
-    if unit.eq_ignore_ascii_case("ms") && number < minimum {
+    if unit.eq_ignore_ascii_case("ms") && num_time < minimum {
         return false;
     }
-    if unit.eq_ignore_ascii_case("s") && number * 1000.0 < minimum {
+    if unit.eq_ignore_ascii_case("s") && num_time * 1000.0 < minimum {
         return false;
     }
     true
@@ -75,29 +97,23 @@ impl Rule for TimeMinMilliseconds {
             return;
         };
         let delay_ignored = self.ignore_delay && DELAY_PROPERTIES.contains(&property.as_str());
-
-        let mut count = 0usize;
+        let mut time_value_count = 0usize;
         for token in tokenize_value(ctx.source, value_span) {
-            if token.kind == ValueTokenKind::Comma {
-                count = 0;
-                continue;
-            }
-            let ValueTokenKind::Dimension { num_len } = token.kind else {
-                continue;
-            };
-            let unit = &token.raw[num_len..];
-            let number = token.raw[..num_len].parse::<f64>().unwrap_or(0.0);
-            let acceptable = is_acceptable(unit, number, self.minimum);
-
+            let dimension = get_dimension(&token);
+            let acceptable = is_acceptable(dimension, self.minimum);
             if is_longhand && !delay_ignored && !acceptable {
                 ctx.report(self.name(), value_span, expected_message(self.minimum));
             }
-
             if !is_shorthand {
                 continue;
             }
-            count += 1;
-            if acceptable || (self.ignore_delay && count != 1) {
+            if dimension.is_some() {
+                time_value_count += 1;
+            }
+            if token.kind == ValueTokenKind::Comma {
+                time_value_count = 0;
+            }
+            if acceptable || (self.ignore_delay && time_value_count != 1) {
                 continue;
             }
             ctx.report(self.name(), token.span, expected_message(self.minimum));
@@ -108,13 +124,14 @@ impl Rule for TimeMinMilliseconds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tester::{Tester, reject};
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     const MIN_VALUE: u64 = 100;
 
     #[test]
     fn default_config() {
+        let msg = expected_message(MIN_VALUE as f64);
         let pass = vec![
             "a { animation: none; }",
             "a { animation: none, my-animation; }",
@@ -126,101 +143,286 @@ mod tests {
             "a { TRANSITION-DELAY: 0.2s; }",
             "a { transition-delay: 3s; }",
             "a { transition-delay: 100ms; }",
+            "a { transition-delay: 200ms; }",
+            "a { transition-delay: 5000ms; }",
+            "a { transition-duration: 0.15s; }",
+            "a { -webkit-transition-duration: 0.15s; }",
             "a { transition-duration: 2.8s; }",
+            "a { transition-duration: 330ms; }",
+            "a { transition-duration: 4700ms; }",
             "a { transition: foo 0.8s linear; }",
+            "a { -webkit-transition: foo 0.8s linear; }",
+            "a { tRaNsItIoN: foo 0.8s linear; }",
+            "a { TRANSITION: foo 0.8s linear; }",
             "a { transition: foo 0.8s ease-in-out 200ms; }",
             "a { transition: foo 0.8s, bar 0.8s; }",
+            "a { animation-delay: 0.2s; }",
+            "a { -webkit-animation-delay: 0.2s; }",
+            "a { animation-delay: 3s; }",
+            "a { animation-delay: 200ms; }",
+            "a { animation-delay: 5000ms; }",
+            "a { animation-duration: 0.15s; }",
+            "a { -webkit-animation-duration: 0.15s; }",
+            "a { animation-duration: 2.8s; }",
+            "a { animation-duration: 330ms; }",
+            "a { animation-duration: 4700ms; }",
+            "a { animation: foo 0.8s linear; }",
+            "a { -webkit-animation: foo 0.8s linear; }",
+            "a { animation: foo 0.8s ease-in-out 200ms; }",
+            "a { animation: foo 0.8s, bar 0.8s; }",
+            "a { animation-delay: -2.5s; }",
+            "a { animation-delay: -150ms; }",
+            "a { animation-delay: -20ms; }",
             "a { animation: foo 0.8s ease-in-out -20ms; }",
             "a { animation-delay: 0ms; }",
             "a { animation-delay: 0; }",
         ];
-
         let fail = vec![
             reject(
                 "a { transition-delay: 0.006s; }",
                 None,
-                expected_message(MIN_VALUE as f64),
+                &msg,
                 (1, 23, 1, 29),
             ),
             reject(
                 "a { -webkit-transition-delay: 0.006s; }",
                 None,
-                expected_message(MIN_VALUE as f64),
+                &msg,
                 (1, 31, 1, 37),
             ),
             reject(
-                "a { transition-delay: 3ms; }",
+                "a { tRaNsItIoN-dElAy: 0.006s; }",
                 None,
-                expected_message(MIN_VALUE as f64),
-                (1, 23, 1, 26),
+                &msg,
+                (1, 23, 1, 29),
             ),
+            reject(
+                "a { TRANSITION-DELAY: 0.006s; }",
+                None,
+                &msg,
+                (1, 23, 1, 29),
+            ),
+            reject(
+                "a { transition-delay: 0.006S; }",
+                None,
+                &msg,
+                (1, 23, 1, 29),
+            ),
+            reject("a { transition-delay: 3ms; }", None, &msg, (1, 23, 1, 26)),
+            reject("a { transition-delay: 3MS; }", None, &msg, (1, 23, 1, 26)),
             reject(
                 "a { transition-duration: 0.009s; }",
                 None,
-                expected_message(MIN_VALUE as f64),
+                &msg,
                 (1, 26, 1, 32),
+            ),
+            reject(
+                "a { -webkit-transition-duration: 0.009s; }",
+                None,
+                &msg,
+                (1, 34, 1, 40),
+            ),
+            reject(
+                "a { transition-duration: 80ms; }",
+                None,
+                &msg,
+                (1, 26, 1, 30),
             ),
             reject(
                 "a { transition: foo 0.008s linear; }",
                 None,
-                expected_message(MIN_VALUE as f64),
+                &msg,
+                (1, 21, 1, 27),
+            ),
+            reject(
+                "a { -webkit-transition: foo 0.008s linear; }",
+                None,
+                &msg,
+                (1, 29, 1, 35),
+            ),
+            reject(
+                "a { tRaNsItIoN: foo 0.008s linear; }",
+                None,
+                &msg,
+                (1, 21, 1, 27),
+            ),
+            reject(
+                "a { TRANSITION: foo 0.008s linear; }",
+                None,
+                &msg,
                 (1, 21, 1, 27),
             ),
             reject(
                 "a { transition: foo 0.8s ease-in-out 20ms; }",
                 None,
-                expected_message(MIN_VALUE as f64),
+                &msg,
                 (1, 38, 1, 42),
             ),
             reject(
                 "a { transition: foo 0.8s ease 200ms, bar 0.8s ease 20ms; }",
                 None,
-                expected_message(MIN_VALUE as f64),
+                &msg,
                 (1, 52, 1, 56),
             ),
             reject(
-                "a { animation: foo 0.8s ease, bar 20ms ease; }",
+                "a { transition: foo 0.8s ease, bar 30ms ease; }",
                 None,
-                expected_message(MIN_VALUE as f64),
-                (1, 35, 1, 39),
+                &msg,
+                (1, 36, 1, 40),
+            ),
+            reject("a { animation-delay: 0.006s; }", None, &msg, (1, 22, 1, 28)),
+            reject(
+                "a { -webkit-animation-delay: 0.006s; }",
+                None,
+                &msg,
+                (1, 30, 1, 36),
+            ),
+            reject("a { animation-delay: 3ms; }", None, &msg, (1, 22, 1, 25)),
+            reject(
+                "a { animation-duration: 0.009s; }",
+                None,
+                &msg,
+                (1, 25, 1, 31),
             ),
             reject(
-                "a { animation-delay: 0.006s; }",
+                "a { -webkit-animation-duration: 0.009s; }",
                 None,
-                expected_message(MIN_VALUE as f64),
-                (1, 22, 1, 28),
+                &msg,
+                (1, 33, 1, 39),
             ),
             reject(
                 "a { animation-duration: 80ms; }",
                 None,
-                expected_message(MIN_VALUE as f64),
+                &msg,
                 (1, 25, 1, 29),
             ),
             reject(
                 "a { animation: foo 0.008s linear; }",
                 None,
-                expected_message(MIN_VALUE as f64),
+                &msg,
                 (1, 20, 1, 26),
             ),
+            reject(
+                "a { -webkit-animation: foo 0.008s linear; }",
+                None,
+                &msg,
+                (1, 28, 1, 34),
+            ),
+            reject(
+                "a { animation: foo 0.8s ease-in-out 20ms; }",
+                None,
+                &msg,
+                (1, 37, 1, 41),
+            ),
+            reject(
+                "a { animation: foo 0.8s ease, bar 20ms ease; }",
+                None,
+                &msg,
+                (1, 35, 1, 39),
+            ),
+            reject(
+                "a { animation: foo 0.8s ease 0.1s, bar 0.8s ease 0.01s; }",
+                None,
+                &msg,
+                (1, 50, 1, 55),
+            ),
+            reject_warnings(
+                "a { animation: foo 0.01s ease 0.8s, bar 0.8s ease 0.01s; }",
+                None,
+                vec![(msg.clone(), (1, 20, 1, 25)), (msg.clone(), (1, 51, 1, 56))],
+            ),
         ];
-
         Tester::new("time-min-milliseconds", json!([MIN_VALUE]), &pass, &fail).test();
     }
 
     #[test]
     fn ignore_delay() {
+        let msg = expected_message(MIN_VALUE as f64);
         let pass = vec![
-            "a { transition: foo 0.8s ease-in-out 20ms; }",
-            "a { animation: foo 0.8s ease-in-out 20ms; }",
-            "a { transition-delay: 20ms; }",
-            "a { animation-delay: 20ms; }",
+            "a { animation: none; }",
+            "a { animation: none, my-animation; }",
+            "a { transition: opacity var(--x) var(--y) ease-out }",
+            "a { transition-duration: 0.15s; }",
+            "a { -webkit-transition-duration: 0.15s; }",
+            "a { transition-delay: 0.006s; }",
+            "a { -webkit-transition-delay: 0.006s; }",
+            "a { transition-delay: 0.1s; }",
+            "a { -webkit-transition-delay: 0.2s; }",
+            "a { TRANSITION-DELAY: 0.2s; }",
+            "a { TRANSITION-DELAY: 0.006s; }",
+            "a { transition: foo 0.8s linear; }",
+            "a { -webkit-transition: foo 0.8s linear; }",
+            "a { animation-duration: 0.15s; }",
+            "a { -webkit-animation-duration: 0.15s; }",
+            "a { animation-delay: 0.2s; }",
+            "a { -webkit-animation-delay: 0.2s; }",
+            "a { animation-delay: 200ms; }",
+            "a { animation-delay: 0.006s; }",
+            "a { -webkit-animation-delay: 0.006s; }",
+            "a { animation: foo 0.8s ease 0.2s, bar 0.7s ease 0.2s; }",
+            "a { animation: foo 0.8s ease 0.2s, bar 0.7s ease 20ms; }",
         ];
-        let fail = vec![reject(
-            "a { transition: foo 20ms ease-in-out 0.8s; }",
-            None,
-            expected_message(MIN_VALUE as f64),
-            (1, 21, 1, 25),
-        )];
+        let fail = vec![
+            reject(
+                "a { transition-duration: 0.009s; }",
+                None,
+                &msg,
+                (1, 26, 1, 32),
+            ),
+            reject(
+                "a { -webkit-transition-duration: 0.009s; }",
+                None,
+                &msg,
+                (1, 34, 1, 40),
+            ),
+            reject(
+                "a { transition-duration: 80ms; }",
+                None,
+                &msg,
+                (1, 26, 1, 30),
+            ),
+            reject(
+                "a { transition: foo 0.008s linear; }",
+                None,
+                &msg,
+                (1, 21, 1, 27),
+            ),
+            reject(
+                "a { -webkit-transition: foo 0.008s linear; }",
+                None,
+                &msg,
+                (1, 29, 1, 35),
+            ),
+            reject(
+                "a { animation-duration: 0.009s; }",
+                None,
+                &msg,
+                (1, 25, 1, 31),
+            ),
+            reject(
+                "a { -webkit-animation-duration: 0.009s; }",
+                None,
+                &msg,
+                (1, 33, 1, 39),
+            ),
+            reject(
+                "a { animation-duration: 80ms; }",
+                None,
+                &msg,
+                (1, 25, 1, 29),
+            ),
+            reject(
+                "a { animation: foo 0.8s ease 0.2s, bar 20ms ease 0.2s; }",
+                None,
+                &msg,
+                (1, 40, 1, 44),
+            ),
+            reject_warnings(
+                "a { animation: foo 0.01s ease 0.8s, bar 20ms ease 0.01s; }",
+                None,
+                vec![(msg.clone(), (1, 20, 1, 25)), (msg.clone(), (1, 41, 1, 45))],
+            ),
+        ];
         Tester::new(
             "time-min-milliseconds",
             json!([MIN_VALUE, {"ignore": ["delay"]}]),

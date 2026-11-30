@@ -1,98 +1,94 @@
-use crate::context::LintContext;
-use crate::rules::Rule;
-use oxc_css_parser::Span;
-use oxc_css_parser::ast::*;
-use regex::Regex;
+//! Limits the number of ID selectors in a selector (`selector-max-id`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Each complex selector in a standard style rule**: Walks all ID
+//!    selectors (`#id`), including those nested inside functional
+//!    pseudo-classes (`:not(#foo)`, `:is(#bar)`, `:has(#baz)`, etc.), and
+//!    reports a violation when the total count exceeds the configured maximum.
+//! 2. **Ignored context-functional pseudo-classes**: Skips ID selectors inside
+//!    context-functional pseudo-classes (`:has`, `:is`, `:matches`, `:not`,
+//!    `:where`) matching `ignoreContextFunctionalPseudoClasses`.
+//! 3. **Non-standard exclusions**: Ignores keyframe blocks, Less detached
+//!    rulesets, custom property sets, Less mixins, and selectors containing
+//!    preprocessor interpolations (`#{...}`, `@{...}`) per
+//!    `isStandardSyntaxRule`.
+
+use oxc_css_parser::{Span, ast::QualifiedRule};
 use serde_json::{Map, Value};
+
+use crate::{
+    context::LintContext,
+    rules::Rule,
+    utils::{
+        OptionMatcher, has_interpolation, is_standard_syntax_selector, options_matches,
+        parse_option_matchers,
+    },
+};
+
+/// Formats the diagnostic message when a selector exceeds the maximum ID selector count.
+#[must_use]
+pub fn expected_message(selector: &str, max: usize) -> String {
+    format!("Too many ID selectors in \"{selector}\", maximum {max}")
+}
 
 crate::define_stx_lint! {
     /// Limits the number of ID selectors in each selector.
     ///
-    /// Set to a non-negative integer. `ignoreFunctions` takes an array of names or
-    /// `/regex/` patterns and skips arguments of matching functions. It does not
-    /// exempt pseudo-class arguments. Does not fix violations.
+    /// Set to a non-negative integer. `ignoreContextFunctionalPseudoClasses`
+    /// takes an array of pseudo-class names or `/regex/` patterns and skips ID
+    /// selectors inside matching context-functional pseudo-classes (`:not`,
+    /// `:is`, `:where`, `:has`, `:matches`). Does not fix violations.
     ///
     /// Example: `#foo {}` exceeds a maximum of `0`.
     "selector-max-id", restriction;
+
+    #[derive(Debug, Default, Clone)]
     pub struct SelectorMaxId {
+        /// Maximum allowed ID selectors per complex selector.
         max: usize,
-        ignore_functions: Vec<String>,
-        ignore_functions_regexes: Vec<Regex>,
-        ignore_context_functional_pseudo_classes: Vec<String>,
-        ignore_context_regexes: Vec<Regex>,
+        /// Matchers for `ignoreFunctions`.
+        ignore_functions: Vec<OptionMatcher>,
+        /// Matchers for `ignoreContextFunctionalPseudoClasses`.
+        ignore_context_functional_pseudo_classes: Vec<OptionMatcher>,
     }
 }
 
 impl SelectorMaxId {
+    /// Constructs the rule from primary and optional secondary configuration.
+    #[must_use]
     pub fn from_config(primary: &Value, secondary: Option<&Map<String, Value>>) -> Self {
         let max = primary.as_u64().unwrap_or(0) as usize;
-
-        let mut ignore_functions = Vec::new();
-        let mut ignore_functions_regexes = Vec::new();
-        let mut ignore_context_functional_pseudo_classes = Vec::new();
-        let mut ignore_context_regexes = Vec::new();
-
-        if let Some(sec) = secondary {
-            if let Some(Value::Array(arr)) = sec.get("ignoreFunctions") {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        if let Some(re) = parse_regex_string(s) {
-                            ignore_functions_regexes.push(re);
-                        } else {
-                            ignore_functions.push(s.to_string());
-                        }
-                    }
-                }
-            }
-            if let Some(Value::Array(arr)) = sec.get("ignoreContextFunctionalPseudoClasses") {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        if let Some(re) = parse_regex_string(s) {
-                            ignore_context_regexes.push(re);
-                        } else {
-                            ignore_context_functional_pseudo_classes.push(s.to_string());
-                        }
-                    }
-                }
-            }
-        }
+        let ignore_functions = parse_option_matchers(secondary, "ignoreFunctions");
+        let ignore_context_functional_pseudo_classes =
+            parse_option_matchers(secondary, "ignoreContextFunctionalPseudoClasses");
 
         Self {
             max,
             ignore_functions,
-            ignore_functions_regexes,
             ignore_context_functional_pseudo_classes,
-            ignore_context_regexes,
         }
     }
 
+    /// Returns `true` if `func_name` matches `ignoreFunctions`.
     fn is_ignored_function(&self, func_name: &str) -> bool {
-        if self.ignore_functions.iter().any(|f| f == func_name) {
-            return true;
-        }
-        self.ignore_functions_regexes
-            .iter()
-            .any(|re| re.is_match(func_name))
+        options_matches(&self.ignore_functions, func_name)
     }
 
+    /// Returns `true` if `pseudo_raw` is a context-functional pseudo-class matching
+    /// `ignoreContextFunctionalPseudoClasses` (`isContextFunctionalPseudoClass`).
     fn is_ignored_context_pseudo(&self, pseudo_raw: &str) -> bool {
-        if self
-            .ignore_context_functional_pseudo_classes
-            .iter()
-            .any(|p| p == pseudo_raw)
-        {
-            return true;
-        }
-        self.ignore_context_regexes
-            .iter()
-            .any(|re| re.is_match(pseudo_raw))
+        is_context_functional_pseudo_class(pseudo_raw)
+            && options_matches(&self.ignore_context_functional_pseudo_classes, pseudo_raw)
     }
 
+    /// Counts ID selectors in `selector_str` after stripping comments and strings.
     fn count_ids_in_selector(&self, selector_str: &str) -> usize {
         let stripped = strip_comments_and_strings(selector_str);
         self.count_ids_recursive(&stripped)
     }
 
+    /// Recursively counts `#id` selectors in `s`, respecting ignored pseudo-classes and functions.
     fn count_ids_recursive(&self, s: &str) -> usize {
         let bytes = s.as_bytes();
         let len = bytes.len();
@@ -104,10 +100,10 @@ impl SelectorMaxId {
 
             if b == b'[' {
                 i += 1;
-                let mut depth = 1;
+                let mut depth = 1usize;
                 while i < len && depth > 0 {
                     if bytes[i] == b'\\' {
-                        i += 2;
+                        i = skip_escape(s, i);
                         continue;
                     }
                     if bytes[i] == b'[' {
@@ -126,64 +122,69 @@ impl SelectorMaxId {
                 if i < len && bytes[i] == b':' {
                     i += 1;
                 }
-                let name_start = start;
-                while i < len && is_ident_char(bytes[i]) {
-                    i += 1;
+                while i < len {
+                    if bytes[i] == b'\\' {
+                        i = skip_escape(s, i);
+                    } else if is_ident_char(bytes[i]) {
+                        i += 1;
+                    } else {
+                        break;
+                    }
                 }
-                let pseudo_raw = &s[name_start..i];
+                let pseudo_raw = &s[start..i];
                 if i < len && bytes[i] == b'(' {
                     let args_start = i + 1;
-                    let close_idx = find_matching_paren(bytes, i);
+                    let close_idx = find_matching_paren(s, i);
                     let inner = &s[args_start..close_idx];
-                    i = if close_idx < len { close_idx + 1 } else { len };
-
+                    i = (close_idx + 1).min(len);
                     if self.is_ignored_context_pseudo(pseudo_raw) {
                         continue;
                     }
-
                     for arg in split_top_level_commas(inner) {
                         count += self.count_ids_recursive(arg);
                     }
-                    continue;
                 }
                 continue;
             }
 
             if is_ident_start(b) {
                 let start = i;
-                while i < len && is_ident_char(bytes[i]) {
-                    i += 1;
+                while i < len {
+                    if bytes[i] == b'\\' {
+                        i = skip_escape(s, i);
+                    } else if is_ident_char(bytes[i]) {
+                        i += 1;
+                    } else {
+                        break;
+                    }
                 }
                 let ident = &s[start..i];
                 if i < len && bytes[i] == b'(' {
                     let args_start = i + 1;
-                    let close_idx = find_matching_paren(bytes, i);
+                    let close_idx = find_matching_paren(s, i);
                     let inner = &s[args_start..close_idx];
-                    i = if close_idx < len { close_idx + 1 } else { len };
-
+                    i = (close_idx + 1).min(len);
                     if self.is_ignored_function(ident) {
                         continue;
                     }
-
                     for arg in split_top_level_commas(inner) {
                         count += self.count_ids_recursive(arg);
                     }
-                    continue;
                 }
                 continue;
             }
 
             if b == b'#' {
                 if i + 1 < len && bytes[i + 1] == b'{' {
-                    let close_idx = find_matching_brace(bytes, i + 1);
-                    i = if close_idx < len { close_idx + 1 } else { len };
+                    let close_idx = find_matching_brace(s, i + 1);
+                    i = (close_idx + 1).min(len);
                     continue;
                 }
                 i += 1;
                 let id_start = i;
                 while i < len {
-                    if bytes[i] == b'\\' && i + 1 < len {
-                        i += 2;
+                    if bytes[i] == b'\\' {
+                        i = skip_escape(s, i);
                     } else if is_ident_char(bytes[i]) {
                         i += 1;
                     } else {
@@ -196,8 +197,8 @@ impl SelectorMaxId {
                 continue;
             }
 
-            if b == b'\\' && i + 1 < len {
-                i += 2;
+            if b == b'\\' {
+                i = skip_escape(s, i);
                 continue;
             }
 
@@ -214,45 +215,73 @@ impl Rule for SelectorMaxId {
     }
 
     fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
-        let prelude_raw = ctx.slice(rule.selector.span);
-        if prelude_raw.contains("#{") || prelude_raw.contains("@{") {
+        if ctx.in_keyframes() || ctx.less_detached_depth > 0 {
             return;
         }
+
+        let prelude_raw = ctx.slice(rule.selector.span);
+        if prelude_raw.trim_end().ends_with(':')
+            || has_interpolation(prelude_raw)
+            || !is_standard_syntax_selector(prelude_raw)
+        {
+            return;
+        }
+
         for sel in &rule.selector.selectors {
             let (stripped_span, selector_str) = strip_selector_span(ctx.source, sel.span);
+            if has_interpolation(selector_str) {
+                continue;
+            }
+
             let count = self.count_ids_in_selector(selector_str);
             if count > self.max {
                 ctx.report(
                     self.name(),
                     stripped_span,
-                    format!(
-                        "Too many ID selectors in \"{}\", maximum {}",
-                        selector_str, self.max
-                    ),
+                    expected_message(selector_str, self.max),
                 );
             }
         }
     }
 }
 
-fn parse_regex_string(s: &str) -> Option<Regex> {
-    if s.starts_with('/')
-        && s.len() >= 2
-        && let Some(last_slash) = s.rfind('/')
-        && last_slash > 0
-    {
-        let pattern = &s[1..last_slash];
-        let flags = &s[last_slash + 1..];
-        let full_pattern = if flags.contains('i') {
-            format!("(?i){}", pattern)
-        } else {
-            pattern.to_string()
-        };
-        return Regex::new(&full_pattern).ok();
-    }
-    None
+/// Checks whether `pseudo_raw` is one of Stylelint's context-functional pseudo-classes
+/// (`:has`, `:is`, `:matches`, `:not`, `:where`, including vendor-prefixed variants).
+fn is_context_functional_pseudo_class(pseudo_raw: &str) -> bool {
+    let without_colons = pseudo_raw.trim_start_matches(':');
+    let unprefixed = strip_vendor_prefix(without_colons);
+    matches!(
+        unprefixed.to_ascii_lowercase().as_str(),
+        "has" | "is" | "matches" | "not" | "where"
+    )
 }
 
+/// Strips a standard vendor prefix (`-webkit-`, `-moz-`, etc.) from `s`.
+fn strip_vendor_prefix(s: &str) -> &str {
+    if let Some(rest) = s.strip_prefix('-')
+        && !rest.starts_with('-')
+        && let Some(idx) = rest.find('-')
+    {
+        return &rest[idx + 1..];
+    }
+    s
+}
+
+/// Advances past a backslash escape sequence in `s`, respecting UTF-8 character boundaries.
+#[inline]
+fn skip_escape(s: &str, backslash_idx: usize) -> usize {
+    if backslash_idx + 1 >= s.len() {
+        return s.len();
+    }
+    backslash_idx
+        + 1
+        + s[backslash_idx + 1..]
+            .chars()
+            .next()
+            .map_or(1, char::len_utf8)
+}
+
+/// Computes the trimmed span and slice of a selector (`getStrippedSelectorSource`).
 fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
     let raw = &source[span.start as usize..span.end as usize];
     let trimmed_start = raw.trim_start();
@@ -269,21 +298,25 @@ fn strip_selector_span(source: &str, span: Span) -> (Span, &str) {
     )
 }
 
+#[inline]
 fn is_ident_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
 }
 
+#[inline]
 fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
 }
 
-fn find_matching_paren(bytes: &[u8], open_pos: usize) -> usize {
+/// Finds the matching `)` for the `(` at `open_pos` in `s`.
+fn find_matching_paren(s: &str, open_pos: usize) -> usize {
+    let bytes = s.as_bytes();
     let len = bytes.len();
     let mut i = open_pos + 1;
-    let mut depth = 1;
+    let mut depth = 1usize;
     while i < len {
         if bytes[i] == b'\\' {
-            i += 2;
+            i = skip_escape(s, i);
             continue;
         }
         if bytes[i] == b'(' {
@@ -299,13 +332,15 @@ fn find_matching_paren(bytes: &[u8], open_pos: usize) -> usize {
     len
 }
 
-fn find_matching_brace(bytes: &[u8], open_pos: usize) -> usize {
+/// Finds the matching `}` for the `{` at `open_pos` in `s`.
+fn find_matching_brace(s: &str, open_pos: usize) -> usize {
+    let bytes = s.as_bytes();
     let len = bytes.len();
     let mut i = open_pos + 1;
-    let mut depth = 1;
+    let mut depth = 1usize;
     while i < len {
         if bytes[i] == b'\\' {
-            i += 2;
+            i = skip_escape(s, i);
             continue;
         }
         if bytes[i] == b'{' {
@@ -321,6 +356,7 @@ fn find_matching_brace(bytes: &[u8], open_pos: usize) -> usize {
     len
 }
 
+/// Splits `s` on top-level commas outside `(...)` and `[...]`.
 fn split_top_level_commas(s: &str) -> Vec<&str> {
     let bytes = s.as_bytes();
     let len = bytes.len();
@@ -333,7 +369,7 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
-            i += 2;
+            i = skip_escape(s, i);
             continue;
         }
         match b {
@@ -353,19 +389,23 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
     result
 }
 
+/// Replaces block comments and string literals in `s` with spaces so `#` inside
+/// comments or strings is never counted as an ID selector.
 fn strip_comments_and_strings(s: &str) -> String {
     let bytes = s.as_bytes();
     let len = bytes.len();
-    let mut out = Vec::with_capacity(len);
+    let mut out = String::with_capacity(len);
     let mut i = 0;
+
     while i < len {
-        if bytes[i] == b'\\' && i + 1 < len {
-            out.push(bytes[i]);
-            out.push(bytes[i + 1]);
-            i += 2;
+        if bytes[i] == b'\\' {
+            let next = skip_escape(s, i);
+            out.push_str(&s[i..next]);
+            i = next;
             continue;
         }
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            out.push(' ');
             i += 2;
             while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
@@ -375,35 +415,34 @@ fn strip_comments_and_strings(s: &str) -> String {
         }
         if bytes[i] == b'"' || bytes[i] == b'\'' {
             let quote = bytes[i];
-            out.push(b' ');
+            out.push(' ');
             i += 1;
             while i < len && bytes[i] != quote {
                 if bytes[i] == b'\\' {
-                    i += 2;
+                    i = skip_escape(s, i);
                 } else {
                     i += 1;
                 }
             }
-            i += 1;
+            i = (i + 1).min(len);
             continue;
         }
-        out.push(bytes[i]);
-        i += 1;
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
-    String::from_utf8_lossy(&out).into_owned()
+
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
+    use super::expected_message as expected;
     use crate::tester::{Tester, reject, reject_warnings};
 
     const NAME: &str = super::SelectorMaxId::NAME;
-
-    fn expected(selector: &str, max: usize) -> String {
-        format!("Too many ID selectors in \"{selector}\", maximum {max}")
-    }
 
     #[test]
     fn sanity_checks() {
@@ -686,6 +725,27 @@ mod tests {
         Tester::new(
             NAME,
             json!([0, { "ignoreContextFunctionalPseudoClasses": [":not", "/^:(h|H)as$/"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn extra_utf8_and_non_context_pseudo_cases() {
+        let pass = ["a[href=\"#foo\"] {}", "a:where(#привет) {}"];
+        let fail = [
+            reject(
+                ":--foo(#foo) {}",
+                None,
+                expected(":--foo(#foo)", 0),
+                (1, 1, 1, 13),
+            ),
+            reject("#\\я {}", None, expected("#\\я", 0), (1, 1, 1, 4)),
+        ];
+        Tester::new(
+            NAME,
+            json!([0, { "ignoreContextFunctionalPseudoClasses": [":where", ":--foo"] }]),
             pass,
             fail,
         )

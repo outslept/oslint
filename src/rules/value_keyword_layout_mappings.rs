@@ -7,7 +7,6 @@ use crate::{
         physical_to_flow_relative_value_keyword, tokenize_value,
     },
 };
-use oxc_css_parser::Span;
 
 crate::define_stx_lint! {
     /// Enforces physical or flow-relative value keywords for properties with layout mappings.
@@ -43,10 +42,12 @@ impl ValueKeywordLayoutMappings {
         })
     }
 }
+
 impl Rule for ValueKeywordLayoutMappings {
     fn name(&self) -> &'static str {
         Self::NAME
     }
+
     fn check_declaration<'a>(
         &self,
         decl: &'a oxc_css_parser::ast::Declaration<'a>,
@@ -62,24 +63,27 @@ impl Rule for ValueKeywordLayoutMappings {
             return;
         }
         let prop_lower = prop.to_ascii_lowercase();
-        let flow_list = flow_relative_value_keywords_for_property(&prop_lower);
-        if flow_list.is_none() && !self.physical {
+        let Some(flow_list) = flow_relative_value_keywords_for_property(&prop_lower) else {
             return;
-        }
-        if flow_list.is_none() && self.physical {
-            return;
-        }
+        };
         let Some(vspan) = decl_value_span(ctx.source, decl) else {
             return;
         };
-        let trans = if self.physical {
-            Some("flow-relative")
+        let kind = if self.physical {
+            "flow-relative"
         } else {
-            Some("physical")
+            "physical"
         };
+
         for token in tokenize_value(ctx.source, vspan) {
             if token.kind != ValueTokenKind::Ident {
                 continue;
+            }
+            if token.span.start > vspan.start {
+                let prev = ctx.source.as_bytes()[token.span.start as usize - 1];
+                if matches!(prev, b'$' | b'@' | b'{') {
+                    continue;
+                }
             }
             let keyword = token.raw;
             if !is_standard_syntax_value(keyword) {
@@ -87,7 +91,7 @@ impl Rule for ValueKeywordLayoutMappings {
             }
             let lower = keyword.to_ascii_lowercase();
             let is_disallowed = if self.physical {
-                flow_list.is_some_and(|list| list.iter().any(|k| *k == lower))
+                flow_list.contains(&lower.as_str())
             } else {
                 physical_to_flow_relative_value_keyword(&prop_lower, &lower).is_some()
             };
@@ -97,87 +101,82 @@ impl Rule for ValueKeywordLayoutMappings {
             if options_matches(&self.ignore_keywords, keyword) {
                 continue;
             }
-            let kind = trans.unwrap_or("physical");
             ctx.report(
                 self.name(),
                 token.span,
                 format!("Disallowed {kind} keyword \"{keyword}\""),
             );
         }
-        let _ = Span { start: 0, end: 0 };
     }
 }
+
 #[cfg(test)]
 mod tests {
-
+    use super::ValueKeywordLayoutMappings;
     use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
+
+    const NAME: &str = ValueKeywordLayoutMappings::NAME;
+
+    fn rejected(kind: &str, keyword: &str) -> String {
+        format!("Disallowed {kind} keyword \"{keyword}\"")
+    }
+
     #[test]
     fn physical() {
-        let pass = vec![
+        let pass = [
             "a { float: left; }",
             "a { text-align: right; }",
             "a { resize: horizontal; }",
             "a { caption-side: top; }",
             "a { caption-side: block-start; }",
         ];
-        let fail = vec![
+        let fail = [
             reject(
                 "a { float: inline-start; }",
                 None,
-                "Disallowed flow-relative keyword \"inline-start\"",
+                rejected("flow-relative", "inline-start"),
                 (1, 12, 1, 24),
             ),
             reject(
                 "a { clear: inline-end; }",
                 None,
-                "Disallowed flow-relative keyword \"inline-end\"",
+                rejected("flow-relative", "inline-end"),
                 (1, 12, 1, 22),
             ),
             reject(
                 "a { resize: inline; }",
                 None,
-                "Disallowed flow-relative keyword \"inline\"",
+                rejected("flow-relative", "inline"),
                 (1, 13, 1, 19),
             ),
             reject(
                 "a { text-align: start; }",
                 None,
-                "Disallowed flow-relative keyword \"start\"",
+                rejected("flow-relative", "start"),
                 (1, 17, 1, 22),
             ),
             reject(
                 "a { text-align-last: end; }",
                 None,
-                "Disallowed flow-relative keyword \"end\"",
+                rejected("flow-relative", "end"),
                 (1, 22, 1, 25),
             ),
             reject_warnings(
                 "a { offset-anchor: block-start inline-end; }",
                 None,
                 vec![
-                    (
-                        "Disallowed flow-relative keyword \"block-start\"".to_string(),
-                        (1, 20, 1, 31),
-                    ),
-                    (
-                        "Disallowed flow-relative keyword \"inline-end\"".to_string(),
-                        (1, 32, 1, 42),
-                    ),
+                    (rejected("flow-relative", "block-start"), (1, 20, 1, 31)),
+                    (rejected("flow-relative", "inline-end"), (1, 32, 1, 42)),
                 ],
             ),
         ];
-        Tester::new(
-            "value-keyword-layout-mappings",
-            json!(["physical"]),
-            &pass,
-            &fail,
-        )
-        .test();
+        Tester::new(NAME, json!(["physical"]), pass, fail).test();
     }
+
     #[test]
     fn flow_relative() {
-        let pass = vec![
+        let pass = [
             "a { float: inline-start; }",
             "a { resize: inline; }",
             "a { text-align: start; }",
@@ -187,26 +186,89 @@ mod tests {
             "a { text-align: -webkit-left; }",
             "a { margin-left: 0; }",
         ];
-        let fail = vec![
+        let fail = [
             reject(
                 "a { float: left; }",
                 None,
-                "Disallowed physical keyword \"left\"",
+                rejected("physical", "left"),
                 (1, 12, 1, 16),
             ),
             reject(
-                "a { text-align: right; }",
+                "a { resize: horizontal; }",
                 None,
-                "Disallowed physical keyword \"right\"",
-                (1, 17, 1, 22),
+                rejected("physical", "horizontal"),
+                (1, 13, 1, 23),
+            ),
+            reject(
+                "a { text-align: left; }",
+                None,
+                rejected("physical", "left"),
+                (1, 17, 1, 21),
+            ),
+            reject_warnings(
+                "a { offset-anchor: top left; }",
+                None,
+                vec![
+                    (rejected("physical", "top"), (1, 20, 1, 23)),
+                    (rejected("physical", "left"), (1, 24, 1, 28)),
+                ],
             ),
         ];
+        Tester::new(NAME, json!(["flow-relative"]), pass, fail).test();
+    }
+
+    #[test]
+    fn ignore_properties() {
+        let pass = ["a { text-align: left; }", "a { offset-anchor: top left; }"];
+        let fail = [reject(
+            "a { float: left; }",
+            None,
+            rejected("physical", "left"),
+            (1, 12, 1, 16),
+        )];
         Tester::new(
-            "value-keyword-layout-mappings",
-            json!(["flow-relative"]),
-            &pass,
-            &fail,
+            NAME,
+            json!(["flow-relative", { "ignoreProperties": ["text-align", "/^offset-/"] }]),
+            pass,
+            fail,
         )
         .test();
+    }
+
+    #[test]
+    fn ignore_keywords() {
+        let pass = ["a { float: left; }", "a { resize: horizontal; }"];
+        let fail = [reject(
+            "a { float: right; }",
+            None,
+            rejected("physical", "right"),
+            (1, 12, 1, 17),
+        )];
+        Tester::new(
+            NAME,
+            json!(["flow-relative", { "ignoreKeywords": ["left", "/^hor/"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn empty_directionality() {
+        let fail = [reject(
+            "a { float: left; }",
+            None,
+            rejected("physical", "left"),
+            (1, 12, 1, 16),
+        )];
+        Tester::new(NAME, json!(["flow-relative"]), [], fail).test();
+    }
+
+    #[test]
+    fn scss() {
+        let pass = ["$foo: left;", "a { float: $foo; }", "a { float: #{$foo}; }"];
+        Tester::new(NAME, json!(["flow-relative"]), pass, [])
+            .with_custom_syntax("postcss-scss")
+            .test();
     }
 }

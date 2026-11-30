@@ -22,6 +22,7 @@ fn strings_lower(v: &serde_json::Value) -> Vec<String> {
         _ => vec![],
     }
 }
+
 fn parse_ignore_map(
     secondary: Option<&serde_json::Map<String, serde_json::Value>>,
     key: &str,
@@ -82,9 +83,11 @@ impl UnitDisallowedList {
             ignore_media: parse_ignore_map(secondary, "ignoreMediaFeatureNames"),
         }
     }
+
     fn is_disallowed(&self, unit: &str) -> bool {
         self.disallowed.iter().any(|u| u.eq_ignore_ascii_case(unit))
     }
+
     fn property_ignores(&self, unit: &str, prop: &str) -> bool {
         let lower = unit.to_ascii_lowercase();
         self.ignore_properties
@@ -92,6 +95,7 @@ impl UnitDisallowedList {
             .filter(|(u, _)| *u == lower)
             .any(|(_, ms)| options_matches(ms, prop))
     }
+
     fn media_ignores(&self, unit: &str, name: &str) -> bool {
         let lower = unit.to_ascii_lowercase();
         self.ignore_media
@@ -99,6 +103,7 @@ impl UnitDisallowedList {
             .filter(|(u, _)| *u == lower)
             .any(|(_, ms)| options_matches(ms, name))
     }
+
     fn check_tokens<'a>(
         &self,
         tokens: &[crate::utils::ValueToken<'a>],
@@ -127,6 +132,9 @@ impl UnitDisallowedList {
                     if skip_from.is_some_and(|f| depth < f) {
                         skip_from = None;
                     }
+                }
+                _ if token.raw == "(" => {
+                    depth += 1;
                 }
                 _ if skip_from.is_some() => {}
                 ValueTokenKind::Dimension { num_len } => {
@@ -159,36 +167,16 @@ impl UnitDisallowedList {
             }
         }
     }
-}
-impl Rule for UnitDisallowedList {
-    fn name(&self) -> &'static str {
-        Self::NAME
-    }
-    fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let Some(prop) = ident_name(&decl.name) else {
-            return;
-        };
-        if is_unicode_range_descriptor(prop, &ctx.ancestors) {
-            return;
-        }
-        let Some(sp) = decl_value_span(ctx.source, decl) else {
-            return;
-        };
-        let tokens = tokenize_value(ctx.source, sp);
-        self.check_tokens(&tokens, prop, ctx);
-    }
-    fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
-        if !at_rule.name.name.eq_ignore_ascii_case("media") {
-            return;
-        }
-        let Some(sp) = at_rule_prelude_span(ctx.source, at_rule) else {
-            return;
-        };
+
+    fn check_media_prelude_span<'a>(&self, sp: Span, ctx: &mut LintContext<'a>) {
         let params = ctx.slice(sp);
         for group in media_feature_groups(params) {
             let name = params[group.name_start..group.name_end].to_ascii_lowercase();
             let mut dimensions = group.dimensions.into_iter().peekable();
             for (start, end) in group.values {
+                while dimensions.peek().is_some_and(|d| d.0 < start) {
+                    dimensions.next();
+                }
                 let unit_start = if dimensions.peek().is_some_and(|d| d.0 == start) {
                     dimensions.next().unwrap().2
                 } else if params.as_bytes()[end - 1] == b'%' {
@@ -212,42 +200,226 @@ impl Rule for UnitDisallowedList {
         }
     }
 }
+
+impl Rule for UnitDisallowedList {
+    fn name(&self) -> &'static str {
+        Self::NAME
+    }
+
+    fn check_stylesheet<'a>(
+        &self,
+        ast: &'a oxc_css_parser::ast::Stylesheet<'a>,
+        ctx: &mut LintContext<'a>,
+    ) {
+        if !ast.statements.is_empty() {
+            return;
+        }
+        let s = ctx.source.trim_start();
+        if s.len() >= 6 && s[..6].eq_ignore_ascii_case("@media") {
+            let leading = ctx.source.len() - s.len();
+            let prelude_start = leading + 6;
+            let prelude_end = ctx.source[prelude_start..]
+                .find(['{', ';'])
+                .map_or(ctx.source.len(), |i| prelude_start + i);
+            if prelude_start < prelude_end {
+                self.check_media_prelude_span(
+                    Span {
+                        start: prelude_start as u32,
+                        end: prelude_end as u32,
+                    },
+                    ctx,
+                );
+            }
+        }
+    }
+
+    fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
+        let Some(prop) = ident_name(&decl.name) else {
+            return;
+        };
+        if is_unicode_range_descriptor(prop, &ctx.ancestors) {
+            return;
+        }
+        let Some(sp) = decl_value_span(ctx.source, decl) else {
+            return;
+        };
+        let tokens = tokenize_value(ctx.source, sp);
+        self.check_tokens(&tokens, prop, ctx);
+    }
+
+    fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
+        if !at_rule.name.name.eq_ignore_ascii_case("media") {
+            return;
+        }
+        let Some(sp) = at_rule_prelude_span(ctx.source, at_rule) else {
+            return;
+        };
+        self.check_media_prelude_span(sp, ctx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-
-    use crate::tester::{Tester, reject, reject_message};
+    use crate::tester::{Tester, reject};
     use serde_json::json;
+
+    fn rejected(unit: &str) -> String {
+        format!("Disallowed unit \"{unit}\"")
+    }
+
     #[test]
-    fn unit_spans() {
+    fn array_primary() {
+        let pass = vec![
+            "a { line-height: 1; }",
+            "a { color: #000; }",
+            "a { top: 0; left: 0; }",
+            "a { font-size: 100%; }",
+            "a { line-height: 1.2rem; }",
+            "a { line-height: 1.2rEm; }",
+            "a { line-height: 1.2REM; }",
+            "a { font-size: .5rem; }",
+            "a { font-size: 0.5rem; }",
+            "a { margin: 0 10em 5rem 2in; }",
+            "a { background-position: top right, 1em 5vh; }",
+            "a { top: calc(10em - 3em); }",
+            "a { top: calc(10em*2rem); }",
+            "a { background-image: linear-gradient(to right, white calc(100% - 50em), silver); }",
+            "a { width: /* 100px */ 1em; }",
+            "a::before { content: \"10px\"}",
+            "a { font-size: $fs10px; }",
+            "a { font-size: --some-fs-10px; }",
+            "a { background-url: url(10vmin); }",
+            "a { background-url: uRl(10vmin); }",
+            "a { background-url: URL(10vmin); }",
+            "a { margin10px: 10em; }",
+            "a10px { margin: 10em; }",
+            "#a10px { margin: 10em; }",
+            ".a10px { margin: 10em; }",
+            "input[type=10px] { margin: 10em; }",
+            "a:hover10px { margin: 10em; }",
+            "a::before10px { margin: 10em; }",
+            "a { margin: calc(100% - #{margin * 2}); }",
+            "@media (min-width: 10em) {}",
+            "@media (min-width: 10em)\n  and (max-width: 20em) {}",
+            "@font-face { unicode-range: U+0100-024F; }",
+        ];
         let fail = vec![
             reject(
-                "a { font-size: 80%; }",
+                "a { font-size: 13px; }",
                 None,
-                "Disallowed unit \"%\"",
-                (1, 18, 1, 19),
+                rejected("px"),
+                (1, 18, 1, 20),
             ),
             reject(
-                "@media (min-width: 10px) {}",
+                "a { font-size: 13pX; }",
                 None,
-                "Disallowed unit \"px\"",
+                rejected("pX"),
+                (1, 18, 1, 20),
+            ),
+            reject(
+                "a { font-size: 13PX; }",
+                None,
+                rejected("PX"),
+                (1, 18, 1, 20),
+            ),
+            reject(
+                "a { width: 100vmin; }",
+                None,
+                rejected("vmin"),
+                (1, 15, 1, 19),
+            ),
+            reject(
+                "a { line-height: .1px; }",
+                None,
+                rejected("px"),
+                (1, 20, 1, 22),
+            ),
+            reject(
+                "a { line-height: 0.1px; }",
+                None,
+                rejected("px"),
+                (1, 21, 1, 23),
+            ),
+            reject(
+                "a { border-left: 1px solid #ccc; }",
+                None,
+                rejected("px"),
+                (1, 19, 1, 21),
+            ),
+            reject(
+                "a { margin: 0 20px; }",
+                None,
+                rejected("px"),
+                (1, 17, 1, 19),
+            ),
+            reject(
+                "a { margin: 0 0 0 20px; }",
+                None,
+                rejected("px"),
+                (1, 21, 1, 23),
+            ),
+            reject(
+                "a { background-position: top right, 1em 5px; }",
+                None,
+                rejected("px"),
+                (1, 42, 1, 44),
+            ),
+            reject(
+                "a { top: calc(100px - 30vh); }",
+                None,
+                rejected("px"),
+                (1, 18, 1, 20),
+            ),
+            reject(
+                "a { top: calc(100px*2); }",
+                None,
+                rejected("px"),
+                (1, 18, 1, 20),
+            ),
+            reject(
+                "a { background-image: linear-gradient(to right, white calc(100vh - 5vmin), silver); }",
+                None,
+                rejected("vmin"),
+                (1, 69, 1, 73),
+            ),
+            reject(
+                "a { margin: calc(100% - #{$margin * 2px}); }",
+                None,
+                rejected("px"),
+                (1, 38, 1, 40),
+            ),
+            reject(
+                "@media (min-width: 13px) {}",
+                None,
+                rejected("px"),
                 (1, 22, 1, 24),
             ),
+            reject(
+                "@media (min-width: 10em)\n  and (max-width: 20px) {}",
+                None,
+                rejected("px"),
+                (2, 21, 2, 23),
+            ),
+            reject(
+                "@media (width < 10.01px) {}",
+                None,
+                rejected("px"),
+                (1, 22, 1, 24),
+            ),
+            reject(
+                "@font-face { color: U+0100-024F; }",
+                None,
+                rejected("F"),
+                (1, 31, 1, 32),
+            ),
+            reject(
+                "a { unicode-range: U+0100-024F; }",
+                None,
+                rejected("F"),
+                (1, 30, 1, 31),
+            ),
         ];
-        Tester::new("unit-disallowed-list", json!(["%", "px"]), [], &fail).test();
-    }
-    #[test]
-    fn default_config() {
-        let pass = vec![
-            "a { margin: 1em; }",
-            "a { margin: 0; }",
-            "a { color: #000; }",
-            "a { transform: rotate(45deg); }",
-        ];
-        let fail = vec![
-            reject_message("a { margin: 10px; }", None, "Disallowed unit \"px\""),
-            reject_message("a { margin: 10vmin; }", None, "Disallowed unit \"vmin\""),
-            reject_message("a { margin: 1f; }", None, "Disallowed unit \"f\""),
-        ];
+
         Tester::new(
             "unit-disallowed-list",
             json!(["px", "vmin", "f"]),
@@ -256,50 +428,292 @@ mod tests {
         )
         .test();
     }
+
     #[test]
-    fn unicode_range_is_ignored_only_as_a_font_face_descriptor() {
+    fn string_primary() {
+        let pass = vec!["a { line-height: 1em; }"];
+        let fail = vec![reject(
+            "a { line-height: 1px; }",
+            None,
+            rejected("px"),
+            (1, 19, 1, 21),
+        )];
+
+        Tester::new("unit-disallowed-list", json!("px"), &pass, &fail).test();
+    }
+
+    #[test]
+    fn ignore_properties() {
+        let pass = vec![
+            "a { font-size: 13px; }",
+            "a { font-size: 13pX; }",
+            "a { margin: 0 20px; }",
+            "a { margin: 0 0 0 20Px; }",
+            "a { width: 100vmin; }",
+            "a { height: 99vmIn; }",
+            "a { border: 1px solid purple; }",
+            "a { border-bottom-width: 6px; }",
+        ];
+        let fail = vec![
+            reject(
+                "a { line-height: .1px; }",
+                None,
+                rejected("px"),
+                (1, 20, 1, 22),
+            ),
+            reject(
+                "a { background-image: linear-gradient(to right, white calc(100vh - 5vmin), silver); }",
+                None,
+                rejected("vmin"),
+                (1, 69, 1, 73),
+            ),
+            reject(
+                "a { -moz-border-radius-topright: 40px; }",
+                None,
+                rejected("px"),
+                (1, 36, 1, 38),
+            ),
+        ];
+
         Tester::new(
             "unit-disallowed-list",
-            json!(["f"]),
-            ["@font-face { unicode-range: U+0100-024F; }"],
-            [reject(
-                "a { unicode-range: U+0100-024F; }",
-                None,
-                "Disallowed unit \"F\"",
-                (1, 30, 1, 31),
-            )],
+            json!([
+                ["px", "vmin"],
+                {
+                    "ignoreProperties": {
+                        "px": ["font-size", "margin", "/^border/"],
+                        "vmin": ["width", "height"]
+                    }
+                }
+            ]),
+            &pass,
+            &fail,
         )
         .test();
     }
 
     #[test]
-    fn media_percentages_and_case_insensitive_feature_names() {
+    fn ignore_properties_regex_and_string() {
+        let pass = vec![
+            "a { border: 1px solid purple; }",
+            "a { border-bottom-width: 6px; }",
+        ];
+        let fail = vec![reject(
+            "a { line-height: .1px; }",
+            None,
+            rejected("px"),
+            (1, 20, 1, 22),
+        )];
+
         Tester::new(
             "unit-disallowed-list",
-            json!([["px", "%"], {"ignoreMediaFeatureNames": {"px": ["min-width"], "%": ["width"]}}]),
-            ["@media (MIN-WIDTH: 960px), (WIDTH > 20%) {}"],
-            [reject(
+            json!([
+                ["px", "vmin"],
+                {
+                    "ignoreProperties": {
+                        "px": ["font-size", "margin", "/^border/"],
+                        "vmin": "width"
+                    }
+                }
+            ]),
+            &pass,
+            &fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn ignore_functions() {
+        let pass = vec![
+            "a { margin: calc(50% - 100px) }",
+            "a { margin: min(calc(50px * 2)) }",
+            "a { margin: calc(max(50px)) }",
+            "a { transform: translate(100px, 100px) }",
+            "a { transform: translateX(100px) }",
+        ];
+        let fail = vec![
+            reject("a { margin: 100px }", None, rejected("px"), (1, 16, 1, 18)),
+            reject(
+                "a { translate: 100px }",
+                None,
+                rejected("px"),
+                (1, 19, 1, 21),
+            ),
+        ];
+
+        Tester::new(
+            "unit-disallowed-list",
+            json!([
+                ["px"],
+                {
+                    "ignoreFunctions": ["calc", "/^translate/"]
+                }
+            ]),
+            &pass,
+            &fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn ignore_media_feature_names() {
+        let pass = vec![
+            "@media (min-width: 960px) { body { font-size: 13em } }",
+            "@media (width: 960%) { /* body { font-size: 13em } */ }",
+            "@media (min-width: 960%) { /* body { font-size: 13em } */ }",
+            "a { @media (min-width: 960px) { body { font-size: 13em } } }",
+            "@media print and (min-resolution: 300dpi) {\u{00a0}body { font-size: 13em } }",
+            "@media print { body { font-size: 40pt } }",
+            "@media screen, print { body { line-height: 1.2 } }",
+            "@MEDIA (min-width: 960px) { body { font-size: 13em } }",
+            "@media (MIN-WIDTH: 960px) { body { font-size: 13em } }",
+            "@media (height > -100px) { body { background: green; } }",
+            "@media not (resolution: -300dpi) { body { background: green; } }",
+            "@media only screen and (min-width: 500px) { }",
+            "@media only speech and (width > 20%) { }",
+            "@media speech and (device-aspect-ratio: 16/9) { }",
+            "@media only screen and (min-width: 320px) and (height: 480px) and (-webkit-min-device-pixel-ratio: 2) { body { line-height: 1.4 } }",
+            "@media screen, print { }",
+            "@media speech and (aspect-ratio: 11/5) { }",
+            "@media (min-width: 700px), handheld and (orientation: landscape) { }",
+        ];
+        let fail = vec![
+            reject(
+                "@media screen and (max-width: 500px) { }",
+                None,
+                rejected("px"),
+                (1, 34, 1, 36),
+            ),
+            reject(
+                "@media (width: 960px) { /* body { font-size: 13em } */ }",
+                None,
+                rejected("px"),
+                (1, 19, 1, 21),
+            ),
+            reject(
+                "@media (min-height: 960px) { /* body { font-size: 13em } */ }",
+                None,
+                rejected("px"),
+                (1, 24, 1, 26),
+            ),
+            reject(
+                "a { @media screen and (max-width: 500px) { } }",
+                None,
+                rejected("px"),
+                (1, 38, 1, 40),
+            ),
+            reject(
+                "@media all and (min-width: 500px) and (max-width: 200px) { }",
+                None,
+                rejected("px"),
+                (1, 54, 1, 56),
+            ),
+            reject(
+                "@MEDIA print { body { font-size: 60dpi } }",
+                None,
+                rejected("dpi"),
+                (1, 36, 1, 39),
+            ),
+            reject(
+                "@media (MAX-WIDTH: 10px) { }",
+                None,
+                rejected("px"),
+                (1, 22, 1, 24),
+            ),
+            reject(
+                "@media (min-width: 10em)\n  and (max-width: 20px) { }",
+                None,
+                rejected("px"),
+                (2, 21, 2, 23),
+            ),
+            reject(
+                "@media (width < 10.01px) {}",
+                None,
+                rejected("px"),
+                (1, 22, 1, 24),
+            ),
+            reject(
                 "@media only speech and (max-device-width > 20%) { }",
                 None,
-                "Disallowed unit \"%\"",
+                rejected("%"),
                 (1, 46, 1, 47),
-            )],
+            ),
+            reject(
+                "@media not (max-resolution: -300dpi) { body { background: green; } }",
+                None,
+                rejected("dpi"),
+                (1, 33, 1, 36),
+            ),
+            reject(
+                "@media only screen and (min-width: 320px) and (height: 480px) and (-webkit-min-device-pixel-ratio: 2) { body { line-height: 1.4px } }",
+                None,
+                rejected("px"),
+                (1, 128, 1, 130),
+            ),
+            reject(
+                "@media only screen and (min-width: 320px) and (height: 480px) and (-webkit-min-device-pixel-ratio: 2px) { body { line-height: 1.4 } }",
+                None,
+                rejected("px"),
+                (1, 101, 1, 103),
+            ),
+            reject(
+                "@media screen and (min-width: 699px) and (min-width: 520px), (max-width: 1151px)",
+                None,
+                rejected("px"),
+                (1, 78, 1, 80),
+            ),
+            reject(
+                "a { color: rgb(10% 127 127) }",
+                None,
+                rejected("%"),
+                (1, 18, 1, 19),
+            ),
+        ];
+
+        Tester::new(
+            "unit-disallowed-list",
+            json!([
+                ["px", "dpi", "%"],
+                {
+                    "ignoreMediaFeatureNames": {
+                        "px": ["min-width", "height"],
+                        "dpi": ["min-resolution", "resolution"],
+                        "%": ["width", "/^min/"]
+                    }
+                }
+            ]),
+            &pass,
+            &fail,
         )
         .test();
     }
 
     #[test]
-    fn with_ignore_properties() {
+    fn ignore_media_feature_names_regex_and_string() {
+        let pass = vec![
+            "@media (width: 960%) { /* body { font-size: 13em } */ }",
+            "@media (min-width: 960%) { /* body { font-size: 13em } */ }",
+        ];
         let fail = vec![reject(
-            "a { margin: 10px; }",
+            "@media screen and (max-width: 500px) { }",
             None,
-            "Disallowed unit \"px\"",
-            (1, 15, 1, 17),
+            rejected("px"),
+            (1, 34, 1, 36),
         )];
+
         Tester::new(
             "unit-disallowed-list",
-            json!(["px", {"ignoreProperties": {"px": ["padding"]}}]),
-            ["a { padding: 10px; }"],
+            json!([
+                ["px", "dpi", "%"],
+                {
+                    "ignoreMediaFeatureNames": {
+                        "px": ["min-width", "height"],
+                        "dpi": "min-resolution",
+                        "%": ["width", "/^min/"]
+                    }
+                }
+            ]),
+            &pass,
             &fail,
         )
         .test();

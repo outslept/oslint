@@ -1,13 +1,42 @@
+//! Disallows unknown properties (`property-no-unknown`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Standard CSS declarations**: Validates property names against known CSS
+//!    specifications and `previouslyKnownProperties`.
+//! 2. **At-rule descriptors (`isDescriptorDeclaration`)**: Skips declarations
+//!    that belong to at-rules other than nesting-supported conditional/grouping
+//!    at-rules (`@container`, `@layer`, `@media`, `@scope`, `@starting-style`,
+//!    `@supports`), unless enclosed within a style rule or `@keyframes` block.
+//! 3. **Vendor-prefixed properties**: Skipped by default unless `checkPrefixed`
+//!    is `true`, in which case vendor-prefixed properties are checked against
+//!    `previouslyKnownPrefixedProperties`.
+//! 4. **Custom properties & preprocessor syntax**: Skips `--*` custom
+//!    properties, custom property sets (`--foo: { ... }`), SCSS/Less variables
+//!    and interpolations (`$var`, `namespace.$var`, `@var`, `#{...}`, `@{...}`),
+//!    SCSS nested properties (`border: { style: solid; }`), Less property
+//!    merges (`transform+`, `transform+_`), and Less detached rulesets.
+
 use crate::{
     context::{AstParent, LintContext},
     rules::Rule,
-    utils::{OptionMatcher, options_matches, parse_option_matchers, secondary_bool},
+    utils::{
+        OptionMatcher, is_custom_property, is_standard_syntax_property, options_matches,
+        parse_option_matchers, secondary_bool, vendor_prefix,
+    },
 };
 use oxc_css_parser::{
     Span,
     ast::{Declaration, InterpolableIdent},
 };
 use serde_json::{Map, Value};
+
+/// Formats the diagnostic message for an unknown property name.
+#[inline]
+#[must_use]
+pub fn rejected_message(property: &str) -> String {
+    format!("Unknown property \"{property}\"")
+}
 
 crate::define_stx_lint! {
     /// Report property names not found in STX's known-property tables.
@@ -25,15 +54,23 @@ crate::define_stx_lint! {
     /// a { wdth: 10px; } /* Unknown property */
     /// ```
     "property-no-unknown", correctness, recommended = true;
+
+    #[derive(Debug, Default, Clone)]
     pub struct PropertyNoUnknown {
+        /// Matcher patterns for `ignoreProperties`.
         ignore_properties: Vec<OptionMatcher>,
+        /// Matcher patterns for `ignoreSelectors`.
         ignore_selectors: Vec<OptionMatcher>,
+        /// Matcher patterns for `ignoreAtRules`.
         ignore_at_rules: Vec<OptionMatcher>,
+        /// Whether vendor-prefixed properties should be checked (`checkPrefixed`).
         check_prefixed: bool,
     }
 }
 
 impl PropertyNoUnknown {
+    /// Creates a new rule instance from the optional secondary configuration object.
+    #[must_use]
     pub fn from_config(secondary: Option<&Map<String, Value>>) -> Self {
         Self {
             ignore_properties: parse_option_matchers(secondary, "ignoreProperties"),
@@ -44,6 +81,17 @@ impl PropertyNoUnknown {
     }
 }
 
+/// At-rules that support direct style declarations (`nestingSupportedAtKeywords` in Stylelint).
+const NESTING_SUPPORTED_AT_KEYWORDS: &[&str] = &[
+    "container",
+    "layer",
+    "media",
+    "scope",
+    "starting-style",
+    "supports",
+];
+
+/// Previously known vendor-prefixed properties accepted when `checkPrefixed: true`.
 const KNOWN_PREFIXED_PROPERTIES: &[&str] = &[
     "-webkit-overflow-scrolling",
     "-moz-box-flex",
@@ -51,6 +99,7 @@ const KNOWN_PREFIXED_PROPERTIES: &[&str] = &[
     "-moz-align-self",
 ];
 
+/// Known standard CSS properties (including SVG presentation attributes and `previouslyKnownProperties`).
 const KNOWN_PROPERTIES: &[&str] = &[
     "accent-color",
     "align-content",
@@ -457,7 +506,7 @@ const KNOWN_PROPERTIES: &[&str] = &[
     "shape-outside",
     "shape-rendering",
     "size",
-    " size-adjust",
+    "size-adjust",
     "speak",
     "src",
     "stop-color",
@@ -546,118 +595,391 @@ const KNOWN_PROPERTIES: &[&str] = &[
     "zoom",
 ];
 
+/// Checks whether a declaration is an at-rule descriptor (`isDescriptorDeclaration` in Stylelint).
+///
+/// Walks ancestors from the declaration toward the stylesheet root:
+/// - If a `QualifiedRule` or `KeyframeBlock` is encountered first, the declaration is a style property (`false`).
+/// - If an `AtRule` whose name is not in `NESTING_SUPPORTED_AT_KEYWORDS` is encountered, it is a descriptor (`true`).
+fn is_descriptor_declaration(ctx: &LintContext<'_>) -> bool {
+    for parent in ctx.ancestors.iter().rev() {
+        match parent {
+            AstParent::QualifiedRule(_) | AstParent::KeyframeBlock(_) => return false,
+            AstParent::AtRule(at_rule) => {
+                let name_lower = at_rule.name.name.to_ascii_lowercase();
+                if !NESTING_SUPPORTED_AT_KEYWORDS.contains(&name_lower.as_str()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 impl Rule for PropertyNoUnknown {
     fn name(&self) -> &'static str {
         Self::NAME
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        if ctx.less_detached_depth > 0 {
+        if !ctx.is_standard_declaration(decl) || is_descriptor_declaration(ctx) {
             return;
         }
-        if ctx
-            .ancestors
-            .iter()
-            .any(|parent| matches!(parent, AstParent::AtRule(_)))
-            && !ctx
-                .ancestors
-                .iter()
-                .any(|parent| matches!(parent, AstParent::QualifiedRule(_)))
-        {
+
+        let InterpolableIdent::Literal(ident) = &decl.name else {
             return;
-        }
-        if ctx.ancestors.iter().any(|parent| {
-            matches!(parent, AstParent::AtRule(at_rule) if at_rule.name.name.eq_ignore_ascii_case("font-face"))
-        }) {
-            return;
-        }
-        if let InterpolableIdent::Literal(ident) = &decl.name {
-            let prop: &str = ident.name;
-            let (prop, span) = prop.strip_prefix('*').map_or((prop, ident.span), |prop| {
+        };
+
+        let raw_prop: &str = ident.name;
+        let (prop, span) = raw_prop
+            .strip_prefix('*')
+            .map_or((raw_prop, ident.span), |stripped| {
                 (
-                    prop,
+                    stripped,
                     Span {
                         start: ident.span.start + 1,
                         end: ident.span.end,
                     },
                 )
             });
-            if prop.starts_with("--")
-                || prop.starts_with('$')
-                || (prop.starts_with('-') && !self.check_prefixed)
-                || options_matches(&self.ignore_properties, prop)
-                || ctx.ancestors.iter().rev().any(|parent| match parent {
-                    AstParent::AtRule(at_rule) => {
-                        options_matches(&self.ignore_at_rules, at_rule.name.name)
-                    }
-                    AstParent::QualifiedRule(rule) => {
-                        options_matches(&self.ignore_selectors, ctx.slice(rule.selector.span))
-                    }
-                    _ => false,
-                })
-            {
-                return;
-            }
 
-            let lower = prop.to_ascii_lowercase();
-            if KNOWN_PROPERTIES.contains(&lower.as_str())
-                || (self.check_prefixed
-                    && (KNOWN_PREFIXED_PROPERTIES.contains(&lower.as_str())
-                        || crate::utils::PREVIOUSLY_KNOWN_PREFIXED_PROPERTIES
-                            .contains(&lower.as_str())))
-            {
-                return;
-            }
-
-            ctx.report(self.name(), span, format!("Unknown property \"{prop}\""));
+        if !is_standard_syntax_property(prop) || is_custom_property(prop) {
+            return;
         }
+
+        if !self.check_prefixed && vendor_prefix(prop).is_some() {
+            return;
+        }
+
+        if options_matches(&self.ignore_properties, prop) {
+            return;
+        }
+
+        if let Some(AstParent::QualifiedRule(rule)) = ctx.ancestors.last()
+            && options_matches(&self.ignore_selectors, ctx.slice(rule.selector.span).trim())
+        {
+            return;
+        }
+
+        if ctx.ancestors.iter().rev().any(|parent| {
+            matches!(
+                parent,
+                AstParent::AtRule(at_rule) if options_matches(&self.ignore_at_rules, at_rule.name.name)
+            )
+        }) {
+            return;
+        }
+
+        let lower = prop.to_ascii_lowercase();
+        if KNOWN_PROPERTIES.contains(&lower.as_str())
+            || (self.check_prefixed
+                && (KNOWN_PREFIXED_PROPERTIES.contains(&lower.as_str())
+                    || crate::utils::PREVIOUSLY_KNOWN_PREFIXED_PROPERTIES
+                        .contains(&lower.as_str())))
+        {
+            return;
+        }
+
+        ctx.report(self.name(), span, rejected_message(prop));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::tester::{Tester, reject_message};
+    use super::rejected_message;
+    use crate::tester::{Tester, reject};
     use serde_json::json;
 
     #[test]
-    fn check_prefixed_accepts_known_properties() {
+    fn stylelint_default_config() {
         let pass = [
-            "a { -webkit-overflow-scrolling: auto; }",
-            "a { -moz-box-flex: 0; }",
-            "a { -khtml-opacity: 0.5; }",
-            "a { -moz-align-self: center; }",
+            ".foo { color: green; }",
+            ".foo { COLoR: green; }",
+            ".foo { fill: black; }",
+            ".foo { corner-shape: bevel; }",
+            ".foo { -webkit-align-self: center; }",
+            ".foo { align-self: center; }",
+            ".foo { --bg-color: white; }",
+            ".foo { -moz-align-self: center; }",
+            ".foo { *width: 100px; }",
+            ".foo { --custom-property-set: { colr: blue; } }",
+            "@font-face { foo: 0; }",
+            "@position-try --foo { @supports (bar: 0) { bar: 0 } }",
+            "@foo { bar: 0; }",
         ];
-        let fail = [reject_message(
-            "a { -moz-overflow-scrolling: auto; }",
-            None,
-            "Unknown property \"-moz-overflow-scrolling\"",
-        )];
+
+        let fail = [
+            reject(
+                ".foo { colr: blue; }",
+                None,
+                rejected_message("colr"),
+                (1, 8, 1, 12),
+            ),
+            reject(
+                ".foo { COLR: blue; }",
+                None,
+                rejected_message("COLR"),
+                (1, 8, 1, 12),
+            ),
+            reject(
+                ".foo {\n  colr: blue;\n}",
+                None,
+                rejected_message("colr"),
+                (2, 3, 2, 7),
+            ),
+            reject(
+                ".foo { wdth: 100px; }",
+                None,
+                rejected_message("wdth"),
+                (1, 8, 1, 12),
+            ),
+            reject(
+                ".foo { *wdth: 100px; }",
+                None,
+                rejected_message("wdth"),
+                (1, 9, 1, 13),
+            ),
+            reject(
+                ":export { my-property: red; }",
+                None,
+                rejected_message("my-property"),
+                (1, 11, 1, 22),
+            ),
+            reject(
+                "@-moz-document url-prefix() { .foo { colr: blue; } }",
+                None,
+                rejected_message("colr"),
+                (1, 38, 1, 42),
+            ),
+            reject(
+                "@foo { .foo { bar: 0; } }",
+                None,
+                rejected_message("bar"),
+                (1, 15, 1, 18),
+            ),
+        ];
+
+        Tester::new("property-no-unknown", json!([true]), pass, fail).test();
+    }
+
+    #[test]
+    fn stylelint_scss() {
+        let pass = [
+            ".foo { $bgColor: white; }",
+            ".foo { namespace.$bgColor: white; }",
+            ".foo { #{$prop}: black; }",
+            ".foo { border: { style: solid; } }",
+        ];
+
+        Tester::new("property-no-unknown", json!([true]), pass, [])
+            .with_custom_syntax("postcss-scss")
+            .test();
+    }
+
+    #[test]
+    fn stylelint_less() {
+        let pass = [
+            ".foo { @bgColor: white; }",
+            ".foo { @{prop}: black; }",
+            ".foo { transform+: rotate(15deg); }",
+            ".foo { transform+_: rotate(15deg); }",
+            "@foo: { prop: red; }",
+        ];
+
+        Tester::new("property-no-unknown", json!([true]), pass, [])
+            .with_custom_syntax("postcss-less")
+            .test();
+    }
+
+    #[test]
+    fn stylelint_ignore_properties_and_check_prefixed() {
+        let pass = [
+            ".foo { -webkit-overflow-scrolling: auto; }",
+            ".foo { -moz-overflow-scrolling: auto; }",
+            ".foo { my-property: 1; }",
+            ".foo { my-other-property: 1; }",
+        ];
+
+        let fail = [
+            reject(
+                ".foo { overflow-scrolling: auto; }",
+                None,
+                rejected_message("overflow-scrolling"),
+                (1, 8, 1, 26),
+            ),
+            reject(
+                ".foo { not-my-property: 1; }",
+                None,
+                rejected_message("not-my-property"),
+                (1, 8, 1, 23),
+            ),
+        ];
+
         Tester::new(
             "property-no-unknown",
-            json!([true, {"checkPrefixed": true}]),
+            json!([
+                true,
+                {
+                    "ignoreProperties": ["-moz-overflow-scrolling", "/^my-/"],
+                    "checkPrefixed": true
+                }
+            ]),
             pass,
-            &fail,
+            fail,
         )
         .test();
     }
 
     #[test]
-    fn handles_asterisk_property_hacks() {
-        let fail = [reject_message(
-            ".foo { *wdth: 100px; }",
-            None,
-            "Unknown property \"wdth\"",
-        )];
+    fn stylelint_ignore_properties_regex_only() {
         Tester::new(
             "property-no-unknown",
-            json!(true),
-            [
-                "a { *width: 100px; }",
-                "@font-face { foo: 0; }",
-                "@foo { bar: 0; }",
-            ],
-            &fail,
+            json!([
+                true,
+                {
+                    "ignoreProperties": ["/^my-/"],
+                    "checkPrefixed": true
+                }
+            ]),
+            [".foo { my-property: 1; }"],
+            [reject(
+                ".foo { not-my-property: 1; }",
+                None,
+                rejected_message("not-my-property"),
+                (1, 8, 1, 23),
+            )],
         )
         .test();
+    }
+
+    #[test]
+    fn stylelint_check_prefixed() {
+        let pass = [
+            "a { -webkit-overflow-scrolling: auto; }",
+            "a { -moz-box-flex: 0; }",
+            "a { -khtml-opacity: 0.5; }",
+            "a { -moz-align-self: center; }",
+            "@view-transition { navigation: auto }",
+        ];
+
+        let fail = [reject(
+            ".foo { -moz-overflow-scrolling: auto; }",
+            None,
+            rejected_message("-moz-overflow-scrolling"),
+            (1, 8, 1, 31),
+        )];
+
+        Tester::new(
+            "property-no-unknown",
+            json!([true, { "checkPrefixed": true }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_ignore_selectors_strings() {
+        let pass = [":export { my-property: 1; }"];
+
+        let fail = [
+            reject(
+                ":not-export { my-property: 1; }",
+                None,
+                rejected_message("my-property"),
+                (1, 15, 1, 26),
+            ),
+            reject(
+                ":import(\"path/to/file.css\") { my-property: 1; }",
+                None,
+                rejected_message("my-property"),
+                (1, 31, 1, 42),
+            ),
+        ];
+
+        Tester::new(
+            "property-no-unknown",
+            json!([true, { "ignoreSelectors": [":export", ":import"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_ignore_selectors_regex() {
+        let pass = [
+            ":export { my-property: 1; }",
+            ":import(\"path/to/file.css\") { my-property: 1; }",
+        ];
+
+        let fail = [reject(
+            ":exprat { my-property: 1; }",
+            None,
+            rejected_message("my-property"),
+            (1, 11, 1, 22),
+        )];
+
+        Tester::new(
+            "property-no-unknown",
+            json!([true, { "ignoreSelectors": ["/:export/", "/^:import/"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_ignore_at_rules() {
+        let pass = [
+            "@supports (display: grid) { my-property: 1; }",
+            "@layer { foo: 1; }",
+            "@supports (display:grid) { @media (min-width: 10px) { foo: 1; } }",
+            "@supports (display:grid) { @media (min-width: 10px) { a { foo: 1; } } }",
+            "@layer { a { foo: 1; } }",
+        ];
+
+        let fail = [
+            reject(
+                "@media screen { a { foo: 1; } }",
+                None,
+                rejected_message("foo"),
+                (1, 21, 1, 24),
+            ),
+            reject("a { foo: 1; }", None, rejected_message("foo"), (1, 5, 1, 8)),
+        ];
+
+        Tester::new(
+            "property-no-unknown",
+            json!([true, { "ignoreAtRules": ["supports", "/^lay/"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn size_adjust_and_keyframes_regression() {
+        let pass = [
+            "a { size-adjust: 100%; }",
+            "a { font-smooth: always; }",
+            "@keyframes spin { from { transform: rotate(0deg); } }",
+        ];
+
+        let fail = [
+            reject(
+                "@keyframes spin { from { unknown-prop: 1; } }",
+                None,
+                rejected_message("unknown-prop"),
+                (1, 26, 1, 38),
+            ),
+            reject(
+                "@supports (display: grid) { my-property: 1; }",
+                None,
+                rejected_message("my-property"),
+                (1, 29, 1, 40),
+            ),
+        ];
+
+        Tester::new("property-no-unknown", json!(true), pass, fail).test();
     }
 }

@@ -1,4 +1,16 @@
-use oxc_css_parser::ast::{Statement, Stylesheet};
+//! Requires or disallows an empty line before rules (`rule-empty-line-before`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Standard CSS rules and keyframe blocks**: Checks the whitespace before
+//!    every style rule (`QualifiedRule`) and `@keyframes` block
+//!    (`KeyframeBlock`), except for the very first node in the stylesheet root.
+//! 2. **Non-standard syntax exclusions (`isStandardSyntaxRule`)**: Skips rules
+//!    with non-standard selectors (such as SCSS `%placeholder` or interpolated
+//!    `#{$var}` selectors, Less `.mixin()` definitions, Less `@detached: {};`
+//!    rulesets, custom property sets `--foo: {}`, and SCSS nested properties).
+//! 3. **Line-ending preservation**: Preserves `\n` or `\r\n` when inserting or
+//!    removing empty lines.
 
 use crate::{
     config::RuleSetting,
@@ -9,12 +21,33 @@ use crate::{
     },
     utils::{is_single_line_string, is_standard_syntax_selector, secondary_has_flag},
 };
+use oxc_css_parser::ast::{Statement, Stylesheet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Diagnostic message when an empty line is required before a rule.
+#[inline]
+#[must_use]
+pub const fn expected_message() -> &'static str {
+    "Expected empty line before rule"
+}
+
+/// Diagnostic message when an empty line is disallowed before a rule.
+#[inline]
+#[must_use]
+pub const fn rejected_message() -> &'static str {
+    "Expected no empty line before rule"
+}
+
+/// Primary mode for `rule-empty-line-before`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum RuleEmptyLineMode {
+    /// Always require an empty line before rules.
     Always,
+    /// Always require an empty line before multi-line rules.
+    #[default]
     AlwaysMultiLine,
+    /// Never allow an empty line before rules.
     Never,
+    /// Never allow an empty line before multi-line rules.
     NeverMultiLine,
 }
 
@@ -39,20 +72,33 @@ crate::define_stx_lint! {
     /// b { color: blue; }
     /// ```
     "rule-empty-line-before", style, fix = fix;
+
+    #[derive(Debug, Default, Clone)]
     pub struct RuleEmptyLineBefore {
+        /// Primary mode (`"always"`, `"never"`, `"always-multi-line"`, `"never-multi-line"`).
         mode: RuleEmptyLineMode,
+        /// Whether `ignore: ["after-comment"]` is enabled.
         ignore_after_comment: bool,
+        /// Whether `ignore: ["first-nested"]` is enabled.
         ignore_first_nested: bool,
+        /// Whether `ignore: ["inside-block"]` is enabled.
         ignore_inside_block: bool,
+        /// Whether `except: ["after-rule"]` is enabled.
         except_after_rule: bool,
+        /// Whether `except: ["after-single-line-comment"]` is enabled.
         except_after_single_line_comment: bool,
+        /// Whether `except: ["first-nested"]` is enabled.
         except_first_nested: bool,
+        /// Whether `except: ["inside-block-and-after-rule"]` is enabled.
         except_inside_block_and_after_rule: bool,
+        /// Whether `except: ["inside-block"]` is enabled.
         except_inside_block: bool,
     }
 }
 
 impl RuleEmptyLineBefore {
+    /// Creates a new rule instance from a [`RuleSetting`].
+    #[must_use]
     pub fn from_setting(setting: &RuleSetting) -> Self {
         let flag = |key, name| secondary_has_flag(setting.secondary.as_ref(), key, name);
         Self {
@@ -95,6 +141,7 @@ impl Rule for RuleEmptyLineBefore {
                 }
                 _ => return,
             };
+
             let nested = siblings.parent.is_some();
             let first_nested = (self.ignore_first_nested || self.except_first_nested)
                 && siblings.first_nested(ctx);
@@ -104,6 +151,7 @@ impl Rule for RuleEmptyLineBefore {
                     && siblings
                         .previous()
                         .is_some_and(|prev| prev.kind.is_comment()))
+                || selector.trim_end().ends_with(':')
                 || !is_standard_syntax_selector(selector)
                 || (matches!(
                     self.mode,
@@ -126,6 +174,7 @@ impl Rule for RuleEmptyLineBefore {
                 self.mode,
                 RuleEmptyLineMode::Always | RuleEmptyLineMode::AlwaysMultiLine
             );
+
             siblings.check_gap(ctx, Self::NAME, "rule", stmt.span(), always != except);
         });
     }
@@ -133,34 +182,613 @@ impl Rule for RuleEmptyLineBefore {
 
 #[cfg(test)]
 mod tests {
+    use super::{expected_message, rejected_message};
+    use crate::tester::{Tester, reject, reject_messages, reject_start};
     use serde_json::json;
 
-    use crate::tester::{Tester, reject, reject_messages, reject_start};
-
     const NAME: &str = "rule-empty-line-before";
-    const ADD: &str = "Expected empty line before rule";
-    const REMOVE: &str = "Expected no empty line before rule";
+    const ADD: &str = expected_message();
+    const REMOVE: &str = rejected_message();
 
     #[test]
-    fn spacing_always() {
+    fn stylelint_always() {
+        let pass = [
+            "a {}",
+            "b {}\n\na {}",
+            "b {}\r\n\r\na {}",
+            "b {}\n\r\na {}",
+            "b {}\n  \t\n\na {}",
+            "b {}\n\n\ta {}",
+            "b {}\r\n\r\n\ta {}",
+            "@media {\n\na {} }",
+        ];
+
+        let fail = [
+            reject_start("b {} a {}", "b {}\n\n a {}", ADD, (1, 6))
+                .with_edit_info(0, (3, 4, "}\n\n")),
+            reject_start("b {}\na {}", "b {}\n\na {}", ADD, (2, 1))
+                .with_edit_info(0, (4, 5, "\n\n")),
+            reject_start(
+                "b {}\n\n/* comment here*/\na {}",
+                "b {}\n\n/* comment here*/\n\na {}",
+                ADD,
+                (4, 1),
+            )
+            .with_edit_info(0, (23, 24, "\n\n")),
+            reject_start(
+                "b {}\r\n\r\n/* comment here*/\r\na {}",
+                "b {}\r\n\r\n/* comment here*/\r\n\r\na {}",
+                ADD,
+                (4, 1),
+            )
+            .with_edit_info(0, (26, 27, "\n\r\n")),
+            reject_messages(
+                "@media { b {}\n\n/* comment here*/\na {} }",
+                "@media {\n\n b {}\n\n/* comment here*/\n\na {} }",
+                vec![ADD.into(), ADD.into()],
+            )
+            .with_edit_info(0, (7, 8, "{\n\n")),
+        ];
+
+        Tester::new(NAME, json!(["always"]), pass, fail).test();
+    }
+
+    #[test]
+    fn stylelint_always_ignore_after_comment() {
+        let pass = [
+            "/* foo */\na {}",
+            "/* foo */\n\na {}",
+            "/* foo */\r\n\r\na {}",
+            "@media { /* foo */\na {} }",
+        ];
+
+        let fail = [
+            reject_start("b {} a {}", "b {}\n\n a {}", ADD, (1, 6))
+                .with_edit_info(0, (3, 4, "}\n\n")),
+            reject_messages(
+                "@media { b {} a {} }",
+                "@media {\n\n b {}\n\n a {} }",
+                vec![ADD.into(), ADD.into()],
+            )
+            .with_edit_info(0, (7, 8, "{\n\n")),
+        ];
+
+        Tester::new(
+            NAME,
+            json!(["always", { "ignore": ["after-comment"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_ignore_first_nested() {
+        let pass = ["@media {\n b {} }", "@media {\n\n b {} }"];
+
+        let fail = [reject_start(
+            "@media {\n b {}\n c {}\n}",
+            "@media {\n b {}\n\n c {}\n}",
+            ADD,
+            (3, 2),
+        )
+        .with_edit_info(0, (14, 15, "\n\n"))];
+
+        Tester::new(
+            NAME,
+            json!(["always", { "ignore": ["first-nested"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_ignore_inside_block() {
+        let pass = ["b {}\n\na {}", "@media { b {} a {} }"];
+
+        let fail = [reject_start("b {} a {}", "b {}\n\n a {}", ADD, (1, 6))
+            .with_edit_info(0, (3, 4, "}\n\n"))];
+
+        Tester::new(
+            NAME,
+            json!(["always", { "ignore": ["inside-block"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_except_after_rule() {
+        let pass = [
+            "a {} \nb {}",
+            "$var: pink;\n\nb {}",
+            "@media {}\n\na{}",
+            "@media {\n\na {}\nb {} }",
+            "a {} /* comment */\nb {}",
+        ];
+
+        let fail = [
+            reject_start("a {}\n\nb {}", "a {}\nb {}", REMOVE, (3, 1))
+                .with_edit_info(0, (5, 6, "")),
+            reject_start("$var: pink;\nb {}", "$var: pink;\n\nb {}", ADD, (2, 1))
+                .with_edit_info(0, (11, 12, "\n\n")),
+            reject_start("@media {}\na{}", "@media {}\n\na{}", ADD, (2, 1))
+                .with_edit_info(0, (9, 10, "\n\n")),
+            reject_start(
+                "@media {\n\na{}\n\nb{}}",
+                "@media {\n\na{}\nb{}}",
+                REMOVE,
+                (5, 1),
+            )
+            .with_edit_info(0, (14, 15, "")),
+        ];
+
+        Tester::new(
+            NAME,
+            json!(["always", { "except": ["after-rule"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_except_after_single_line_comment() {
+        let pass = [
+            "/**\n * comment\n*/\n\na {}",
+            "/* comment */\na {}",
+            "@media { /* comment */\n\na {} }",
+            "/* comment */ a {}",
+            "b {}\n/* comment */ a {}",
+        ];
+
+        let fail = [
+            reject_start(
+                "/**\n * comment\n*/\na {}",
+                "/**\n * comment\n*/\n\na {}",
+                ADD,
+                (4, 1),
+            )
+            .with_edit_info(0, (17, 18, "\n\n")),
+            reject_start(
+                "/* comment */\n\na {}",
+                "/* comment */\na {}",
+                REMOVE,
+                (3, 1),
+            )
+            .with_edit_info(0, (14, 15, "")),
+            reject_start(
+                "@media { /* comment */\na {} }",
+                "@media { /* comment */\n\na {} }",
+                ADD,
+                (2, 1),
+            )
+            .with_edit_info(0, (22, 23, "\n\n")),
+            reject_start(
+                "a {} /* comment */\nb {}",
+                "a {} /* comment */\n\nb {}",
+                ADD,
+                (2, 1),
+            )
+            .with_edit_info(0, (18, 19, "\n\n")),
+        ];
+
+        Tester::new(
+            NAME,
+            json!(["always", { "except": ["after-single-line-comment"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_except_first_nested() {
+        let pass = [
+            "@media {\n  a {}\n\n}",
+            "@media {\r\n  a {}\r\n\r\n}",
+            "@media { /* comment */\n  a {}\n\n}",
+            "@media {\n  a {}\n\n  b{}\n\n}",
+            "@media {\n\ta {}\n\n\tb{}\n}",
+            "@media {\n\ta {}}",
+            "@media {\r\n\ta {}}",
+            "@media {\na {}\n/* comment */\n\nb {}}",
+            "@media {\r\na {}\r\n/* comment */\r\n\r\nb {}}",
+        ];
+
+        let fail = [
+            reject_start("b {} a {}", "b {}\n\n a {}", ADD, (1, 6))
+                .with_edit_info(0, (3, 4, "}\n\n")),
+            reject_start(
+                "@media {\n\n  a {}\n}",
+                "@media {\n  a {}\n}",
+                REMOVE,
+                (3, 3),
+            )
+            .with_edit_info(0, (9, 10, "")),
+            reject_start(
+                "@media { /* comment */\n\n  a {}\n}",
+                "@media { /* comment */\n  a {}\n}",
+                REMOVE,
+                (3, 3),
+            )
+            .with_edit_info(0, (23, 24, "")),
+            reject_start(
+                "@media {\n\n  a {}\n\n  b{}\n}",
+                "@media {\n  a {}\n\n  b{}\n}",
+                REMOVE,
+                (3, 3),
+            )
+            .with_edit_info(0, (9, 10, "")),
+            reject_start(
+                "@media {\r\n\r\n  a {}\r\n\r\n  b{}\r\n}",
+                "@media {\r\n  a {}\r\n\r\n  b{}\r\n}",
+                REMOVE,
+                (3, 3),
+            )
+            .with_edit_info(0, (10, 12, "")),
+            reject_start(
+                "@media {\n  b {} a {} }",
+                "@media {\n  b {}\n\n a {} }",
+                ADD,
+                (2, 8),
+            )
+            .with_edit_info(0, (14, 15, "}\n\n")),
+            reject_start(
+                "@media {\r\n  b {} a {} }",
+                "@media {\r\n  b {}\r\n\r\n a {} }",
+                ADD,
+                (2, 8),
+            )
+            .with_edit_info(0, (15, 16, "}\r\n\r\n")),
+            reject_start(
+                "@media {\n  b {}\n  a {}\n\n}",
+                "@media {\n  b {}\n\n  a {}\n\n}",
+                ADD,
+                (3, 3),
+            )
+            .with_edit_info(0, (15, 16, "\n\n")),
+        ];
+
+        Tester::new(
+            NAME,
+            json!(["always", { "except": ["first-nested"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_except_after_single_line_comment_and_first_nested() {
+        Tester::new(
+            NAME,
+            json!(["always", { "except": ["after-single-line-comment", "first-nested"] }]),
+            ["@media screen { /* comment */\n  .foo {\n    display: none;\n  }\n}"],
+            [],
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_except_inside_block_and_after_rule() {
+        let pass = [
+            "a {\n color: pink; \n\n b {color: red; } \n c {color: blue; }\n}",
+            "a {\n $var: pink; \n\n b {color: red; } \n c {color: blue; }\n}",
+            "a {\n --custom-prop: pink; \n\n b {color: red; } \n c {color: blue; }\n}",
+            "a {\n @media {\n\n   b {}\n }\n\n c {}\n d {}\n}",
+            "a {\n color: pink; \r\n\r\n b {color: red; } \n c {color: blue; }\n}",
+        ];
+
+        let fail = [
+            reject_start("a {} b {}", "a {}\n\n b {}", ADD, (1, 6))
+                .with_edit_info(0, (3, 4, "}\n\n")),
+            reject_start("a {}\nb {}", "a {}\n\nb {}", ADD, (2, 1))
+                .with_edit_info(0, (4, 5, "\n\n")),
+            reject_start(
+                "a {\n color: pink; b {color: red; }\n c {color: blue; }\n}",
+                "a {\n color: pink;\n\n b {color: red; }\n c {color: blue; }\n}",
+                ADD,
+                (2, 15),
+            )
+            .with_edit_info(0, (16, 17, ";\n\n")),
+            reject_start(
+                "a {\n color: pink;\n b {color: red; }\n c {color: blue; }\n}",
+                "a {\n color: pink;\n\n b {color: red; }\n c {color: blue; }\n}",
+                ADD,
+                (3, 2),
+            )
+            .with_edit_info(0, (17, 18, "\n\n")),
+            reject_start(
+                "a {\n color: pink;\n\n b {color: red; }\n\n c {color: blue; }\n}",
+                "a {\n color: pink;\n\n b {color: red; }\n c {color: blue; }\n}",
+                REMOVE,
+                (6, 2),
+            )
+            .with_edit_info(0, (37, 38, "")),
+            reject_start(
+                "a {\n @media {\n\n   b {}\n }\n c {}\n d {}\n}",
+                "a {\n @media {\n\n   b {}\n }\n\n c {}\n d {}\n}",
+                ADD,
+                (6, 2),
+            )
+            .with_edit_info(0, (25, 26, "\n\n")),
+            reject_start(
+                "a {\r\n color: pink;\r\n b {\r\ncolor: red; \r\n}\r\n c {\r\ncolor: blue; \r\n}\r\n}",
+                "a {\r\n color: pink;\r\n\r\n b {\r\ncolor: red; \r\n}\r\n c {\r\ncolor: blue; \r\n}\r\n}",
+                ADD,
+                (3, 2),
+            )
+            .with_edit_info(0, (19, 20, "\n\r\n")),
+            reject_start(
+                ".foo {\r\n text-align: center;\r\n.bar {\r\nfont-style: italic;\r\n}\r\n}",
+                ".foo {\r\n text-align: center;\r\n\r\n.bar {\r\nfont-style: italic;\r\n}\r\n}",
+                ADD,
+                (3, 1),
+            )
+            .with_edit_info(0, (29, 30, "\n\r\n")),
+        ];
+
+        Tester::new(
+            NAME,
+            json!(["always", { "except": ["inside-block-and-after-rule"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_except_inside_block() {
+        let pass = [".foo {\n text-align: center;\n.bar {\nfont-style: italic;\n}\n}"];
+
+        let fail = [reject_start(
+            ".foo {\r\n text-align: center;\r\n\r\n.bar {\r\nfont-style: italic;\r\n}\r\n}",
+            ".foo {\r\n text-align: center;\r\n.bar {\r\nfont-style: italic;\r\n}\r\n}",
+            REMOVE,
+            (4, 1),
+        )
+        .with_edit_info(0, (30, 32, ""))];
+
+        Tester::new(
+            NAME,
+            json!(["always", { "except": ["inside-block"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_never() {
+        let pass = ["\n\na {}", "\r\n\r\na {}", "b {}\na {}", "b {}\ta {}"];
+
+        let fail = [
+            reject_start("b {}\n\na {}", "b {}\na {}", REMOVE, (3, 1))
+                .with_edit_info(0, (5, 6, "")),
+            reject_start("b {}\t\n\n\ta {}", "b {}\t\n\ta {}", REMOVE, (3, 2))
+                .with_edit_info(0, (6, 7, "")),
+            reject_start("b {}\t\r\n\r\n\ta {}", "b {}\t\r\n\ta {}", REMOVE, (3, 2))
+                .with_edit_info(0, (7, 9, "")),
+            reject_start("b {}\n  \t\na {}", "b {}\na {}", REMOVE, (3, 1))
+                .with_edit_info(0, (5, 9, "")),
+            reject_start("b {}\r\n  \t\r\na {}", "b {}\r\na {}", REMOVE, (3, 1))
+                .with_edit_info(0, (6, 11, "")),
+            reject_start(
+                "b {}\n\n/* comment here*/\n\na {}",
+                "b {}\n\n/* comment here*/\na {}",
+                REMOVE,
+                (5, 1),
+            )
+            .with_edit_info(0, (24, 25, "")),
+            reject_start("@media {\n\na {} }", "@media {\na {} }", REMOVE, (3, 1))
+                .with_edit_info(0, (9, 10, "")),
+        ];
+
+        Tester::new(NAME, json!(["never"]), pass, fail).test();
+    }
+
+    #[test]
+    fn stylelint_never_except_after_rule() {
+        let pass = [
+            "a {}\n\nb {}",
+            "$var: pink;\nb {}",
+            "@media {}\na{}",
+            "@media {\na {}\n\nb {} }",
+            "a {} /* comment */\n\nb {}",
+        ];
+
+        let fail = [
+            reject_start("a {}\nb {}", "a {}\n\nb {}", ADD, (2, 1))
+                .with_edit_info(0, (4, 5, "\n\n")),
+            reject_start("$var: pink;\n\nb {}", "$var: pink;\nb {}", REMOVE, (3, 1))
+                .with_edit_info(0, (12, 13, "")),
+            reject_start("@media {}\n\na{}", "@media {}\na{}", REMOVE, (3, 1))
+                .with_edit_info(0, (10, 11, "")),
+            reject_start("@media {\na{}\nb{}}", "@media {\na{}\n\nb{}}", ADD, (3, 1))
+                .with_edit_info(0, (12, 13, "\n\n")),
+        ];
+
+        Tester::new(
+            NAME,
+            json!(["never", { "except": ["after-rule"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_never_except_after_single_line_comment() {
+        let pass = [
+            "/**\n * comment\n*/\na {}",
+            "/* comment */\n\na {}",
+            "@media { /* comment */\na {} }",
+        ];
+
+        let fail = [
+            reject_start(
+                "/**\n * comment\n*/\n\na {}",
+                "/**\n * comment\n*/\na {}",
+                REMOVE,
+                (5, 1),
+            )
+            .with_edit_info(0, (18, 19, "")),
+            reject_start("/* comment */\na {}", "/* comment */\n\na {}", ADD, (2, 1))
+                .with_edit_info(0, (13, 14, "\n\n")),
+            reject_start(
+                "@media { /* comment */\n\na {} }",
+                "@media { /* comment */\na {} }",
+                REMOVE,
+                (3, 1),
+            )
+            .with_edit_info(0, (23, 24, "")),
+            reject_start(
+                "a {} /* comment */\n\nb {}",
+                "a {} /* comment */\nb {}",
+                REMOVE,
+                (3, 1),
+            )
+            .with_edit_info(0, (19, 20, "")),
+        ];
+
+        Tester::new(
+            NAME,
+            json!(["never", { "except": ["after-single-line-comment"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_never_ignore_after_comment() {
+        let pass = ["/* foo */\na {}", "/* foo */\r\na {}", "/* foo */\n\na {}"];
+
+        let fail = [reject_start("b {}\n\na {}", "b {}\na {}", REMOVE, (3, 1))
+            .with_edit_info(0, (5, 6, ""))];
+
+        Tester::new(
+            NAME,
+            json!(["never", { "ignore": ["after-comment"] }]),
+            pass,
+            fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_always_multi_line() {
+        let pass = [
+            "a {}",
+            "b {}\na {}",
+            "b\n{}\n\na\n{}",
+            "b\r\n{}\r\n\r\na\r\n{}",
+            "b\n{}\n  \t\n\na\n{}",
+            "b {}\n\n\ta\n{}",
+            "b {}\r\n\r\n\ta\r\n{}",
+        ];
+
+        let fail = [
+            reject_start("b {} a\n{}", "b {}\n\n a\n{}", ADD, (1, 6))
+                .with_edit_info(0, (3, 4, "}\n\n")),
+            reject_start("b\n{}\na\n{}", "b\n{}\n\na\n{}", ADD, (3, 1))
+                .with_edit_info(0, (4, 5, "\n\n")),
+            reject_start("b\r\n{}\r\na\r\n{}", "b\r\n{}\r\n\r\na\r\n{}", ADD, (3, 1))
+                .with_edit_info(0, (6, 7, "\n\r\n")),
+            reject_start(
+                "b {}\n\n/* comment here*/\na\n{}",
+                "b {}\n\n/* comment here*/\n\na\n{}",
+                ADD,
+                (4, 1),
+            )
+            .with_edit_info(0, (23, 24, "\n\n")),
+            reject_start("@media { a\n{} }", "@media {\n\n a\n{} }", ADD, (1, 10))
+                .with_edit_info(0, (7, 8, "{\n\n")),
+        ];
+
+        Tester::new(NAME, json!(["always-multi-line"]), pass, fail).test();
+    }
+
+    #[test]
+    fn stylelint_never_multi_line() {
+        let pass = ["\n\na\n{}", "b {}\n\na {}", "b {}\ta\n{}"];
+
+        let fail = [
+            reject_start("b {}\n\na\n{}", "b {}\na\n{}", REMOVE, (3, 1))
+                .with_edit_info(0, (5, 6, "")),
+            reject_start("b {}\t\n\n\ta\n{}", "b {}\t\n\ta\n{}", REMOVE, (3, 2))
+                .with_edit_info(0, (6, 7, "")),
+            reject_start(
+                "b {}\t\r\n\r\n\ta\r\n{}",
+                "b {}\t\r\n\ta\r\n{}",
+                REMOVE,
+                (3, 2),
+            )
+            .with_edit_info(0, (7, 9, "")),
+            reject_start("b\n{}\n  \t\na\n{}", "b\n{}\na\n{}", REMOVE, (4, 1))
+                .with_edit_info(0, (5, 9, "")),
+            reject_start(
+                "b\r\n{}\r\n  \t\r\na\r\n{}",
+                "b\r\n{}\r\na\r\n{}",
+                REMOVE,
+                (4, 1),
+            )
+            .with_edit_info(0, (7, 12, "")),
+            reject_start(
+                "b {}\n\n/* comment here*/\n\na\n{}",
+                "b {}\n\n/* comment here*/\na\n{}",
+                REMOVE,
+                (5, 1),
+            )
+            .with_edit_info(0, (24, 25, "")),
+            reject_start(
+                "b {}\r\n\r\n/* comment here*/\r\n\r\na\r\n{}",
+                "b {}\r\n\r\n/* comment here*/\r\na\r\n{}",
+                REMOVE,
+                (5, 1),
+            )
+            .with_edit_info(0, (27, 29, "")),
+            reject_start("@media\n{\n\na\n{} }", "@media\n{\na\n{} }", REMOVE, (4, 1))
+                .with_edit_info(0, (9, 10, "")),
+            reject_start(
+                "@media\r\n{\r\n\r\na\r\n{} }",
+                "@media\r\n{\r\na\r\n{} }",
+                REMOVE,
+                (4, 1),
+            )
+            .with_edit_info(0, (11, 13, "")),
+        ];
+
+        Tester::new(NAME, json!(["never-multi-line"]), pass, fail).test();
+    }
+
+    #[test]
+    fn stylelint_less() {
+        Tester::new(
+            NAME,
+            json!(["always"]),
+            ["a {}\n.mixin-call() {}", "@foo: {};\n@bar: {};"],
+            [],
+        )
+        .with_custom_syntax("postcss-less")
+        .test();
+    }
+
+    #[test]
+    fn keyframes_scss_and_combined_options() {
+        Tester::new(NAME, json!("always"), ["a {}\n%base {}\n.x-#{$var} {}"], [])
+            .with_custom_syntax("postcss-scss")
+            .test();
+
         Tester::new(
             NAME,
             json!("always"),
-            ["\n\n a {}", "b {}\n  \t\n\na {}", "@media {\n\na {} }"],
+            [],
             [
                 reject("b {} a {};", "b {}\n\n a {};", ADD, (1, 6, 1, 10)),
-                reject_start("/* note */\r\nb {}", "/* note */\r\n\r\nb {}", ADD, (2, 1)),
-                reject_start(
-                    "a {}; /* keep */ b {}",
-                    "a {}; /* keep */\n\n b {}",
-                    ADD,
-                    (1, 18),
-                ),
-                reject_messages(
-                    "@media { b {}\n\n/* comment */\na {} }",
-                    "@media {\n\n b {}\n\n/* comment */\n\na {} }",
-                    vec![ADD.into(), ADD.into()],
-                ),
                 reject_messages(
                     "@keyframes spin { from {} to {} }",
                     "@keyframes spin {\n\n from {}\n\n to {} }",
@@ -168,83 +796,11 @@ mod tests {
                 ),
             ],
         )
-        .with_fix(true)
         .test();
-    }
 
-    #[test]
-    fn spacing_never() {
         Tester::new(
             NAME,
-            json!("never"),
-            ["\r\n\r\na {}", "a {} b {}", "@media {\n a {}\n}"],
-            [
-                reject_start("a {} \r\n  \n\n\tb {}", "a {} \r\n\tb {}", REMOVE, (4, 2)),
-                reject_start("/* note */ \n\n a {}", "/* note */ \n a {}", REMOVE, (3, 2)),
-            ],
-        )
-        .with_fix(true)
-        .test();
-    }
-
-    #[test]
-    fn spacing_multi_line_modes() {
-        Tester::new(
-            NAME,
-            json!("always-multi-line"),
-            ["a {}\nb {}", "a\n{}", "a {}\n\nb,\nc {}"],
-            [reject_start(
-                "@media {\n b\n {} }",
-                "@media {\n\n b\n {} }",
-                ADD,
-                (2, 2),
-            )],
-        )
-        .with_fix(true)
-        .test();
-        Tester::new(
-            NAME,
-            json!("never-multi-line"),
-            ["a {}\n\nb {}"],
-            [reject_start(
-                "a {}\n\nb,\nc {}",
-                "a {}\nb,\nc {}",
-                REMOVE,
-                (3, 1),
-            )],
-        )
-        .with_fix(true)
-        .test();
-    }
-
-    #[test]
-    fn spacing_nonstandard_selectors() {
-        Tester::new(NAME, json!("always"), ["a {}\n%base {}\n.x-#{$var} {}"], [])
-            .with_custom_syntax("postcss-scss")
-            .test();
-        Tester::new(NAME, json!("always"), ["a {}\n.mixin-call() {}"], [])
-            .with_custom_syntax("postcss-less")
-            .test();
-    }
-
-    #[test]
-    fn spacing_ignore_options() {
-        Tester::new(
-            NAME,
-            json!(["always", {"ignore": ["after-comment", "first-nested"]}]),
-            ["a {} /* trailing */ b {}"],
-            [reject_start(
-                "@media { a {} b {} }",
-                "@media { a {}\n\n b {} }",
-                ADD,
-                (1, 15),
-            )],
-        )
-        .with_fix(true)
-        .test();
-        Tester::new(
-            NAME,
-            json!(["always", {"ignore": "inside-block", "except": "inside-block"}]),
+            json!(["always", { "ignore": "inside-block", "except": "inside-block" }]),
             [],
             [reject_start(
                 "@media {\n\n a {} b {} } c {}",
@@ -253,53 +809,6 @@ mod tests {
                 (3, 14),
             )],
         )
-        .with_fix(true)
-        .test();
-    }
-
-    #[test]
-    fn spacing_except_options() {
-        Tester::new(
-            NAME,
-            json!(["always", {"except": ["after-rule", "after-single-line-comment", "first-nested"]}]),
-            ["/* own line */ a {}", "a {} /* trailing */\nb {}"],
-            [
-                reject_messages(
-                    "@media { /* attached */\n\n a {} /* trailing */\n\n b {} }",
-                    "@media { /* attached */\n a {} /* trailing */\n b {} }",
-                    vec![REMOVE.into(), REMOVE.into()],
-                ),
-                reject_start("/* own line */\n\na {}", "/* own line */\na {}", REMOVE, (3, 1)),
-                reject_start("/* multi\nline */\na {}", "/* multi\nline */\n\na {}", ADD, (3, 1)),
-                reject_start("@media {}\na {}", "@media {}\n\na {}", ADD, (2, 1)),
-            ],
-        )
-        .with_fix(true)
-        .test();
-        Tester::new(
-            NAME,
-            json!(["always", {"except": "inside-block-and-after-rule"}]),
-            [],
-            [reject_messages(
-                "@media {\n\n a {}\n\n b {} }\n\nc {}\nd {}",
-                "@media {\n\n a {}\n b {} }\n\nc {}\n\nd {}",
-                vec![REMOVE.into(), ADD.into()],
-            )],
-        )
-        .with_fix(true)
-        .test();
-        Tester::new(
-            NAME,
-            json!(["always", {"except": ["inside-block", "first-nested"]}]),
-            [],
-            [reject_start(
-                "@media {\n\n a {} b {} }",
-                "@media {\n a {} b {} }",
-                REMOVE,
-                (3, 2),
-            )],
-        )
-        .with_fix(true)
         .test();
     }
 }

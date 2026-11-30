@@ -20,8 +20,8 @@ use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, at_rule_prelude_span, media_feature_names, options_matches,
-        parse_primary_option_matchers,
+        OptionMatcher, ValueTokenKind, at_rule_prelude_span, media_feature_names, options_matches,
+        parse_primary_option_matchers, tokenize_value,
     },
 };
 
@@ -60,6 +60,54 @@ pub fn rejected_message(name: &str) -> String {
     format!("Disallowed media feature name \"{name}\"")
 }
 
+/// Collects media feature name byte ranges `(start, end)` within `params`,
+/// including features nested inside parenthesized media conditions `((a) and (b))`.
+fn collect_feature_names(params: &str) -> Vec<(usize, usize)> {
+    let tokens = tokenize_value(
+        params,
+        Span {
+            start: 0,
+            end: params.len() as u32,
+        },
+    );
+    let mut stack: Vec<(usize, bool, bool)> = Vec::new();
+    let mut leaf_groups: Vec<(usize, usize)> = Vec::new();
+    let mut had_nested = false;
+    for tok in &tokens {
+        match tok.kind {
+            ValueTokenKind::Function => stack.push((tok.span.start as usize, false, false)),
+            ValueTokenKind::Other if tok.raw == "(" => {
+                if let Some(parent) = stack.last_mut()
+                    && parent.1
+                {
+                    parent.2 = true;
+                    had_nested = true;
+                }
+                stack.push((tok.span.start as usize, true, false));
+            }
+            ValueTokenKind::CloseParen => {
+                if let Some((open_byte, is_plain, has_child_plain)) = stack.pop()
+                    && is_plain
+                    && !has_child_plain
+                {
+                    leaf_groups.push((open_byte, tok.span.end as usize));
+                }
+            }
+            _ => {}
+        }
+    }
+    if !had_nested {
+        return media_feature_names(params);
+    }
+    let mut out = Vec::new();
+    for (g_start, g_end) in leaf_groups {
+        for (s, e) in media_feature_names(&params[g_start..g_end]) {
+            out.push((g_start + s, g_start + e));
+        }
+    }
+    out
+}
+
 impl Rule for MediaFeatureNameAllowedList {
     fn name(&self) -> &'static str {
         Self::NAME
@@ -73,7 +121,7 @@ impl Rule for MediaFeatureNameAllowedList {
             return;
         };
         let params = ctx.slice(prelude);
-        for (start, end) in media_feature_names(params) {
+        for (start, end) in collect_feature_names(params) {
             let name = &params[start..end];
             if options_matches(&self.allowed, name) {
                 continue;
@@ -222,6 +270,7 @@ mod tests {
             &pass,
             &[],
         )
+        .with_custom_syntax("postcss-less")
         .test();
     }
 
@@ -250,6 +299,7 @@ mod tests {
             &pass,
             &[],
         )
+        .with_custom_syntax("postcss-scss")
         .test();
     }
 

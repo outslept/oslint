@@ -1,3 +1,21 @@
+//! Disallows invalid named grid areas (`named-grid-areas-no-invalid`).
+//!
+//! # Checked Constructs
+//! 1. **Grid Template Properties (`propertyRegexes.gridAreaNames`)**: Inspects
+//!    `grid-template-areas`, `grid-template`, and `grid` declarations
+//!    case-insensitively.
+//! 2. **Non-Empty Row Strings**: Reports `Expected cell token within string` on every
+//!    quoted string that contains no cell tokens (e.g. `""` or `''`).
+//! 3. **Consistent Column Counts**: Reports `Expected same number of cell tokens in each string`
+//!    on the first row string whose cell count differs from the first row's cell count.
+//! 4. **Contiguous Filled Rectangles (`findNotContiguousOrRectangular`)**: Verifies that
+//!    every named grid area (excluding null cell tokens composed of `.` characters)
+//!    occupies a single contiguous filled-in rectangle, reporting violations in
+//!    lexicographical order of area name on the first row string containing that name.
+//! 5. **Non-Standard Syntax Exclusions (`isStandardSyntaxValue`)**: Skips declarations
+//!    containing arrow functions (`=>`) or SCSS/Less/CSS-in-JS interpolations
+//!    (`#{...}`, `@{...}`, `${...}`).
+
 use crate::{
     context::LintContext,
     rules::Rule,
@@ -19,8 +37,22 @@ crate::define_stx_lint! {
     ///
     /// Example: `a { grid-template-areas: "x x" "x y"; }` is reported because
     /// `x` forms an L shape rather than a rectangle.
-    "named-grid-areas-no-invalid", correctness, recommended = true;
+    "named-grid-areas-no-invalid", correctness,
+    recommended = true,
+    short_description = "Disallow invalid named grid areas.";
     pub struct NamedGridAreasNoInvalid;
+}
+
+/// Diagnostic message reported when a grid row string contains no cell tokens.
+pub const EXPECTED_TOKEN_MESSAGE: &str = "Expected cell token within string";
+
+/// Diagnostic message reported when grid row strings do not all have the same number of cells.
+pub const EXPECTED_SAME_NUMBER_MESSAGE: &str = "Expected same number of cell tokens in each string";
+
+/// Formats the diagnostic message when a named grid area does not form a single filled rectangle.
+#[must_use]
+pub fn expected_rectangle_message(name: &str) -> String {
+    format!("Expected single filled-in rectangle for \"{name}\"")
 }
 
 impl Rule for NamedGridAreasNoInvalid {
@@ -52,17 +84,22 @@ impl Rule for NamedGridAreasNoInvalid {
                     .map_or(decl.span.end, |important| important.span.start),
             },
         );
-        if value_tokens.windows(3).any(|tokens| {
-            tokens[0].raw == ")"
-                && tokens[1].raw == "="
-                && tokens[2].raw == ">"
-                && tokens[1].span.end == tokens[2].span.start
-        }) {
+
+        let has_non_standard_syntax = value_tokens.windows(2).any(|pair| {
+            (pair[0].raw == "=" && pair[1].raw == ">" && pair[0].span.end == pair[1].span.start)
+                || ((pair[0].raw == "#" || pair[0].raw == "@" || pair[0].raw == "$")
+                    && pair[1].raw.starts_with('{')
+                    && pair[0].span.end == pair[1].span.start)
+        }) || value_tokens
+            .iter()
+            .any(|tok| tok.raw.contains("#{") || tok.raw.contains("@{") || tok.raw.contains("${"));
+        if has_non_standard_syntax {
             return;
         }
 
         let mut rows: Vec<(Vec<&str>, Span)> = Vec::new();
         let mut empty_row = false;
+
         for token in value_tokens {
             if token.kind != ValueTokenKind::String {
                 continue;
@@ -75,36 +112,28 @@ impl Rule for NamedGridAreasNoInvalid {
                 .split_whitespace()
                 .collect();
             if cells.is_empty() {
-                ctx.report(self.name(), token.span, "Expected cell token within string");
+                ctx.report(self.name(), token.span, EXPECTED_TOKEN_MESSAGE);
                 empty_row = true;
             } else {
                 rows.push((cells, token.span));
             }
         }
-        if empty_row {
+
+        if empty_row || rows.is_empty() {
             return;
         }
 
-        let mut expected_cols: Option<usize> = None;
-        for (tokens, span) in &rows {
-            if let Some(cols) = expected_cols {
-                if tokens.len() != cols {
-                    ctx.report(
-                        self.name(),
-                        *span,
-                        "Expected same number of cell tokens in each string".to_string(),
-                    );
-                    return;
-                }
-            } else {
-                expected_cols = Some(tokens.len());
-            }
+        let first_cols = rows[0].0.len();
+        if let Some((_, mismatch_span)) = rows.iter().find(|(tokens, _)| tokens.len() != first_cols)
+        {
+            ctx.report(self.name(), *mismatch_span, EXPECTED_SAME_NUMBER_MESSAGE);
+            return;
         }
 
         let mut areas: Vec<(&str, Vec<(usize, usize)>)> = Vec::new();
         for (r_idx, (tokens, _)) in rows.iter().enumerate() {
             for (c_idx, &token) in tokens.iter().enumerate() {
-                if token.chars().all(|c| c == '.') {
+                if token.bytes().all(|b| b == b'.') {
                     continue;
                 }
                 match areas.iter_mut().find(|(name, _)| *name == token) {
@@ -115,18 +144,18 @@ impl Rule for NamedGridAreasNoInvalid {
         }
 
         areas.sort_by_key(|(name, _)| *name);
+
         for (name, coords) in areas {
             let min_r = coords.iter().map(|c| c.0).min().unwrap_or(0);
             let max_r = coords.iter().map(|c| c.0).max().unwrap_or(0);
             let min_c = coords.iter().map(|c| c.1).min().unwrap_or(0);
             let max_c = coords.iter().map(|c| c.1).max().unwrap_or(0);
             let expected_count = (max_r - min_r + 1) * (max_c - min_c + 1);
-
             if coords.len() != expected_count {
                 ctx.report(
                     self.name(),
                     rows[coords[0].0].1,
-                    format!("Expected single filled-in rectangle for \"{name}\""),
+                    expected_rectangle_message(name),
                 );
             }
         }
@@ -135,11 +164,111 @@ impl Rule for NamedGridAreasNoInvalid {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
-    fn rect(name: &str) -> String {
-        format!("Expected single filled-in rectangle for \"{name}\"")
+    #[test]
+    fn stylelint_official_suite() {
+        let pass = vec![
+            r#"a { grid-template-areas: 1fr / auto 1fr auto; }"#,
+            r#"a { grid-template-areas: "a a a" "b b b"; }"#,
+            r#"a { GRID-TEMPLATE-AREAS: "a a a" "b b b"; }"#,
+            "a {\n\tgrid-template-areas: \"head head\"\n\t\t\"nav  main\"\n\t\t\"nav  foot\";\n}",
+            "a {\n\tgrid-template-areas:\n\t\t/* \"\" */ \"head head\"\n\t\t\"nav  main\" /* \"a b c\" */\n\t\t\"nav  foot\" /* \"\" */;\n}",
+            r#"a { grid-template-areas: none; }"#,
+            r#"a { grid-template-areas:    none; }"#,
+            r#"a { grid-template-areas: /*comment*/ none /* comment */; }"#,
+            r#"a { grid-template-areas: /*comment*/ NONE /* comment */; }"#,
+            r#"a { grid-template-areas: NONE; }"#,
+            r#"a { grid-template-areas: /* comment "" " */ none; }"#,
+            "a {\n\tgrid-template-areas: /* \"comment\" */ none /* \"comment \" */;\n}",
+            "a {\n\tgrid-template:\n\t\t\"a a a\" 40px\n\t\t\"b c c\" 40px\n\t\t\"b c c\" 40px / 1fr 1fr 1fr;\n}",
+            r#"a { grid-template-areas: ({ $foo }) => ($foo === 'any string with different number of tokens than return values' ? 'a a a' : 'b b b'); }"#,
+            ".test-grid {\n\tgrid-template:\n\t\t\"a a a\"\n\t\t\"b b\tb\";\n}",
+        ];
+
+        let fail = vec![
+            reject(
+                r#"a { grid-template-areas: "a a a" "b b"; }"#,
+                None,
+                EXPECTED_SAME_NUMBER_MESSAGE,
+                (1, 34, 1, 39),
+            ),
+            reject(
+                r#"a { grid-template-areas: "a a a" "b b a"; }"#,
+                None,
+                expected_rectangle_message("a"),
+                (1, 26, 1, 33),
+            ),
+            reject_warnings(
+                r#"a { grid-template-areas: "a c a" "c b a"; }"#,
+                None,
+                vec![
+                    (expected_rectangle_message("a"), (1, 26, 1, 33)),
+                    (expected_rectangle_message("c"), (1, 26, 1, 33)),
+                ],
+            ),
+            reject(
+                "a {\n\tgrid-template-areas: \"header header header header\"\n\t\t\"main main . sidebar\"\n\t\t\"footer footer footer header\";\n}",
+                None,
+                expected_rectangle_message("header"),
+                (2, 23, 2, 52),
+            ),
+            reject(
+                r#"a { grid-template-areas: ""; }"#,
+                None,
+                EXPECTED_TOKEN_MESSAGE,
+                (1, 26, 1, 28),
+            ),
+            reject(
+                r#"a { grid-template-areas: /* "comment" */ ""; }"#,
+                None,
+                EXPECTED_TOKEN_MESSAGE,
+                (1, 42, 1, 44),
+            ),
+            reject(
+                "a { grid-template-areas:\n\t\"\";\n}",
+                None,
+                EXPECTED_TOKEN_MESSAGE,
+                (2, 2, 2, 4),
+            ),
+            reject_warnings(
+                r#"a { grid-template-areas: "" "" ""; }"#,
+                None,
+                vec![
+                    (EXPECTED_TOKEN_MESSAGE.into(), (1, 26, 1, 28)),
+                    (EXPECTED_TOKEN_MESSAGE.into(), (1, 29, 1, 31)),
+                    (EXPECTED_TOKEN_MESSAGE.into(), (1, 32, 1, 34)),
+                ],
+            ),
+            reject(
+                "a {\n\tgrid-template-areas: /* none */\n\t\t\t\"\" /* none */;\n}",
+                None,
+                EXPECTED_TOKEN_MESSAGE,
+                (3, 4, 3, 6),
+            ),
+            reject(
+                r#"a { GRID-TEMPLATE-AREAS: ""; }"#,
+                None,
+                EXPECTED_TOKEN_MESSAGE,
+                (1, 26, 1, 28),
+            ),
+            reject(
+                "a {\n\tgrid-template:\n\t\t\"a a\" 40px\n\t\t\"b c c\" 40px\n\t\t\"b c c\" 40px / 1fr 1fr 1fr;\n}",
+                None,
+                EXPECTED_SAME_NUMBER_MESSAGE,
+                (4, 3, 4, 10),
+            ),
+            reject(
+                r#"a { grid: "" 200px "b" min-content; }"#,
+                None,
+                EXPECTED_TOKEN_MESSAGE,
+                (1, 11, 1, 13),
+            ),
+        ];
+
+        Tester::new("named-grid-areas-no-invalid", json!(true), &pass, &fail).test();
     }
 
     #[test]
@@ -151,13 +280,15 @@ mod tests {
                 r#"a { grid-template-areas: /* "" */ "head head" /* "a b c" */ "nav main"; }"#,
                 r#"a { grid-template-areas /* : "" */: /* "" */ none; }"#,
                 r#"a { grid-template-areas: ({ $foo }) => ($foo ? 'a' : 'b b'); }"#,
+                r##"a { grid-template-areas: "#{$row1}" "b b"; }"##,
+                r#"a { grid-template-areas: "a ... b" "a . b"; }"#,
             ],
             [reject_warnings(
                 r#"a { grid-template-areas: "a" "b b" "" ''; }"#,
                 None,
                 vec![
-                    ("Expected cell token within string".into(), (1, 36, 1, 38)),
-                    ("Expected cell token within string".into(), (1, 39, 1, 41)),
+                    (EXPECTED_TOKEN_MESSAGE.into(), (1, 36, 1, 38)),
+                    (EXPECTED_TOKEN_MESSAGE.into(), (1, 39, 1, 41)),
                 ],
             )],
         )
@@ -170,18 +301,27 @@ mod tests {
             reject(
                 "a { grid-template-areas: \"a a a\" \"b b a\"; }",
                 None,
-                rect("a"),
+                expected_rectangle_message("a"),
                 (1, 26, 1, 33),
             ),
             reject_warnings(
                 "a { grid-template-areas: \"c b a\" \"a c a\"; }",
                 None,
-                vec![(rect("a"), (1, 26, 1, 33)), (rect("c"), (1, 26, 1, 33))],
+                vec![
+                    (expected_rectangle_message("a"), (1, 26, 1, 33)),
+                    (expected_rectangle_message("c"), (1, 26, 1, 33)),
+                ],
             ),
             reject(
                 "a { grid-template-areas: \"x y\" \"z y\" \"z x\"; }",
                 None,
-                rect("x"),
+                expected_rectangle_message("x"),
+                (1, 26, 1, 31),
+            ),
+            reject(
+                "a { grid-template-areas: \"a a\" \"b b\" \"a a\" !important; }",
+                None,
+                expected_rectangle_message("a"),
                 (1, 26, 1, 31),
             ),
         ];

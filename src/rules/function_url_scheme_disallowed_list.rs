@@ -22,7 +22,7 @@ use crate::{
     rules::Rule,
     utils::{
         OptionMatcher, get_scheme_from_url, is_standard_syntax_url, options_matches,
-        parse_primary_option_matchers, url_arguments,
+        parse_primary_option_matchers,
     },
 };
 
@@ -73,6 +73,119 @@ fn strip_quotes(value: &str) -> &str {
     value.trim_matches(['\'', '"'])
 }
 
+/// Extracts `(start, end)` byte offsets for every `url(...)` argument in `raw`,
+/// skipping top-level comments and string literals.
+#[must_use]
+fn decl_url_arguments(raw: &str) -> Vec<(usize, usize)> {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut result = Vec::new();
+    while i < len {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < len {
+                    i += raw[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            b'"' | b'\'' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < len {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < len {
+                            i += raw[i..].chars().next().map_or(1, char::len_utf8);
+                        }
+                    } else if bytes[i] == quote {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80 => {
+                let start = i;
+                while i < len
+                    && (bytes[i].is_ascii_alphanumeric()
+                        || matches!(bytes[i], b'_' | b'-')
+                        || bytes[i] >= 0x80)
+                {
+                    i += 1;
+                }
+                if raw[start..i].eq_ignore_ascii_case("url") && i < len && bytes[i] == b'(' {
+                    let arg_start = i + 1;
+                    let mut j = arg_start;
+                    let mut depth = 1usize;
+                    while j < len {
+                        match bytes[j] {
+                            b'\\' => {
+                                j += 1;
+                                if j < len {
+                                    j += raw[j..].chars().next().map_or(1, char::len_utf8);
+                                }
+                            }
+                            b'"' | b'\'' => {
+                                let q = bytes[j];
+                                j += 1;
+                                while j < len {
+                                    if bytes[j] == b'\\' {
+                                        j += 1;
+                                        if j < len {
+                                            j += raw[j..].chars().next().map_or(1, char::len_utf8);
+                                        }
+                                    } else if bytes[j] == q {
+                                        j += 1;
+                                        break;
+                                    } else {
+                                        j += 1;
+                                    }
+                                }
+                            }
+                            b'(' => {
+                                depth += 1;
+                                j += 1;
+                            }
+                            b')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    result.push((arg_start, j));
+                                    j += 1;
+                                    break;
+                                }
+                                j += 1;
+                            }
+                            _ => {
+                                j += 1;
+                            }
+                        }
+                    }
+                    i = j;
+                }
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    result
+}
+
 impl Rule for FunctionUrlSchemeDisallowedList {
     fn name(&self) -> &'static str {
         Self::NAME
@@ -85,7 +198,7 @@ impl Rule for FunctionUrlSchemeDisallowedList {
 
         let raw = ctx.slice(decl.span);
 
-        for (start, end) in url_arguments(raw) {
+        for (start, end) in decl_url_arguments(raw) {
             let unspaced = raw[start..end].trim();
             let lower = unspaced.to_ascii_lowercase();
             if !is_standard_syntax_url(&lower) {

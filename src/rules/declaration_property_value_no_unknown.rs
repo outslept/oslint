@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use oxc_css_parser::{
     Span, Syntax,
-    ast::{CalcOperatorKind, ComponentValue, Declaration, DelimiterKind, Function},
+    ast::{CalcOperatorKind, ComponentValue, Declaration, DelimiterKind, Function, Stylesheet},
 };
 use serde_json::{Map, Value};
 
@@ -237,27 +237,7 @@ fn known_length_property(prop: &str, value: &str, tokens: &[ValueToken<'_>]) -> 
         "padding-block" | "padding-inline" => (2, false),
         "inset" | "margin" => (4, true),
         "padding" => (4, false),
-        "font-size" => {
-            return Some(
-                tokens.len() == 1
-                    && (is_length(&tokens[0], true)
-                        || [
-                            "xx-small",
-                            "x-small",
-                            "small",
-                            "medium",
-                            "large",
-                            "x-large",
-                            "xx-large",
-                            "xxx-large",
-                            "larger",
-                            "smaller",
-                            "math",
-                        ]
-                        .iter()
-                        .any(|keyword| keyword.eq_ignore_ascii_case(tokens[0].raw))),
-            );
-        }
+        "font-size" => (1, false),
         _ => return None,
     };
     if value.contains('(') {
@@ -275,6 +255,27 @@ fn known_length_property(prop: &str, value: &str, tokens: &[ValueToken<'_>]) -> 
     }
     if tokens.len() == 1 && is_global_keyword(value.trim()) {
         return Some(true);
+    }
+    if prop == "font-size" {
+        return Some(
+            tokens.len() == 1
+                && (is_length(&tokens[0], true)
+                    || [
+                        "xx-small",
+                        "x-small",
+                        "small",
+                        "medium",
+                        "large",
+                        "x-large",
+                        "xx-large",
+                        "xxx-large",
+                        "larger",
+                        "smaller",
+                        "math",
+                    ]
+                    .iter()
+                    .any(|keyword| keyword.eq_ignore_ascii_case(tokens[0].raw))),
+        );
     }
     if tokens.len() > max_values {
         return Some(false);
@@ -596,7 +597,10 @@ fn font_or_edge_mismatch(prop: &str, tokens: &[ValueToken<'_>]) -> Option<Span> 
                 None
             } else if token.raw.eq_ignore_ascii_case("math") {
                 let end = token.span.end;
-                Some(Span { start: end, end })
+                Some(Span {
+                    start: end,
+                    end: end + 1,
+                })
             } else {
                 Some(token.span)
             }
@@ -1430,7 +1434,6 @@ fn check_var_substitutions<'a>(
     if raw_calls.is_empty() {
         return None;
     }
-
     // Resolve each referenced custom property's list of candidate values.
     let mut call_candidates: Vec<(usize, usize, String, Vec<String>)> =
         Vec::with_capacity(raw_calls.len());
@@ -1443,7 +1446,6 @@ fn check_var_substitutions<'a>(
             resolve_custom_property_values(&name, &custom_props.substitutable, &mut visited)?;
         call_candidates.push((start, end, name, candidates));
     }
-
     // Generate Cartesian product of candidate values across the var() calls.
     let mut combinations: Vec<Vec<VarCall>> = vec![Vec::new()];
     for (start, end, name, candidates) in &call_candidates {
@@ -1462,31 +1464,32 @@ fn check_var_substitutions<'a>(
         }
         combinations = next;
     }
-
     let reg_prop = custom_props.typed.get(prop);
     let mut first_mismatch: Option<((usize, usize), Vec<&'a str>, String)> = None;
-
     for substitutions in &combinations {
         let full_substituted = get_substituted_value(value, substitutions, 0, value.len(), None);
         if rule.is_prop_ignored(prop, &full_substituted) {
             return None;
         }
-
         // Check if a `var()` call is immediately adjacent to an identifier/unit (`var(--foo)px`),
         // which in CSS token streams does not merge into a single dimension token.
         let mut token_separated = String::new();
-        let mut token_map: Vec<((usize, usize), (usize, usize))> = Vec::new();
+        let mut token_map: Vec<((usize, usize), (usize, usize), bool)> = Vec::new();
         let mut cursor = 0usize;
         for sub in substitutions {
             if sub.start > cursor {
                 let lit_start = token_separated.len();
                 token_separated.push_str(&value[cursor..sub.start]);
-                token_map.push(((lit_start, token_separated.len()), (cursor, sub.start)));
+                token_map.push((
+                    (lit_start, token_separated.len()),
+                    (cursor, sub.start),
+                    false,
+                ));
             }
             let sub_start = token_separated.len();
             token_separated.push_str(&sub.resolved_value);
             let sub_end = token_separated.len();
-            token_map.push(((sub_start, sub_end), (sub.start, sub.end)));
+            token_map.push(((sub_start, sub_end), (sub.start, sub.end), true));
             if sub.end < value.len() && value.as_bytes()[sub.end].is_ascii_alphabetic() {
                 token_separated.push(' ');
             }
@@ -1495,20 +1498,28 @@ fn check_var_substitutions<'a>(
         if cursor < value.len() {
             let lit_start = token_separated.len();
             token_separated.push_str(&value[cursor..]);
-            token_map.push(((lit_start, token_separated.len()), (cursor, value.len())));
+            token_map.push((
+                (lit_start, token_separated.len()),
+                (cursor, value.len()),
+                false,
+            ));
         }
-
         let Some((m_start, m_end)) = find_string_mismatch(prop_lower, &token_separated, reg_prop)
         else {
             // At least one combination is valid!
             return None;
         };
-
         if first_mismatch.is_none() {
             let orig_range = token_map
                 .iter()
-                .find(|((s_start, s_end), _)| m_start >= *s_start && m_end <= *s_end)
-                .map(|(_, orig)| *orig)
+                .find(|((s_start, s_end), _, _)| m_start >= *s_start && m_end <= *s_end)
+                .map(|((s_start, _), orig, is_sub)| {
+                    if *is_sub {
+                        *orig
+                    } else {
+                        (orig.0 + (m_start - *s_start), orig.0 + (m_end - *s_start))
+                    }
+                })
                 .unwrap_or((0, value.len()));
             let (mut start, mut end) = orig_range;
             if let Some(enclosing) = find_enclosing_function_range(value, start, end) {
@@ -1529,7 +1540,6 @@ fn check_var_substitutions<'a>(
             first_mismatch = Some(((start, end), var_fns, unknown_val));
         }
     }
-
     first_mismatch
 }
 
@@ -1545,6 +1555,77 @@ impl Rule for DeclarationPropertyValueNoUnknown {
         Self::NAME
     }
 
+    fn check_stylesheet<'a>(&self, ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
+        if !ast.statements.is_empty() || !contains_ascii_case_insensitive(ctx.source, b"@property")
+        {
+            return;
+        }
+        let custom_props = collect_stylesheet_custom_properties(ctx.source);
+        if custom_props.typed.is_empty() {
+            return;
+        }
+        let src = ctx.source;
+        let bytes = src.as_bytes();
+        let len = bytes.len();
+        let mut seg_start = 0usize;
+        let mut i = 0usize;
+        while i <= len {
+            let is_delim = if i == len {
+                true
+            } else {
+                match bytes[i] {
+                    b'\\' => {
+                        i = skip_escape(src, i);
+                        continue;
+                    }
+                    b'"' | b'\'' => {
+                        i = skip_quoted(src, i);
+                        continue;
+                    }
+                    b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                        i = skip_block_comment(bytes, i);
+                        continue;
+                    }
+                    b'{' | b'}' | b';' => true,
+                    _ => false,
+                }
+            };
+            if is_delim {
+                let seg = &src[seg_start..i];
+                let trimmed = seg.trim_start();
+                let decl_start = (seg_start + (seg.len() - trimmed.len())) as u32;
+                if !trimmed.is_empty()
+                    && !trimmed.starts_with('@')
+                    && !is_descriptor_declaration(src, decl_start)
+                    && let Some(colon_rel) = trimmed.find(':')
+                {
+                    let prop = trimmed[..colon_rel].trim();
+                    if let Some(reg) = custom_props.typed.get(prop) {
+                        let val_start = decl_start as usize + colon_rel + 1;
+                        let raw_val = &src[val_start..i];
+                        let trimmed_val = raw_val.trim();
+                        if !matches_registered_syntax(reg, trimmed_val) {
+                            let lead = raw_val.len() - raw_val.trim_start().len();
+                            let s = (val_start + lead) as u32;
+                            let e = if trimmed_val.is_empty() {
+                                s + 1
+                            } else {
+                                s + trimmed_val.len() as u32
+                            };
+                            ctx.report(
+                                self.name(),
+                                Span { start: s, end: e },
+                                rejected_message(prop, trimmed_val, &[], Some(reg.syntax.as_str())),
+                            );
+                        }
+                    }
+                }
+                seg_start = i + 1;
+            }
+            i += 1;
+        }
+    }
+
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
         let Some(prop) = ident_name(&decl.name) else {
             return;
@@ -1555,12 +1636,10 @@ impl Rule for DeclarationPropertyValueNoUnknown {
         if is_descriptor_declaration(ctx.source, decl.span.start) {
             return;
         }
-
         let has_at_property = contains_ascii_case_insensitive(ctx.source, b"@property");
         if is_custom_property(prop) && !has_at_property {
             return;
         }
-
         let Some(span) = decl_value_or_empty_span(ctx.source, decl) else {
             return;
         };
@@ -1572,13 +1651,11 @@ impl Rule for DeclarationPropertyValueNoUnknown {
         {
             return;
         }
-
         let custom_props = if has_at_property || contains_ascii_case_insensitive(value, b"var(") {
             Some(collect_stylesheet_custom_properties(ctx.source))
         } else {
             None
         };
-
         if is_custom_property(prop)
             && !custom_props
                 .as_ref()
@@ -1586,13 +1663,11 @@ impl Rule for DeclarationPropertyValueNoUnknown {
         {
             return;
         }
-
         let lower = prop.to_ascii_lowercase();
         let registered_syntax = custom_props
             .as_ref()
             .and_then(|cp| cp.typed.get(prop))
             .map(|reg| reg.syntax.as_str());
-
         if contains_ascii_case_insensitive(value, b"var(")
             && let Some(cp) = &custom_props
         {
@@ -1611,35 +1686,35 @@ impl Rule for DeclarationPropertyValueNoUnknown {
             }
             return;
         }
-
         if let Some(reg) = custom_props.as_ref().and_then(|cp| cp.typed.get(prop)) {
             if matches_registered_syntax(reg, value) {
                 return;
             }
             let tokens = tokenize_value(ctx.source, span);
-            let report_span = if let Some(first) = tokens.first() {
-                Span {
+            let (report_span, unknown_val) = if let Some(first) = tokens.first() {
+                let s = Span {
                     start: first.span.start,
                     end: span.end,
-                }
+                };
+                (s, ctx.slice(s).trim())
             } else {
                 let rest = &ctx.source[span.start as usize..];
                 let start = span.start + (rest.len() - rest.trim_start().len()) as u32;
-                Span { start, end: start }
+                (
+                    Span {
+                        start,
+                        end: start + 1,
+                    },
+                    "",
+                )
             };
             ctx.report(
                 self.name(),
                 report_span,
-                rejected_message(
-                    prop,
-                    ctx.slice(report_span).trim(),
-                    &[],
-                    Some(reg.syntax.as_str()),
-                ),
+                rejected_message(prop, unknown_val, &[], Some(reg.syntax.as_str())),
             );
             return;
         }
-
         let tokens = tokenize_value(ctx.source, span);
         let typed = if ctx.syntax == Syntax::Css && !decl.value_is_raw {
             typed_mismatch(&lower, decl)
@@ -1666,13 +1741,21 @@ impl Rule for DeclarationPropertyValueNoUnknown {
             } else {
                 let rest = &ctx.source[span.start as usize..];
                 let start = span.start + (rest.len() - rest.trim_start().len()) as u32;
-                Span { start, end: start }
+                Span {
+                    start,
+                    end: start + 1,
+                }
             }
+        };
+        let unknown_val = if report_span.start >= span.end {
+            ""
+        } else {
+            ctx.slice(report_span).trim()
         };
         ctx.report(
             self.name(),
             report_span,
-            rejected_message(prop, ctx.slice(report_span).trim(), &[], None),
+            rejected_message(prop, unknown_val, &[], None),
         );
     }
 }
@@ -2296,47 +2379,46 @@ mod tests {
             reject_message(
                 "a { text-wrap: foo; }",
                 None,
-                "Unknown value \"foo\" for property \"text-wrap\"",
+                "Unexpected unknown value \"foo\" for property \"text-wrap\"",
             ),
             reject_message(
                 "a { view-timeline-name: foo; }",
                 None,
-                "Unknown value \"foo\" for property \"view-timeline-name\"",
+                "Unexpected unknown value \"foo\" for property \"view-timeline-name\"",
             ),
             reject_message(
                 "a { text-spacing-trim: bar; }",
                 None,
-                "Unknown value \"bar\" for property \"text-spacing-trim\"",
+                "Unexpected unknown value \"bar\" for property \"text-spacing-trim\"",
             ),
             reject_message(
                 "a { top: red; }",
                 None,
-                "Unknown value \"red\" for property \"top\"",
+                "Unexpected unknown value \"red\" for property \"top\"",
             ),
             reject_message(
                 "a { color: greem; }",
                 None,
-                "Unknown value \"greem\" for property \"color\"",
+                "Unexpected unknown value \"greem\" for property \"color\"",
             ),
             reject_message(
                 "a { display: fixed; }",
                 None,
-                "Unknown value \"fixed\" for property \"display\"",
+                "Unexpected unknown value \"fixed\" for property \"display\"",
             ),
             reject_message(
                 "a { padding-top: auto; }",
                 None,
-                "Unknown value \"auto\" for property \"padding-top\"",
+                "Unexpected unknown value \"auto\" for property \"padding-top\"",
             ),
             reject_message(
                 "a { scrollbar-color: red; }",
                 None,
-                "Unknown value \"red\" for property \"scrollbar-color\"",
+                "Unexpected unknown value \"red\" for property \"scrollbar-color\"",
             ),
         ];
         Tester::new(RULE_NAME, json!(true), pass, fail).test();
     }
-
     #[test]
     fn ignores_only_matching_property_value_pairs() {
         Tester::new(
@@ -2351,23 +2433,22 @@ mod tests {
                 reject_message(
                     "a { padding-left: auto; }",
                     None,
-                    "Unknown value \"auto\" for property \"padding-left\"",
+                    "Unexpected unknown value \"auto\" for property \"padding-left\"",
                 ),
                 reject_message(
                     "a { padding: auto 1px; }",
                     None,
-                    "Unknown value \"auto\" for property \"padding\"",
+                    "Unexpected unknown value \"auto\" for property \"padding\"",
                 ),
                 reject_message(
                     "a { TOP: red; }",
                     None,
-                    "Unknown value \"red\" for property \"TOP\"",
+                    "Unexpected unknown value \"red\" for property \"TOP\"",
                 ),
             ],
         )
         .test();
     }
-
     #[test]
     fn checks_function_types_and_argument_structure() {
         let pass = [
@@ -2380,39 +2461,38 @@ mod tests {
             reject(
                 "a { margin-inline: calc(3px - 1px) calc(3 - 1); }",
                 None,
-                "Unknown value \"calc(3 - 1)\" for property \"margin-inline\"",
+                "Unexpected unknown value \"calc(3 - 1)\" for property \"margin-inline\"",
                 (1, 36, 1, 47),
             ),
             reject_message(
                 "a { height: calc-size(foo, 10px * 1.5); }",
                 None,
-                "Unknown value \"calc-size(foo, 10px * 1.5)\" for property \"height\"",
+                "Unexpected unknown value \"calc-size(foo, 10px * 1.5)\" for property \"height\"",
             ),
             reject_message(
                 "a { color: min(1px, 2%); }",
                 None,
-                "Unknown value \"min(1px, 2%)\" for property \"color\"",
+                "Unexpected unknown value \"min(1px, 2%)\" for property \"color\"",
             ),
             reject(
                 "a { color: rgb(67 67 67 70%); }",
                 None,
-                "Unknown value \"rgb(67 67 67 70%)\" for property \"color\"",
+                "Unexpected unknown value \"rgb(67 67 67 70%)\" for property \"color\"",
                 (1, 12, 1, 29),
             ),
             reject_message(
                 "a { color: rgb(from red l c h); }",
                 None,
-                "Unknown value \"rgb(from red l c h)\" for property \"color\"",
+                "Unexpected unknown value \"rgb(from red l c h)\" for property \"color\"",
             ),
             reject_message(
                 "a { transition: opacity 1s ease 0; }",
                 None,
-                "Unknown value \"0\" for property \"transition\"",
+                "Unexpected unknown value \"0\" for property \"transition\"",
             ),
         ];
         Tester::new(RULE_NAME, json!(true), pass, fail).test();
     }
-
     #[test]
     fn checks_font_boundaries_and_skips_legacy_keywords() {
         let pass = [
@@ -2423,13 +2503,13 @@ mod tests {
             reject(
                 "a { font-family: \"Foo\" serif; }",
                 None,
-                "Unknown value \"serif\" for property \"font-family\"",
+                "Unexpected unknown value \"serif\" for property \"font-family\"",
                 (1, 24, 1, 29),
             ),
             reject(
                 "a { font: math; }",
                 None,
-                "Unknown value \"\" for property \"font\"",
+                "Unexpected unknown value \"\" for property \"font\"",
                 (1, 15, 1, 16),
             ),
         ];
@@ -2438,26 +2518,25 @@ mod tests {
             .with_custom_syntax("postcss-scss")
             .test();
     }
-
     #[test]
     fn reports_the_mismatching_part_of_the_value() {
         let fail = [
             reject(
                 "a {\n\ttop: /* a comment */\n\t\tred;\n}",
                 None,
-                "Unknown value \"red\" for property \"top\"",
+                "Unexpected unknown value \"red\" for property \"top\"",
                 (3, 3, 3, 6),
             ),
             reject(
                 "a { color: ; }",
                 None,
-                "Unknown value \"\" for property \"color\"",
+                "Unexpected unknown value \"\" for property \"color\"",
                 (1, 12, 1, 13),
             ),
             reject(
                 "a { padding: 10px --bar; }",
                 None,
-                "Unknown value \"--bar\" for property \"padding\"",
+                "Unexpected unknown value \"--bar\" for property \"padding\"",
                 (1, 19, 1, 24),
             ),
         ];

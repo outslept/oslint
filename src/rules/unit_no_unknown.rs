@@ -2,13 +2,14 @@ use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        OptionMatcher, at_rule_prelude_span, is_unicode_range_descriptor, media_feature_groups,
-        options_matches, parse_option_matchers,
+        OptionMatcher, at_rule_prelude_span, decl_value_span, ident_name,
+        is_standard_syntax_at_rule, is_standard_syntax_value, is_unicode_range_descriptor,
+        media_feature_groups, options_matches, parse_option_matchers, unprefixed,
     },
 };
 use oxc_css_parser::{
     Span,
-    ast::{AtRule, Declaration, InterpolableIdent},
+    ast::{AtRule, Declaration},
 };
 use serde_json::{Map, Value};
 
@@ -37,28 +38,6 @@ impl UnitNoUnknown {
     }
 }
 
-fn in_function(source: &str, offset: usize, name: &str) -> bool {
-    let lower = source.to_ascii_lowercase();
-    let before = &lower[..offset.min(lower.len())];
-    let Some(open) = before.rfind(&format!("{name}(")) else {
-        return false;
-    };
-    let mut depth = 1usize;
-    for byte in lower.as_bytes()[open + name.len() + 1..offset.min(lower.len())].iter() {
-        match byte {
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-    depth > 0
-}
-
 const KNOWN_UNITS: &[&str] = &[
     "%", "cap", "ch", "cm", "cqb", "cqh", "cqi", "cqmax", "cqmin", "cqw", "deg", "dpcm", "dpi",
     "dppx", "dvb", "dvh", "dvi", "dvmax", "dvmin", "dvw", "em", "ex", "fr", "grad", "hz", "ic",
@@ -67,45 +46,94 @@ const KNOWN_UNITS: &[&str] = &[
     "svmin", "svw", "turn", "vb", "vh", "vi", "vmax", "vmin", "vw",
 ];
 
+#[derive(Clone, Copy)]
+struct ParenFrame {
+    ignored: bool,
+    allow_x: bool,
+}
+
+fn is_ident_start_char(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
+}
+
+fn is_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
+}
+
+fn starts_ident(bytes: &[u8], i: usize, end: usize) -> bool {
+    if i >= end {
+        return false;
+    }
+    if is_ident_start_char(bytes[i]) {
+        return true;
+    }
+    if bytes[i] == b'-' && i + 1 < end {
+        let next = bytes[i + 1];
+        return is_ident_start_char(next) || next == b'-';
+    }
+    false
+}
+
+fn starts_number(bytes: &[u8], i: usize, end: usize) -> bool {
+    if i >= end {
+        return false;
+    }
+    if bytes[i].is_ascii_digit() {
+        return true;
+    }
+    if bytes[i] == b'.' && i + 1 < end && bytes[i + 1].is_ascii_digit() {
+        return true;
+    }
+    if (bytes[i] == b'+' || bytes[i] == b'-') && i + 1 < end {
+        if bytes[i + 1].is_ascii_digit() {
+            return true;
+        }
+        if bytes[i + 1] == b'.' && i + 2 < end && bytes[i + 2].is_ascii_digit() {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_resolution_media_feature(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "resolution" | "min-resolution" | "max-resolution"
+    )
+}
+
 impl Rule for UnitNoUnknown {
     fn name(&self) -> &'static str {
         Self::NAME
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        let InterpolableIdent::Literal(ident) = &decl.name else {
+        if !ctx.is_standard_declaration(decl) {
+            return;
+        }
+        let Some(prop) = ident_name(&decl.name) else {
             return;
         };
-        let prop: &str = ident.name;
         if is_unicode_range_descriptor(prop, &ctx.ancestors) {
             return;
         }
-        let prop_end = ident.span.end as usize;
-        let end = decl.span.end as usize;
+        let Some(value_span) = decl_value_span(ctx.source, decl) else {
+            return;
+        };
+        let value_str = ctx.slice(value_span);
+        if !is_standard_syntax_value(value_str) {
+            return;
+        }
+
         let src = ctx.source;
-        if prop_end >= end || end > src.len() {
-            return;
-        }
-        let value = &src[prop_end..end];
-        if value.contains('$')
-            || value.contains('@')
-            || value.contains("#{")
-            || value.contains("@{")
-        {
-            return;
-        }
-
         let bytes = src.as_bytes();
-        let mut i = prop_end;
-
-        while i < end && bytes[i] != b':' {
-            i += 1;
-        }
-        if i < end && bytes[i] == b':' {
-            i += 1;
-        }
+        let mut i = value_span.start as usize;
+        let end = value_span.end as usize;
+        let base_allow_x = prop.eq_ignore_ascii_case("image-resolution");
+        let mut stack: Vec<ParenFrame> = Vec::new();
 
         while i < end {
+            // Comment /* ... */
             if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
                 i += 2;
                 while i + 1 < end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
@@ -115,12 +143,13 @@ impl Rule for UnitNoUnknown {
                 continue;
             }
 
+            // String "..." or '...'
             if bytes[i] == b'"' || bytes[i] == b'\'' {
                 let quote = bytes[i];
                 i += 1;
                 while i < end {
                     if bytes[i] == b'\\' {
-                        i += 2;
+                        i = (i + 2).min(end);
                         continue;
                     }
                     if bytes[i] == quote {
@@ -132,71 +161,35 @@ impl Rule for UnitNoUnknown {
                 continue;
             }
 
-            if i + 4 <= end && bytes[i..i + 4].eq_ignore_ascii_case(b"url(") {
-                i += 4;
-                let mut depth = 1usize;
-                while i < end && depth > 0 {
-                    if bytes[i] == b'(' {
-                        depth += 1;
-                    } else if bytes[i] == b')' {
-                        depth -= 1;
-                    }
-                    i += 1;
-                }
+            // Parentheses
+            if bytes[i] == b'(' {
+                stack.push(ParenFrame {
+                    ignored: false,
+                    allow_x: false,
+                });
+                i += 1;
+                continue;
+            }
+            if bytes[i] == b')' {
+                stack.pop();
+                i += 1;
                 continue;
             }
 
+            // Hash token #...
             if bytes[i] == b'#' {
                 i += 1;
-                while i < end && bytes[i].is_ascii_alphanumeric() {
+                while i < end && is_ident_char(bytes[i]) {
                     i += 1;
                 }
                 continue;
             }
 
-            if bytes[i].is_ascii_alphabetic()
-                || bytes[i] == b'_'
-                || (bytes[i] == b'-' && !bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
-            {
-                let start = i;
-                while i < end
-                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
-                {
+            // Number or Dimension token
+            if starts_number(bytes, i, end) {
+                if bytes[i] == b'+' || bytes[i] == b'-' {
                     i += 1;
                 }
-                if i < end && bytes[i] == b'(' {
-                    let name = &src[start..i];
-                    if name.eq_ignore_ascii_case("url")
-                        || options_matches(&self.ignore_functions, name)
-                    {
-                        i += 1;
-                        let mut depth = 1usize;
-                        let mut quote = 0u8;
-                        while i < end && depth > 0 {
-                            if quote != 0 {
-                                if bytes[i] == b'\\' {
-                                    i += 2;
-                                    continue;
-                                }
-                                if bytes[i] == quote {
-                                    quote = 0;
-                                }
-                            } else if bytes[i] == b'\'' || bytes[i] == b'"' {
-                                quote = bytes[i];
-                            } else if bytes[i] == b'(' {
-                                depth += 1;
-                            } else if bytes[i] == b')' {
-                                depth -= 1;
-                            }
-                            i += 1;
-                        }
-                        continue;
-                    }
-                }
-                continue;
-            }
-
-            if bytes[i].is_ascii_digit() {
                 while i < end && bytes[i].is_ascii_digit() {
                     i += 1;
                 }
@@ -214,44 +207,67 @@ impl Rule for UnitNoUnknown {
                             && i + 2 < end
                             && bytes[i + 2].is_ascii_digit()))
                 {
-                    i += 2;
+                    i += 1;
+                    if bytes[i] == b'+' || bytes[i] == b'-' {
+                        i += 1;
+                    }
                     while i < end && bytes[i].is_ascii_digit() {
                         i += 1;
                     }
                 }
 
-                if i < end && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'%') {
+                if i < end && bytes[i] == b'%' {
+                    i += 1;
+                    continue;
+                }
+
+                if starts_ident(bytes, i, end) {
                     let unit_start = i;
-                    if bytes[i] == b'%' {
+                    while i < end && is_ident_char(bytes[i]) {
                         i += 1;
-                    } else {
-                        while i < end
-                            && (bytes[i].is_ascii_alphanumeric()
-                                || bytes[i] == b'-'
-                                || bytes[i] == b'_')
-                        {
-                            i += 1;
-                        }
+                    }
+                    let is_ignored = stack.iter().any(|f| f.ignored);
+                    if is_ignored {
+                        continue;
                     }
                     let unit_raw = &src[unit_start..i];
-                    let unit_lower = unit_raw.to_ascii_lowercase();
                     if options_matches(&self.ignore_units, unit_raw) {
                         continue;
                     }
-                    if !KNOWN_UNITS.contains(&unit_lower.as_str())
-                        && !(unit_lower == "x"
-                            && (prop.eq_ignore_ascii_case("image-resolution")
-                                || in_function(src, unit_start, "image-set")))
-                    {
-                        ctx.report(
-                            self.name(),
-                            Span {
-                                start: unit_start as u32,
-                                end: i as u32,
-                            },
-                            format!("Unknown unit \"{unit_raw}\""),
-                        );
+                    let unit_lower = unit_raw.to_ascii_lowercase();
+                    let allow_x = base_allow_x || stack.iter().any(|f| f.allow_x);
+                    if unit_lower == "x" && allow_x {
+                        continue;
                     }
+                    if KNOWN_UNITS.contains(&unit_lower.as_str()) {
+                        continue;
+                    }
+                    ctx.report(
+                        self.name(),
+                        Span {
+                            start: unit_start as u32,
+                            end: i as u32,
+                        },
+                        format!("Unknown unit \"{unit_raw}\""),
+                    );
+                }
+                continue;
+            }
+
+            // Identifier or Function token
+            if starts_ident(bytes, i, end) {
+                let start = i;
+                while i < end && is_ident_char(bytes[i]) {
+                    i += 1;
+                }
+                if i < end && bytes[i] == b'(' {
+                    let name = &src[start..i];
+                    let name_lower = name.to_ascii_lowercase();
+                    i += 1;
+                    let ignored =
+                        name_lower == "url" || options_matches(&self.ignore_functions, name);
+                    let allow_x = unprefixed(&name_lower) == "image-set";
+                    stack.push(ParenFrame { ignored, allow_x });
                 }
                 continue;
             }
@@ -261,6 +277,9 @@ impl Rule for UnitNoUnknown {
     }
 
     fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
+        if !is_standard_syntax_at_rule(ctx.source, at_rule) {
+            return;
+        }
         if !at_rule.name.name.eq_ignore_ascii_case("media") {
             return;
         }
@@ -270,14 +289,13 @@ impl Rule for UnitNoUnknown {
         let params = ctx.slice(span);
         for group in media_feature_groups(params) {
             let name = &params[group.name_start..group.name_end];
+            let allow_x = is_resolution_media_feature(name);
             for (_, end, unit_start) in group.dimensions {
                 let unit = &params[unit_start..end];
                 let lower = unit.to_ascii_lowercase();
                 if options_matches(&self.ignore_units, unit)
                     || KNOWN_UNITS.contains(&lower.as_str())
-                    || (lower == "x"
-                        && (name.to_ascii_lowercase().contains("resolution")
-                            || name.to_ascii_lowercase().contains("pixel-ratio")))
+                    || (lower == "x" && allow_x)
                 {
                     continue;
                 }
@@ -296,45 +314,367 @@ impl Rule for UnitNoUnknown {
 
 #[cfg(test)]
 mod tests {
-    use crate::tester::{Tester, reject};
+    use crate::tester::{Tester, reject, reject_message, reject_start, reject_warnings};
     use serde_json::json;
 
+    fn rejected(unit: &str) -> String {
+        format!("Unknown unit \"{unit}\"")
+    }
+
     #[test]
-    fn checks_media_units_and_skips_comments_and_unicode_ranges() {
-        let fail = [
+    fn default_config() {
+        let pass = vec![
+            "a { line-height: 1; }",
+            "a { color: #000; }",
+            "a { font-size: 100%; }",
+            "a { margin: 1em; }",
+            "a { margin: 1Em; }",
+            "a { margin: 1EM; }",
+            "a { margin: 1ex; }",
+            "a { margin: 1%; }",
+            "a { margin: 1px; }",
+            "a { margin: 1cm; }",
+            "a { margin: 1mm; }",
+            "a { margin: 1in; }",
+            "a { margin: 1pt; }",
+            "a { margin: 1pc; }",
+            "a { margin: 1ch; }",
+            "a { margin: 1rem; }",
+            "a { margin: 1vh; }",
+            "a { margin: 1vw; }",
+            "a { margin: 1vmin; }",
+            "a { margin: 1vmax; }",
+            "a { font-size: .5rem; }",
+            "a { font-size: 0.5rem; }",
+            "a { margin: 1vmin 1vmax; }",
+            "a { margin: 0 10em 5rem 2in; }",
+            "a { background-position: top right, 1em 5vh; }",
+            "a { top: calc(10em - 3em); }",
+            "a { top: calc(10px*2); }",
+            "a { top: calc(10px*2%*2); }",
+            "a { top: calc(2*10px); }",
+            "a { background-image: linear-gradient(to right, white calc(100% - 50em), silver); }",
+            "a { transition-delay: 3s; }",
+            "a { transition-delay: 300ms; }",
+            "a { transform: rotate(90deg); }",
+            "a { transform: rotate(100grad); }",
+            "a { transform: rotate(0.25turn); }",
+            "a { transform: rotate(1.5708rad); }",
+            "a { grid-template-columns: repeat(12, 1fr); }",
+            "a { width: 1e4px }",
+            "a { width: 1E4px }",
+            "a { width: 1e10; }",
+            "a { flex: 0 9e9 auto; }",
+            "a { color: green; }",
+            "a { color: green10pix; }",
+            "a { width: /* 100pix */ 1em; }",
+            "a::before { content: \"10pix\"}",
+            "a { font-size: $fs10pix; }",
+            "a { font-size: @fs10pix; }",
+            "a { font-size: var(--some-fs-10pix); }",
+            "a { margin: url(13pix); }",
+            "a { margin: uRl(13pix); }",
+            "a { margin: URL(13pix); }",
+            "a { margin10px: 10px; }",
+            "a10pix { margin: 10px; }",
+            "#a10pix { margin: 10px; }",
+            ".a10pix { margin: 10px; }",
+            "input[type=10pix] { margin: 10px; }",
+            "a:hover10pix { margin: 10px; }",
+            "a::before10pix { margin: 10px; }",
+            "a { color: #1f1f1f; }",
+            "@media (min-width: 10px) {}",
+            "@media (min-width: 10px)\n  and (max-width: 20px) {}",
+            "@media screen and (min-width:0\\0) {}",
+            "@import 'foo.css'",
+            "a { background-image: image-set('img-1x.jpg' 1x, 'img-2x.jpg' 2x, 'img-3x.jpg' 3x) }",
+            "a { background-image: -webkit-image-set('img-1x.jpg' 1x, 'img-2x.jpg' 2x) }",
+            "a { background-image: url('first.png'), image-set(url('second.png') 1x), image-set(url('third.png') 1x) }",
+            "a { background-image: url('first.png'), -webkit-image-set(url('second.png') 1x), -webkit-image-set(url('third.png') 1x) }",
+            "a { background-image: image-set(url('first.png') calc(1x * 1), url('second.png') calc(1x + 0.5x)); }",
+            "@media (resolution: 2x) {}",
+            "@media ( resOLution:  2x) {}",
+            "a { image-resolution: 1x; }",
+            "a { width: 8ic; }",
+            "@font-face { unicode-range: U+0100-024F; }",
+        ];
+        let fail = vec![
+            reject(
+                "a { font-size: 13pp; }",
+                None,
+                rejected("pp"),
+                (1, 18, 1, 20),
+            ),
+            reject(
+                "a { margin: 13xpx; }",
+                None,
+                rejected("xpx"),
+                (1, 15, 1, 18),
+            ),
+            reject(
+                "a { font-size: .5remm; }",
+                None,
+                rejected("remm"),
+                (1, 18, 1, 22),
+            ),
+            reject(
+                "a { font-size: 0.5remm; }",
+                None,
+                rejected("remm"),
+                (1, 19, 1, 23),
+            ),
+            reject(
+                "a { color: rgb(255pix, 0, 51); }",
+                None,
+                rejected("pix"),
+                (1, 19, 1, 22),
+            ),
+            reject(
+                "a { color: hsl(255pix, 0, 51); }",
+                None,
+                rejected("pix"),
+                (1, 19, 1, 22),
+            ),
+            reject(
+                "a { color: rgba(255pix, 0, 51, 1); }",
+                None,
+                rejected("pix"),
+                (1, 20, 1, 23),
+            ),
+            reject(
+                "a { color: hsla(255pix, 0, 51, 1); }",
+                None,
+                rejected("pix"),
+                (1, 20, 1, 23),
+            ),
+            reject(
+                "a { margin: calc(13pix + 10px); }",
+                None,
+                rejected("pix"),
+                (1, 20, 1, 23),
+            ),
+            reject(
+                "a { margin: calc(10pix*2); }",
+                None,
+                rejected("pix"),
+                (1, 20, 1, 23),
+            ),
+            reject(
+                "a { margin: calc(2*10pix); }",
+                None,
+                rejected("pix"),
+                (1, 22, 1, 25),
+            ),
+            reject(
+                "a { -webkit-transition-delay: 10pix; }",
+                None,
+                rejected("pix"),
+                (1, 33, 1, 36),
+            ),
+            reject(
+                "a { margin: -webkit-calc(13pix + 10px); }",
+                None,
+                rejected("pix"),
+                (1, 28, 1, 31),
+            ),
+            reject(
+                "a { margin: some-function(13pix + 10px); }",
+                None,
+                rejected("pix"),
+                (1, 29, 1, 32),
+            ),
+            reject(
+                "root { --margin: 10pix; }",
+                None,
+                rejected("pix"),
+                (1, 20, 1, 23),
+            ),
+            reject(
+                "root { --margin: 10px + 10pix; }",
+                None,
+                rejected("pix"),
+                (1, 27, 1, 30),
+            ),
             reject(
                 "@media (min-width: 13pix) {}",
                 None,
-                "Unknown unit \"pix\"",
+                rejected("pix"),
                 (1, 22, 1, 25),
+            ),
+            reject(
+                "@media (min-width: 10px)\n  and (max-width: 20PIX) {}",
+                None,
+                rejected("PIX"),
+                (2, 21, 2, 24),
+            ),
+            reject(
+                "@media (width < 10.01REMS) {}",
+                None,
+                rejected("REMS"),
+                (1, 22, 1, 26),
+            ),
+            reject("a { width: 1e4pz; }", None, rejected("pz"), (1, 15, 1, 17)),
+            reject(
+                "a { flex: 0 9r9 auto; }",
+                None,
+                rejected("r9"),
+                (1, 14, 1, 16),
+            ),
+            reject("a { width: 400x; }", None, rejected("x"), (1, 15, 1, 16)),
+            reject(
+                "@media (resolution: 2x) and (min-width: 200x) {}",
+                None,
+                rejected("x"),
+                (1, 44, 1, 45),
+            ),
+            reject(
+                "@media ( resolution: /* comment */ 2x ) and (min-width: 200x) {}",
+                None,
+                rejected("x"),
+                (1, 60, 1, 61),
+            ),
+            reject(
+                "a { background: image-set('img1x.png' 1x, 'img2x.png' 2x) left 20x / 15% 60% repeat-x; }",
+                None,
+                rejected("x"),
+                (1, 66, 1, 67),
+            ),
+            reject(
+                "a { background: /* comment */ image-set('img1x.png' 1x, 'img2x.png' 2x) left 20x / 15% 60% repeat-x; }",
+                None,
+                rejected("x"),
+                (1, 80, 1, 81),
+            ),
+            reject_start(
+                "a { background-image: image-set('img1x.png' 1pix, 'img2x.png' 2x); }",
+                None,
+                rejected("pix"),
+                (1, 46),
             ),
             reject(
                 "@font-face { color: U+0100-024F; }",
                 None,
-                "Unknown unit \"F\"",
+                rejected("F"),
                 (1, 31, 1, 32),
             ),
             reject(
                 "a { unicode-range: U+0100-024F; }",
                 None,
-                "Unknown unit \"F\"",
+                rejected("F"),
                 (1, 30, 1, 31),
             ),
             reject(
-                "a { width: -1pix; }",
+                "a { top: 10--bar; }",
                 None,
-                "Unknown unit \"pix\"",
-                (1, 14, 1, 17),
+                rejected("--bar"),
+                (1, 12, 1, 17),
             ),
         ];
+
+        Tester::new("unit-no-unknown", json!(true), &pass, &fail).test();
+    }
+
+    #[test]
+    fn scss() {
+        let pass = vec![
+            "a { width: 1em; \n// width: 10pix\n }",
+            "a { margin: #{$thumbnail-caption-padding}; }",
+            "a { margin: calc(100% - #{$margin * 2pix}); }",
+            "a { margin: $margin + 10pix; }",
+        ];
+        let fail = vec![reject(
+            "a { margin: 10pix + 10px; }",
+            None,
+            rejected("pix"),
+            (1, 15, 1, 18),
+        )];
+
+        Tester::new("unit-no-unknown", json!(true), &pass, &fail)
+            .with_custom_syntax("postcss-scss")
+            .test();
+    }
+
+    #[test]
+    fn less() {
+        let pass = vec![
+            "a { width: 1em; \n// width: 10pix\n }",
+            "@56789a: #56789a;\na { color: @56789a; }",
+        ];
+
+        Tester::new("unit-no-unknown", json!(true), &pass, &[])
+            .with_custom_syntax("postcss-less")
+            .test();
+    }
+
+    #[test]
+    fn ignore_units() {
+        let pass = vec![
+            "a { margin: 10px; }",
+            "a { margin: 10pix; }",
+            "a { margin: 10--my-unit; }",
+            "a { margin: 10--my-other-unit; }",
+            "a { margin: 10--YOUR-unit; }",
+            "a { margin: 10--your-unit; }",
+        ];
+        let fail = vec![
+            reject_message("a { margin: 10pixels; }", None, rejected("pixels")),
+            reject_message("a { margin: 10pIx; }", None, rejected("pIx")),
+            reject_message("a { margin: 10PIX; }", None, rejected("PIX")),
+            reject_message(
+                "a { margin: 10not-my-unit; }",
+                None,
+                rejected("not-my-unit"),
+            ),
+        ];
+
         Tester::new(
             "unit-no-unknown",
-            json!(true),
-            [
-                "a { width: /* 100pix */ 1em; }",
-                "@font-face { unicode-range: U+0100-024F; }",
-                "@media (resolution: 2x) {}",
+            json!([true, { "ignoreUnits": ["pix", "/^--my-/", "/^--YOUR-/i"] }]),
+            &pass,
+            &fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn ignore_units_regex() {
+        let pass = vec!["a { margin: 10--my-unit; }"];
+        let fail = vec![reject(
+            "a { margin: 10pixels; }",
+            None,
+            rejected("pixels"),
+            (1, 15, 1, 21),
+        )];
+
+        Tester::new(
+            "unit-no-unknown",
+            json!([true, { "ignoreUnits": ["/^--my-/"] }]),
+            &pass,
+            &fail,
+        )
+        .test();
+    }
+
+    #[test]
+    fn ignore_functions() {
+        let pass = vec![
+            "a { width: foo(1x); }",
+            "a { width: my-func(1x); }",
+            "a { width: YoUr-func(1x); }",
+        ];
+        let fail = vec![reject_warnings(
+            "a { margin: calc(10pixels + 1pixels); }",
+            None,
+            vec![
+                (rejected("pixels"), (1, 20, 1, 26)),
+                (rejected("pixels"), (1, 30, 1, 36)),
             ],
+        )];
+
+        Tester::new(
+            "unit-no-unknown",
+            json!([true, { "ignoreFunctions": ["foo", "/^my-/", "/^YOUR-/i"] }]),
+            &pass,
             &fail,
         )
         .test();

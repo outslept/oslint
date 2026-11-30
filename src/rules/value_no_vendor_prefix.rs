@@ -2,40 +2,16 @@ use crate::{
     context::LintContext,
     fix::Fix,
     rules::Rule,
-    utils::{ValueTokenKind, declaration_value_span, tokenize_value},
+    utils::{
+        OptionMatcher, ValueTokenKind, declaration_value_span, is_standard_syntax_property,
+        options_matches, parse_option_matchers, tokenize_value,
+    },
 };
 use oxc_css_parser::{
     Span,
     ast::{Declaration, InterpolableIdent},
 };
-use regex::Regex;
 use serde_json::{Map, Value};
-
-enum IgnorePattern {
-    Exact(String),
-    Regex(Regex),
-}
-
-impl IgnorePattern {
-    fn parse(s: &str) -> Option<Self> {
-        if let Some(rest) = s.strip_prefix('/') {
-            if let Some(pattern) = rest.strip_suffix('/') {
-                return Regex::new(pattern).ok().map(Self::Regex);
-            }
-            if let Some(pattern) = rest.strip_suffix("/i") {
-                return Regex::new(&format!("(?i){pattern}")).ok().map(Self::Regex);
-            }
-        }
-        Some(Self::Exact(s.to_string()))
-    }
-
-    fn is_match(&self, candidate: &str) -> bool {
-        match self {
-            Self::Exact(s) => s == candidate,
-            Self::Regex(re) => re.is_match(candidate),
-        }
-    }
-}
 
 crate::define_stx_lint! {
     /// Disallows vendor prefixes on a known set of value keywords and functions.
@@ -48,7 +24,7 @@ crate::define_stx_lint! {
     "value-no-vendor-prefix", restriction, fix = fix;
     #[derive(Default)]
     pub struct ValueNoVendorPrefix {
-        ignore_values: Vec<IgnorePattern>,
+        ignore_values: Vec<OptionMatcher>,
     }
 }
 
@@ -169,13 +145,13 @@ const PREFIXED_FUNCTIONS: &[&str] = &[
     "-webkit-filter",
 ];
 
-fn strip_vendor_prefix(s: &str) -> Option<&str> {
+fn vendor_prefix_len(s: &str) -> Option<usize> {
     let lower = s.to_ascii_lowercase();
     for prefix in [
         "-webkit-", "-moz-", "-ms-", "-o-", "-xv-", "-mso-", "-atsc-", "-khtml-",
     ] {
         if lower.starts_with(prefix) {
-            return Some(&s[prefix.len()..]);
+            return Some(prefix.len());
         }
     }
     None
@@ -183,33 +159,13 @@ fn strip_vendor_prefix(s: &str) -> Option<&str> {
 
 impl ValueNoVendorPrefix {
     pub fn from_secondary(secondary: Option<&Map<String, Value>>) -> Self {
-        let mut ignore_values = Vec::new();
-        if let Some(sec) = secondary
-            && let Some(val) = sec.get("ignoreValues")
-        {
-            match val {
-                Value::String(s) => {
-                    if let Some(pat) = IgnorePattern::parse(s) {
-                        ignore_values.push(pat);
-                    }
-                }
-                Value::Array(arr) => {
-                    for item in arr {
-                        if let Value::String(s) = item
-                            && let Some(pat) = IgnorePattern::parse(s)
-                        {
-                            ignore_values.push(pat);
-                        }
-                    }
-                }
-                _ => {}
-            }
+        Self {
+            ignore_values: parse_option_matchers(secondary, "ignoreValues"),
         }
-        Self { ignore_values }
     }
 
     fn is_ignored(&self, val: &str) -> bool {
-        self.ignore_values.iter().any(|p| p.is_match(val))
+        options_matches(&self.ignore_values, val)
     }
 }
 
@@ -219,10 +175,13 @@ impl Rule for ValueNoVendorPrefix {
     }
 
     fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
+        if !ctx.is_standard_declaration(decl) {
+            return;
+        }
         let InterpolableIdent::Literal(ident) = &decl.name else {
             return;
         };
-        if ident.name.starts_with('$') || ident.name.starts_with('@') {
+        if !is_standard_syntax_property(ident.name) {
             return;
         }
         let imp_start = decl.important.as_ref().map(|i| i.span.start);
@@ -232,50 +191,65 @@ impl Rule for ValueNoVendorPrefix {
             return;
         };
         let tokens = tokenize_value(ctx.source, val_span);
+        let mut fixed_in_decl = false;
         for tok in tokens {
-            match tok.kind {
+            if tok.span.start > val_span.start {
+                let prev = ctx.source.as_bytes()[tok.span.start as usize - 1];
+                if matches!(prev, b'$' | b'@') {
+                    continue;
+                }
+            }
+            let (candidate, report_span) = match tok.kind {
                 ValueTokenKind::Ident => {
-                    if PREFIXED_VALUES
+                    if !PREFIXED_VALUES
                         .iter()
                         .any(|v| v.eq_ignore_ascii_case(tok.raw))
                     {
-                        if self.is_ignored(tok.raw) {
-                            continue;
-                        }
-                        if let Some(unprefixed) = strip_vendor_prefix(tok.raw) {
-                            ctx.report_with_fix(
-                                self.name(),
-                                tok.span,
-                                format!("Vendor-prefixed value \"{}\"", tok.raw),
-                                Some(Fix::single(tok.span, unprefixed.to_string())),
-                            );
-                        }
+                        continue;
                     }
+                    (tok.raw, tok.span)
                 }
                 ValueTokenKind::Function => {
                     let fn_name = &tok.raw[..tok.raw.len() - 1];
-                    if PREFIXED_FUNCTIONS
+                    if !PREFIXED_FUNCTIONS
                         .iter()
                         .any(|f| f.eq_ignore_ascii_case(fn_name))
                     {
-                        if self.is_ignored(fn_name) {
-                            continue;
-                        }
-                        if let Some(unprefixed) = strip_vendor_prefix(fn_name) {
-                            let fn_span = Span {
-                                start: tok.span.start,
-                                end: tok.span.end - 1,
-                            };
-                            ctx.report_with_fix(
-                                self.name(),
-                                fn_span,
-                                format!("Vendor-prefixed value \"{}\"", fn_name),
-                                Some(Fix::single(fn_span, unprefixed.to_string())),
-                            );
-                        }
+                        continue;
                     }
+                    let fn_span = Span {
+                        start: tok.span.start,
+                        end: tok.span.end - 1,
+                    };
+                    (fn_name, fn_span)
                 }
-                _ => {}
+                _ => continue,
+            };
+            if self.is_ignored(candidate) {
+                continue;
+            }
+            let Some(prefix_len) = vendor_prefix_len(candidate) else {
+                continue;
+            };
+            let (line, _) = ctx.line_index.line_col(ctx.source, report_span.start);
+            if ctx.disables.is_suppressed(self.name(), line) {
+                continue;
+            }
+            let message = format!("Vendor-prefixed value \"{candidate}\"");
+            if !fixed_in_decl {
+                fixed_in_decl = true;
+                let prefix_span = Span {
+                    start: report_span.start,
+                    end: report_span.start + prefix_len as u32,
+                };
+                ctx.report_with_fix(
+                    self.name(),
+                    report_span,
+                    message,
+                    Fix::single(prefix_span, String::new()),
+                );
+            } else {
+                ctx.report(self.name(), report_span, message);
             }
         }
     }

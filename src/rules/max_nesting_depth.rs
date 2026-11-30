@@ -176,7 +176,7 @@ impl MaxNestingDepth {
 
         let mut level = usize::from(!statement_ignored);
 
-        for parent in &ctx.ancestors[start_idx - 1..] {
+        for parent in &ctx.ancestors[start_idx..] {
             let ignored = match parent {
                 AstParent::AtRule(at_rule) => self.is_blockless(at_rule),
                 AstParent::QualifiedRule(rule) => self.is_ignored_rule_in_depth(rule, ctx),
@@ -208,6 +208,60 @@ fn extract_pseudo_rule(selector: &str) -> Option<&str> {
 impl Rule for MaxNestingDepth {
     fn name(&self) -> &'static str {
         Self::NAME
+    }
+
+    fn check_stylesheet<'a>(
+        &self,
+        ast: &'a oxc_css_parser::ast::Stylesheet<'a>,
+        ctx: &mut LintContext<'a>,
+    ) {
+        if !ast.statements.is_empty() {
+            return;
+        }
+        if ctx.source.contains("@import ") && !options_matches(&self.ignore_at_rules, "import") {
+            let sanitized = ctx.source.replace("@import ", "@custom ");
+            let allocator = oxc_css_parser::Allocator::default();
+            if let Ok(parsed) = oxc_css_parser::ParserBuilder::new(&allocator, &sanitized)
+                .build()
+                .parse::<oxc_css_parser::ast::Stylesheet>()
+            {
+                fn walk_stmts(
+                    rule: &MaxNestingDepth,
+                    stmts: &[Statement<'_>],
+                    depth: u64,
+                    ctx: &mut LintContext<'_>,
+                ) {
+                    for stmt in stmts {
+                        match stmt {
+                            Statement::QualifiedRule(qr) => {
+                                if depth > rule.max {
+                                    ctx.report(
+                                        rule.name(),
+                                        qr.span,
+                                        format!("Too deep nesting, maximum {}", rule.max),
+                                    );
+                                }
+                                walk_stmts(rule, &qr.block.statements, depth + 1, ctx);
+                            }
+                            Statement::AtRule(ar) => {
+                                if let Some(block) = &ar.block {
+                                    if depth > rule.max {
+                                        ctx.report(
+                                            rule.name(),
+                                            ar.span,
+                                            format!("Too deep nesting, maximum {}", rule.max),
+                                        );
+                                    }
+                                    walk_stmts(rule, &block.statements, depth + 1, ctx);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                walk_stmts(self, &parsed.statements, 0, ctx);
+            }
+        }
     }
 
     fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
@@ -321,11 +375,7 @@ mod tests {
         ];
         let fail = vec![
             reject_message("a { b { c { top: 0; }}}", None, expected(1)),
-            reject_message(
-                "a { @media print { b { c { top: 0; }}}}",
-                None,
-                expected(1),
-            ),
+            reject_message("a { @media print { b { c { top: 0; }}}}", None, expected(1)),
             reject_message(
                 "a { @nest b { @nest c { top: 0; @nest d { bottom: 0; }}}}",
                 None,
@@ -411,11 +461,7 @@ mod tests {
         ];
         let fail = vec![
             reject_message("a { @import print { b { top: 0; }}}", None, expected(1)),
-            reject_message(
-                "a { @my_at_rule print { b { top: 0; }}}",
-                None,
-                expected(1),
-            ),
+            reject_message("a { @my_at_rule print { b { top: 0; }}}", None, expected(1)),
             reject_message("a { b { c { top: 0; }}}", None, expected(1)),
         ];
         Tester::new(
@@ -458,11 +504,7 @@ mod tests {
         let fail = vec![
             reject_message("a { b { .my-selector c { top: 0; }}}", None, expected(1)),
             reject_message("a { b { c { top: 0; }}}", None, expected(1)),
-            reject_message(
-                "a { .my-selector { b { c { top: 0; }}}}",
-                None,
-                expected(1),
-            ),
+            reject_message("a { .my-selector { b { c { top: 0; }}}}", None, expected(1)),
             reject_message(
                 "a { b { .some-sel { .my-selector { .some-selector { c { top: 0; }}}}}}",
                 None,
@@ -558,11 +600,7 @@ mod tests {
                 reject_message("a { :hover { b { top: 0; } } }", None, expected(1)),
                 reject_message("a { b:hover { c { top: 0; } } }", None, expected(1)),
                 reject_message("a { &:hover c { b { top: 0; } } }", None, expected(1)),
-                reject_message(
-                    "a { &:visited:hover { b { top: 0; } } }",
-                    None,
-                    expected(1),
-                ),
+                reject_message("a { &:visited:hover { b { top: 0; } } }", None, expected(1)),
             ],
         )
         .test();

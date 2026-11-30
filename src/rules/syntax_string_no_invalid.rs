@@ -8,7 +8,7 @@ use oxc_css_parser::{
     ast::{AtRule, SimpleBlock, Statement, Stylesheet},
 };
 
-const TYPES: &[&str] = &[
+const SYNTAX_TYPE_NAMES: &[&str] = &[
     "angle",
     "color",
     "custom-ident",
@@ -23,7 +23,6 @@ const TYPES: &[&str] = &[
     "time",
     "url",
     "transform-function",
-    "transform-list",
 ];
 
 fn valid_syntax(value: &str) -> bool {
@@ -42,8 +41,7 @@ fn valid_component(component: &str) -> bool {
     if component.is_empty() {
         return false;
     }
-
-    let (name, multiplier) = if let Some(start) = component.strip_prefix('<') {
+    let (name, multiplier, is_type) = if let Some(start) = component.strip_prefix('<') {
         let Some(end) = start.find('>') else {
             return false;
         };
@@ -56,9 +54,15 @@ fn valid_component(component: &str) -> bool {
         } else {
             return false;
         };
-        (name, multiplier)
+        (name, multiplier, true)
+    } else if let Some(stripped) = component
+        .strip_suffix('#')
+        .or_else(|| component.strip_suffix('+'))
+    {
+        let mult = &component[stripped.len()..];
+        (stripped.trim_end(), Some(mult), false)
     } else {
-        (component, None)
+        (component, None, false)
     };
 
     if name.is_empty()
@@ -68,14 +72,14 @@ fn valid_component(component: &str) -> bool {
     {
         return false;
     }
-    if component.starts_with('<') {
-        if !TYPES.iter().any(|ty| ty.eq_ignore_ascii_case(name)) {
-            return false;
+
+    if is_type {
+        if name.eq_ignore_ascii_case("transform-list") {
+            return multiplier.is_none();
         }
-        multiplier.is_some()
-            || component.ends_with('>')
-            || component.ends_with("#")
-            || component.ends_with('+')
+        SYNTAX_TYPE_NAMES
+            .iter()
+            .any(|ty| ty.eq_ignore_ascii_case(name))
     } else {
         let mut chars = name.chars();
         let Some(first) = chars.next() else {
@@ -195,9 +199,97 @@ mod tests {
         config::Config,
         lint_once,
         rules::build_rules,
-        tester::{Tester, reject_message},
+        tester::{Tester, reject},
     };
     use serde_json::json;
+
+    fn rejected(syntax: &str) -> String {
+        format!("Invalid syntax string \"{syntax}\"")
+    }
+
+    #[test]
+    fn stylelint_test_suite_verbatim() {
+        let config =
+            Config::from_json_str(r#"{"rules":{"syntax-string-no-invalid":true}}"#).unwrap();
+        let rules = build_rules(&config);
+
+        let accept = [
+            "@property {}",
+            "@foo { syntax: \"<bar>\"; }",
+            "@property { syntax: \"<color>\"; }",
+            "@property { syntax: \"<length> | <percentage>\"; }",
+            "@property { syntax: \"<color>+\"; }",
+            "@property { syntax: \"<length>#\"; }",
+            "@property { syntax: \"<length> | <color># | <percentage>\"; }",
+            "@property { syntax: \"small | medium | large\"; }",
+            "@property { syntax: \"<length> | auto\"; }",
+            "@property { syntax: \"foo | <color>\"; }",
+            "@property { syntax: \"<length> | <color>#\"; }",
+            "@property { syntax: \"*\"; }",
+        ];
+        for code in accept {
+            let pass = lint_once(code, Syntax::Css, &rules, false);
+            assert!(
+                pass.warnings.is_empty(),
+                "Expected no warnings for `{code}`, got {:?}",
+                pass.warnings
+            );
+        }
+
+        let reject_cases = [
+            (
+                "@property { syntax: \"<alpha-value>\" }",
+                "<alpha-value>",
+                (1, 21, 1, 36),
+            ),
+            ("@property { syntax: \"<foo>\" }", "<foo>", (1, 21, 1, 28)),
+            (
+                "@property { syntax: \"<length> | <foo>\" }",
+                "<length> | <foo>",
+                (1, 21, 1, 39),
+            ),
+            (
+                "@property { syntax: \"<alpha-value>+\" }",
+                "<alpha-value>+",
+                (1, 21, 1, 37),
+            ),
+            (
+                "@property { syntax: \"<foo> | <bar>\" }",
+                "<foo> | <bar>",
+                (1, 21, 1, 36),
+            ),
+            (
+                "@property { syntax: \"<length> || <color>\"; }",
+                "<length> || <color>",
+                (1, 21, 1, 42),
+            ),
+            (
+                "@property { syntax: \"<length>*\"; }",
+                "<length>*",
+                (1, 21, 1, 32),
+            ),
+        ];
+        for (code, inner, expected_span) in reject_cases {
+            let pass = lint_once(code, Syntax::Css, &rules, false);
+            let [warning] = pass.warnings.as_slice() else {
+                panic!("Expected 1 warning for `{code}`, got {:?}", pass.warnings);
+            };
+            assert_eq!(
+                warning.text,
+                format!("{} (syntax-string-no-invalid)", rejected(inner))
+            );
+            assert_eq!(
+                (
+                    warning.line,
+                    warning.column,
+                    warning.end_line,
+                    warning.end_column
+                ),
+                expected_span,
+                "Span mismatch for `{code}`"
+            );
+        }
+    }
 
     #[test]
     fn checks_the_block_when_the_property_name_is_missing() {
@@ -233,41 +325,62 @@ mod tests {
             "@property --foo { syntax: \"<length> | <percentage>\"; }",
             "@property --foo { syntax: \"<color>+\"; }",
             "@property --foo { syntax: \"<length>#\"; }",
+            "@property --foo { syntax: \"<length> | <color># | <percentage>\"; }",
             "@property --foo { syntax: \"small | medium | large\"; }",
             "@property --foo { syntax: \"<length> | auto\"; }",
+            "@property --foo { syntax: \"foo | <color>\"; }",
+            "@property --foo { syntax: \"<length> | <color>#\"; }",
             "@property --foo { syntax: \"<transform-list>\"; }",
             "@property --foo { syntax: \"*\"; }",
         ];
         let fail = vec![
-            reject_message(
+            reject(
                 "@property --foo { syntax: \"<alpha-value>\" }",
                 None,
-                "Invalid syntax string \"<alpha-value>\"",
+                rejected("<alpha-value>"),
+                (1, 27, 1, 42),
             ),
-            reject_message(
+            reject(
                 "@property --foo { syntax: \"<foo>\" }",
                 None,
-                "Invalid syntax string \"<foo>\"",
+                rejected("<foo>"),
+                (1, 27, 1, 34),
             ),
-            reject_message(
+            reject(
                 "@property --foo { syntax: \"<length> | <foo>\" }",
                 None,
-                "Invalid syntax string \"<length> | <foo>\"",
+                rejected("<length> | <foo>"),
+                (1, 27, 1, 45),
             ),
-            reject_message(
-                "@property --foo { syntax: \"<length>*\" }",
+            reject(
+                "@property --foo { syntax: \"<alpha-value>+\" }",
                 None,
-                "Invalid syntax string \"<length>*\"",
+                rejected("<alpha-value>+"),
+                (1, 27, 1, 43),
             ),
-            reject_message(
-                "@property --foo { syntax: \"<length> || <color>\" }",
+            reject(
+                "@property --foo { syntax: \"<foo> | <bar>\" }",
                 None,
-                "Invalid syntax string \"<length> || <color>\"",
+                rejected("<foo> | <bar>"),
+                (1, 27, 1, 42),
             ),
-            reject_message(
+            reject(
+                "@property --foo { syntax: \"<length> || <color>\"; }",
+                None,
+                rejected("<length> || <color>"),
+                (1, 27, 1, 48),
+            ),
+            reject(
+                "@property --foo { syntax: \"<length>*\"; }",
+                None,
+                rejected("<length>*"),
+                (1, 27, 1, 38),
+            ),
+            reject(
                 "@property --foo { syntax: \"small |\" }",
                 None,
-                "Invalid syntax string \"small |\"",
+                rejected("small |"),
+                (1, 27, 1, 36),
             ),
         ];
         Tester::new("syntax-string-no-invalid", json!(true), &pass, &fail).test();

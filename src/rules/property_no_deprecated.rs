@@ -1,15 +1,36 @@
-use oxc_css_parser::{Span, ast::Declaration};
+//! Disallows deprecated properties (`property-no-deprecated`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Standard CSS declarations**: Checks each declaration property name
+//!    (case-insensitively) against Stylelint's `DEPRECATED_PROPS_REMAP` table:
+//!    - Properties with a known replacement (e.g. `grid-gap` → `gap`,
+//!      `word-wrap` → `overflow-wrap`, `page-break-before` → `break-before`)
+//!      report `Expected "<unfixed>" to be "<fixed>"` and provide an autofix.
+//!    - For `page-break-before` and `page-break-after`, the autofix also
+//!      rewrites `always` keyword tokens in the declaration value to `page`.
+//!    - Properties without a direct replacement (e.g. `clip`, `ime-mode`,
+//!      `-moz-box-pack`) report `Deprecated property "<property>"` without an
+//!      autofix.
+//! 2. **`-webkit-box-orient: vertical` exemption**: Allows `-webkit-box-orient`
+//!    when its value is `vertical` (case-insensitively), since it is required
+//!    alongside `display: -webkit-box` and `-webkit-line-clamp`.
+//! 3. **Non-standard syntax exclusions (`isStandardSyntaxDeclaration`)**:
+//!    Preprocessor variable declarations (`$var`, `@var`) and non-standard
+//!    declarations are ignored.
 
 use crate::{
     context::LintContext,
-    fix::{Edit, Fix},
+    fix::Fix,
     rules::Rule,
     utils::{
         OptionMatcher, ValueTokenKind, decl_value_span, ident_name, options_matches,
         parse_option_matchers, tokenize_value,
     },
 };
+use oxc_css_parser::{Span, ast::Declaration};
 
+/// Mapping of lowercase deprecated property names to their optional modern replacement (`DEPRECATED_PROPS_REMAP`).
 const DEPRECATED_PROPS: &[(&str, Option<&str>)] = &[
     ("-khtml-box-align", Some("align-items")),
     ("-khtml-box-direction", None),
@@ -80,13 +101,17 @@ crate::define_stx_lint! {
     /// .grid { grid-gap: 1rem; } /* Fixes to gap */
     /// ```
     "property-no-deprecated", correctness, fix = conditional;
-    #[derive(Debug, Default)]
+
+    #[derive(Debug, Default, Clone)]
     pub struct PropertyNoDeprecated {
+        /// Matcher patterns for `ignoreProperties`.
         ignore: Vec<OptionMatcher>,
     }
 }
 
 impl PropertyNoDeprecated {
+    /// Creates a new rule instance from the optional secondary configuration object.
+    #[must_use]
     pub fn new(secondary: Option<&serde_json::Map<String, serde_json::Value>>) -> Self {
         Self {
             ignore: parse_option_matchers(secondary, "ignoreProperties"),
@@ -94,10 +119,16 @@ impl PropertyNoDeprecated {
     }
 }
 
+/// Formats the diagnostic message when a deprecated property has a known replacement.
+#[inline]
+#[must_use]
 pub fn expected_message(unfixed: &str, fixed: &str) -> String {
     format!("Expected \"{unfixed}\" to be \"{fixed}\"")
 }
 
+/// Formats the diagnostic message when a deprecated property has no replacement.
+#[inline]
+#[must_use]
 pub fn rejected_message(property: &str) -> String {
     format!("Deprecated property \"{property}\"")
 }
@@ -111,9 +142,11 @@ impl Rule for PropertyNoDeprecated {
         let Some(prop) = ident_name(&decl.name) else {
             return;
         };
+
         if !ctx.is_standard_declaration(decl) || options_matches(&self.ignore, prop) {
             return;
         }
+
         let normalized = prop.to_ascii_lowercase();
         let Some(&(_, mapped)) = DEPRECATED_PROPS
             .iter()
@@ -124,45 +157,62 @@ impl Rule for PropertyNoDeprecated {
 
         if normalized == "-webkit-box-orient"
             && let Some(value_span) = decl_value_span(ctx.source, decl)
-            && ctx.slice(value_span).eq_ignore_ascii_case("vertical")
+            && is_single_ident_value(ctx.source, value_span, "vertical")
         {
             return;
         }
 
-        let prop_span = Span {
-            start: decl.span.start,
-            end: decl.span.start + prop.len() as u32,
-        };
-
+        let prop_span = decl.name.span();
         let Some(replacement) = mapped else {
             ctx.report(self.name(), prop_span, rejected_message(prop));
             return;
         };
 
-        let mut edits = vec![Edit {
-            span: prop_span,
-            replacement: replacement.to_string(),
-        }];
+        let mut remapped_spans = Vec::new();
         if (normalized == "page-break-before" || normalized == "page-break-after")
             && let Some(value_span) = decl_value_span(ctx.source, decl)
         {
             for token in tokenize_value(ctx.source, value_span) {
                 if token.kind == ValueTokenKind::Ident && token.raw.eq_ignore_ascii_case("always") {
-                    edits.push(Edit {
-                        span: token.span,
-                        replacement: "page".to_string(),
-                    });
+                    remapped_spans.push(token.span);
                 }
             }
         }
+
+        let fix = if remapped_spans.is_empty() {
+            Fix::single(prop_span, replacement)
+        } else {
+            let mut fixed_text = String::from(replacement);
+            let mut cursor = prop_span.end as usize;
+            for span in remapped_spans {
+                fixed_text.push_str(&ctx.source[cursor..span.start as usize]);
+                fixed_text.push_str("page");
+                cursor = span.end as usize;
+            }
+            Fix::single(
+                Span {
+                    start: prop_span.start,
+                    end: cursor as u32,
+                },
+                fixed_text,
+            )
+        };
 
         ctx.report_with_fix(
             self.name(),
             prop_span,
             expected_message(prop, replacement),
-            Fix { edits },
+            fix,
         );
     }
+}
+
+/// Checks whether the comment-stripped declaration value consists of a single matching identifier.
+fn is_single_ident_value(source: &str, value_span: Span, expected: &str) -> bool {
+    let tokens = tokenize_value(source, value_span);
+    tokens.len() == 1
+        && tokens[0].kind == ValueTokenKind::Ident
+        && tokens[0].raw.eq_ignore_ascii_case(expected)
 }
 
 #[cfg(test)]
@@ -173,12 +223,12 @@ mod tests {
 
     #[test]
     fn default_config() {
-        let pass = vec![
+        let pass = [
             "a { clip-path: rect(0 0 0 0); }",
             "display: -webkit-box;\n-webkit-box-orient: vertical;\n-webkit-line-clamp: 2;",
         ];
 
-        let fail = vec![
+        let fail = [
             reject(
                 "a { clip: rect(0, 0, 0, 0); }",
                 None,
@@ -199,19 +249,21 @@ mod tests {
             ),
             reject(
                 "a { page-break-before: always; }",
-                "a { break-before: page; }",
+                Some("a { break-before: page; }"),
                 expected_message("page-break-before", "break-before"),
                 (1, 5, 1, 22),
-            ),
+            )
+            .with_edit_info(0, (4, 29, "break-before: page")),
             reject(
                 "a { page-break-before: always /* foo */; }",
-                "a { break-before: page /* foo */; }",
+                Some("a { break-before: page /* foo */; }"),
                 expected_message("page-break-before", "break-before"),
                 (1, 5, 1, 22),
-            ),
+            )
+            .with_edit_info(0, (4, 29, "break-before: page")),
             reject_warnings(
                 "a {\n\t-moz-box-flex: revert;\n\t-moz-box-pack: start;\n}",
-                "a {\n\tflex-grow: revert;\n\t-moz-box-pack: start;\n}",
+                Some("a {\n\tflex-grow: revert;\n\t-moz-box-pack: start;\n}"),
                 vec![
                     (
                         expected_message("-moz-box-flex", "flex-grow"),
@@ -219,35 +271,74 @@ mod tests {
                     ),
                     (rejected_message("-moz-box-pack"), (3, 2, 3, 15)),
                 ],
-            ),
+            )
+            .with_edit_info(0, (5, 18, "flex-grow")),
         ];
 
-        Tester::new("property-no-deprecated", json!(true), &pass, &fail)
-            .with_fix(true)
-            .test();
+        Tester::new("property-no-deprecated", json!([true]), pass, fail).test();
     }
 
     #[test]
     fn ignore_properties() {
-        let pass = vec![
+        let pass = [
             "a { grid-column-gap: 1px; }",
             "a { grid-gap: 1px; }",
             "a { grid-row-gap: 1px; }",
             "a { word-wrap: break-word; }",
         ];
-        let fail = vec![reject(
+
+        let fail = [reject(
             "a { -webkit-user-modify: read-only; }",
             None,
             rejected_message("-webkit-user-modify"),
             (1, 5, 1, 24),
         )];
+
         Tester::new(
             "property-no-deprecated",
-            json!([true, {"ignoreProperties": ["/^grid-/", "word-wrap"]}]),
-            &pass,
-            &fail,
+            json!([true, { "ignoreProperties": ["/^grid-/", "word-wrap"] }]),
+            pass,
+            fail,
         )
-        .with_fix(true)
         .test();
+    }
+
+    #[test]
+    fn case_insensitivity_and_additional_mappings() {
+        let pass = [
+            "a { -WEBKIT-BOX-ORIENT: VERTICAL; }",
+            "a { -webkit-box-orient: vertical /* comment */; }",
+            "a { $grid-gap: 10px; }",
+        ];
+
+        let fail = [
+            reject(
+                "a { PAGE-BREAK-AFTER: ALWAYS; }",
+                Some("a { break-after: page; }"),
+                expected_message("PAGE-BREAK-AFTER", "break-after"),
+                (1, 5, 1, 21),
+            )
+            .with_edit_info(0, (4, 28, "break-after: page")),
+            reject(
+                "a { -webkit-box-orient: horizontal; }",
+                None,
+                rejected_message("-webkit-box-orient"),
+                (1, 5, 1, 23),
+            ),
+            reject(
+                "a { position-try-options: flip-block; }",
+                Some("a { position-try-fallbacks: flip-block; }"),
+                expected_message("position-try-options", "position-try-fallbacks"),
+                (1, 5, 1, 25),
+            ),
+            reject(
+                "a { scroll-snap-margin-top: 10px; }",
+                Some("a { scroll-margin-top: 10px; }"),
+                expected_message("scroll-snap-margin-top", "scroll-margin-top"),
+                (1, 5, 1, 27),
+            ),
+        ];
+
+        Tester::new("property-no-deprecated", json!(true), pass, fail).test();
     }
 }

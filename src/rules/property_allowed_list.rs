@@ -1,4 +1,14 @@
-use oxc_css_parser::{Span, ast::Declaration};
+//! Specifies a list of allowed properties (`property-allowed-list`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Standard and custom CSS declarations**: Checks every declaration's
+//!    property name (including custom properties `--*` and vendor-prefixed
+//!    properties `-webkit-*`, `-moz-*`, etc.) against the configured allowlist.
+//! 2. **Non-standard syntax exclusions (`isStandardSyntaxProperty`)**:
+//!    Preprocessor variables (`$scss`, `namespace.$scss`, `@less`),
+//!    interpolated property names (`#{$prop}`), and Less property merges
+//!    (`transform+:`, `transform+_:`) are ignored.
 
 use crate::{
     context::LintContext,
@@ -8,11 +18,12 @@ use crate::{
         parse_primary_option_matchers,
     },
 };
+use oxc_css_parser::ast::Declaration;
 
 crate::define_stx_lint! {
     /// Allow only configured property names.
     ///
-    /// Reference: <https://stylelint.io/user-guide/rules/property-allowed-list>
+    /// Reference: <https://stylelint.io/user-guide/rules/property-allowed-list/>
     ///
     /// Set the primary option to a string or an array of strings. Entries are
     /// case-sensitive exact names or slash-delimited regexes. Custom and
@@ -25,13 +36,16 @@ crate::define_stx_lint! {
     /// a { color: red; margin: 0; }
     /// ```
     "property-allowed-list", restriction;
-    #[derive(Debug, Default)]
+    #[derive(Debug, Default, Clone)]
     pub struct PropertyAllowedList {
+        /// Matcher patterns for allowed property names.
         allowed: Vec<OptionMatcher>,
     }
 }
 
 impl PropertyAllowedList {
+    /// Creates a new rule instance from the primary option configuration.
+    #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Self {
         Self {
             allowed: parse_primary_option_matchers(primary),
@@ -39,6 +53,9 @@ impl PropertyAllowedList {
     }
 }
 
+/// Formats the diagnostic message for a disallowed property name.
+#[inline]
+#[must_use]
 pub fn rejected_message(property: &str) -> String {
     format!("Disallowed property \"{property}\"")
 }
@@ -52,20 +69,18 @@ impl Rule for PropertyAllowedList {
         let Some(prop) = ident_name(&decl.name) else {
             return;
         };
-        if !is_standard_syntax_property(prop) {
+        if !is_standard_syntax_property(prop) || prop.contains(".$") {
+            return;
+        }
+        let name_span = decl.name.span();
+        let after_name = ctx.source[name_span.end as usize..decl.span.end as usize].trim_start();
+        if after_name.starts_with('+') {
             return;
         }
         if options_matches(&self.allowed, prop) {
             return;
         }
-        ctx.report(
-            self.name(),
-            Span {
-                start: decl.span.start,
-                end: decl.span.start + prop.len() as u32,
-            },
-            rejected_message(prop),
-        );
+        ctx.report(self.name(), name_span, rejected_message(prop));
     }
 }
 
@@ -77,7 +92,7 @@ mod tests {
 
     #[test]
     fn empty_config() {
-        let fail = vec![
+        let fail = [
             reject(
                 "a { color: red; }",
                 None,
@@ -91,32 +106,209 @@ mod tests {
                 (1, 5, 1, 10),
             ),
         ];
-        Tester::new("property-allowed-list", json!(""), [], &fail).test();
-        Tester::new("property-allowed-list", json!([]), [], &fail).test();
+        Tester::new("property-allowed-list", json!([" "][..0]), [], fail.clone()).test();
+        Tester::new("property-allowed-list", json!([""]), [], fail.clone()).test();
+        Tester::new("property-allowed-list", json!(""), [], fail.clone()).test();
+        Tester::new("property-allowed-list", json!([]), [], fail).test();
     }
 
     #[test]
-    fn default_config() {
-        let pass = vec![
+    fn stylelint_mixed_list() {
+        let pass = [
             "a { background-size: cover; }",
             "a { transform: scale(1); }",
             "a { --foo: red; }",
             "a { -webkit-transform: scale(1); }",
             "a { transform: scale(1); background-size: cover; }",
             "a { transform: scale(1); -webkit-transform: scale(1); background-size: cover; }",
+            "a { $scss: 0; }",
+            "a { @less: 0; }",
         ];
-        let fail = vec![reject(
-            "a { color: red; }",
-            None,
-            rejected_message("color"),
-            (1, 5, 1, 10),
-        )];
+        let fail = [
+            reject(
+                "a { background: red; }",
+                None,
+                rejected_message("background"),
+                (1, 5, 1, 15),
+            ),
+            reject(
+                "a { color: red; }",
+                None,
+                rejected_message("color"),
+                (1, 5, 1, 10),
+            ),
+            reject(
+                "a { overflow: hidden; background-size: cover; }",
+                None,
+                rejected_message("overflow"),
+                (1, 5, 1, 13),
+            ),
+            reject(
+                "a { color: orange; -webkit-transform: scale(1); }",
+                None,
+                rejected_message("color"),
+                (1, 5, 1, 10),
+            ),
+            reject(
+                "a { --bar: 0; }",
+                None,
+                rejected_message("--bar"),
+                (1, 5, 1, 10),
+            ),
+        ];
         Tester::new(
             "property-allowed-list",
             json!(["/^(-webkit-)?transform$/", "background-size", "--foo"]),
-            &pass,
-            &fail,
+            pass,
+            fail,
         )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_regex_patterns() {
+        Tester::new(
+            "property-allowed-list",
+            json!("/color/"),
+            [
+                "a { $color: red; }",
+                "a { @color: red; }",
+                "a { --color: red; }",
+                "a { --some-color: red; }",
+                "a { --color-of-mine: 0; }",
+                "a { --some-color-of-mine: 0; }",
+            ],
+            [reject(
+                "a { --foo: 0; }",
+                None,
+                rejected_message("--foo"),
+                (1, 5, 1, 10),
+            )],
+        )
+        .test();
+
+        Tester::new(
+            "property-allowed-list",
+            json!("/^background/"),
+            [
+                "a { background: red; }",
+                "a { background-color: red; }",
+                "a { background-image: none; }",
+                "a { $scss: 0; }",
+                "a { @less: 0; }",
+            ],
+            [
+                reject(
+                    "a { color: red; }",
+                    None,
+                    rejected_message("color"),
+                    (1, 5, 1, 10),
+                ),
+                reject(
+                    "a { --background: 0; }",
+                    None,
+                    rejected_message("--background"),
+                    (1, 5, 1, 17),
+                ),
+            ],
+        )
+        .test();
+
+        Tester::new(
+            "property-allowed-list",
+            json!("/color$/"),
+            [
+                "a { $color: red; }",
+                "a { @color: red; }",
+                "a { --color: red; }",
+            ],
+            [
+                reject(
+                    "a { --foo: 0; }",
+                    None,
+                    rejected_message("--foo"),
+                    (1, 5, 1, 10),
+                ),
+                reject(
+                    "a { --color-of-mine: 0; }",
+                    None,
+                    rejected_message("--color-of-mine"),
+                    (1, 5, 1, 20),
+                ),
+            ],
+        )
+        .test();
+
+        Tester::new(
+            "property-allowed-list",
+            json!(["/color/"]),
+            [
+                "a { $color: red; }",
+                "a { @color: red; }",
+                "a { --color: red; }",
+            ],
+            [],
+        )
+        .test();
+    }
+
+    #[test]
+    fn stylelint_vendor_prefixes() {
+        Tester::new(
+            "property-allowed-list",
+            json!(["-webkit-text-stroke"]),
+            ["a { -webkit-text-stroke: 2px red; }"],
+            [reject(
+                "a { text-stroke: 2px red; }",
+                None,
+                rejected_message("text-stroke"),
+                (1, 5, 1, 16),
+            )],
+        )
+        .test();
+
+        Tester::new(
+            "property-allowed-list",
+            json!(["/^(-webkit-)?text-stroke$/"]),
+            [
+                "a { -webkit-text-stroke: 2px red; }",
+                "a { text-stroke: 2px red; }",
+            ],
+            [],
+        )
+        .test();
+    }
+
+    #[test]
+    fn non_standard_preprocessor_properties_and_case_flags() {
+        Tester::new(
+            "property-allowed-list",
+            json!(["/^color$/i"]),
+            [
+                "a { color: red; }",
+                "a { COLOR: red; }",
+                "a { #{$prop}: red; }",
+            ],
+            [reject(
+                "a { margin: 0; }",
+                None,
+                rejected_message("margin"),
+                (1, 5, 1, 11),
+            )],
+        )
+        .with_custom_syntax("postcss-scss")
+        .test();
+
+        Tester::new(
+            "property-allowed-list",
+            json!(["/^color$/i"]),
+            [
+                "a { transform+: scale(2); }",
+                "a { transform+_: scale(2); }",
+            ],
+            [],
+        )
+        .with_custom_syntax("postcss-less")
         .test();
     }
 }

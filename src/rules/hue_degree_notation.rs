@@ -334,6 +334,7 @@ impl HueDegreeNotation {
         source: &'a str,
         args_start: usize,
         args_end: usize,
+        has_emitted_fix_in_decl: &mut bool,
         ctx: &mut LintContext<'a>,
     ) {
         let base_hue_index = match fn_name_lower {
@@ -341,61 +342,48 @@ impl HueDegreeNotation {
             "lch" | "oklch" => 2usize,
             _ => return,
         };
-
         let args = collect_function_args(source, args_start, args_end);
         let is_relative = args
             .first()
             .is_some_and(|first| first.raw.eq_ignore_ascii_case("from"));
         let offset = if is_relative { 2 } else { 0 };
-
         let Some(hue) = args.get(base_hue_index + offset) else {
             return;
         };
-
         if hue.is_function {
             return;
         }
-
         let value = hue.raw;
         if !is_standard_syntax_value(value) {
             return;
         }
-
         let Some(dimension) = parse_dimension(value) else {
             return;
         };
-
         let is_degree = dimension.unit.eq_ignore_ascii_case("deg");
         let is_number = dimension.unit.is_empty();
-
         if !is_degree && !is_number {
             return;
         }
-
         match self.mode {
             HueDegreeMode::Angle => {
                 if is_degree {
                     return;
                 }
                 let fixed = format!("{}deg", dimension.number);
-                ctx.report_with_fix(
-                    Self::NAME,
-                    hue.span,
-                    expected_message(value, &fixed),
-                    Fix::single(hue.span, fixed),
-                );
+                let fix = (!*has_emitted_fix_in_decl).then(|| Fix::single(hue.span, fixed.clone()));
+                *has_emitted_fix_in_decl = true;
+                ctx.report_with_fix(Self::NAME, hue.span, expected_message(value, &fixed), fix);
             }
             HueDegreeMode::Number => {
                 if is_number {
                     return;
                 }
                 let fixed = dimension.number;
-                ctx.report_with_fix(
-                    Self::NAME,
-                    hue.span,
-                    expected_message(value, fixed),
-                    Fix::single(hue.span, fixed.to_string()),
-                );
+                let fix =
+                    (!*has_emitted_fix_in_decl).then(|| Fix::single(hue.span, fixed.to_string()));
+                *has_emitted_fix_in_decl = true;
+                ctx.report_with_fix(Self::NAME, hue.span, expected_message(value, fixed), fix);
             }
         }
     }
@@ -410,7 +398,8 @@ impl Rule for HueDegreeNotation {
         let source = ctx.source;
         let bytes = source.as_bytes();
         let mut i = 0;
-
+        let mut paren_depth = 0usize;
+        let mut has_emitted_fix_in_decl = false;
         while i < bytes.len() {
             match bytes[i] {
                 b'\\' => {
@@ -425,6 +414,18 @@ impl Rule for HueDegreeNotation {
                 b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
                     i = skip_line_comment(source, i);
                 }
+                b'(' => {
+                    paren_depth += 1;
+                    i += 1;
+                }
+                b')' => {
+                    paren_depth = paren_depth.saturating_sub(1);
+                    i += 1;
+                }
+                b';' | b'{' | b'}' if paren_depth == 0 => {
+                    has_emitted_fix_in_decl = false;
+                    i += 1;
+                }
                 b if is_ident_byte(b) => {
                     let ident_start = i;
                     while i < bytes.len() && is_ident_byte(bytes[i]) {
@@ -435,37 +436,33 @@ impl Rule for HueDegreeNotation {
                         }
                     }
                     let ident_end = i;
-
                     if i < bytes.len() && bytes[i] == b'(' {
                         let open_paren = i;
                         let preceded_by_qualifier = ident_start > 0
                             && matches!(bytes[ident_start - 1], b'.' | b'#' | b'$' | b'@');
-
                         if !preceded_by_qualifier {
                             let fn_name = &source[ident_start..ident_end];
                             let lower = fn_name.to_ascii_lowercase();
-
-                            // Skip `url(...)` arguments completely so `//` inside unquoted URLs
-                            // is never mistaken for a single-line comment.
                             if lower == "url"
-                                && let Some(close_paren) = find_matching_paren(source, open_paren) {
-                                    i = close_paren + 1;
-                                    continue;
-                                }
-
+                                && let Some(close_paren) = find_matching_paren(source, open_paren)
+                            {
+                                i = close_paren + 1;
+                                continue;
+                            }
                             if matches!(lower.as_str(), "hsl" | "hsla" | "hwb" | "lch" | "oklch")
-                                && let Some(close_paren) = find_matching_paren(source, open_paren) {
-                                    self.check_color_function(
-                                        &lower,
-                                        source,
-                                        open_paren + 1,
-                                        close_paren,
-                                        ctx,
-                                    );
-                                }
+                                && let Some(close_paren) = find_matching_paren(source, open_paren)
+                            {
+                                self.check_color_function(
+                                    &lower,
+                                    source,
+                                    open_paren + 1,
+                                    close_paren,
+                                    &mut has_emitted_fix_in_decl,
+                                    ctx,
+                                );
+                            }
                         }
-
-                        // Advance just past `(` so nested color functions are visited in pre-order.
+                        paren_depth += 1;
                         i = open_paren + 1;
                     }
                 }

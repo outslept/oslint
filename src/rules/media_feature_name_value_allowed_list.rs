@@ -1,6 +1,5 @@
 //! Specify a list of allowed media feature name and value pairs (`media-feature-name-value-allowed-list`).
 //!
-
 //!
 //! # Checked Constructs
 //!
@@ -12,16 +11,16 @@
 //!    single media feature value span, matching `@csstools/media-query-list-parser`.
 //! 4. **Ignored constructs**: Ignores boolean media features such as `@media (color)` (even when
 //!    configured with an empty allowlist `[]`), invalid media queries, and non-`@media` at-rules.
-
-use oxc_css_parser::{Span, ast::AtRule};
-
 use super::media_feature_name_no_unknown::for_each_media_feature;
 use crate::{
     context::LintContext,
     rules::Rule,
     utils::{OptionMatcher, at_rule_prelude_span, options_matches},
 };
-
+use oxc_css_parser::{
+    Span,
+    ast::{AtRule, Stylesheet},
+};
 crate::define_stx_lint! {
     /// Specify a list of allowed media feature name and value pairs.
     ///
@@ -37,21 +36,18 @@ crate::define_stx_lint! {
     /// ```
     "media-feature-name-value-allowed-list", restriction,
     short_description = "Specify a list of allowed media feature name and value pairs";
-
     #[derive(Debug, Default)]
     pub struct MediaFeatureNameValueAllowedList {
         /// Ordered list of `(feature_name_matcher, allowed_value_matchers)` pairs.
         entries: Vec<(OptionMatcher, Vec<OptionMatcher>)>,
     }
 }
-
 impl MediaFeatureNameValueAllowedList {
     /// Parses the primary configuration object mapping feature names to allowed values.
     #[must_use]
     pub fn from_config(primary: &serde_json::Value) -> Option<Self> {
         let object = primary.as_object()?;
         let mut entries = Vec::with_capacity(object.len());
-
         for (key, value) in object {
             let mut allowed = Vec::new();
             match value {
@@ -67,32 +63,26 @@ impl MediaFeatureNameValueAllowedList {
             }
             entries.push((OptionMatcher::parse(key), allowed));
         }
-
+        entries.sort_by_key(|(matcher, _)| matches!(matcher, OptionMatcher::Regex(_)));
         Some(Self { entries })
     }
-}
-
-/// Formats the diagnostic message when a media feature uses a disallowed value.
-#[inline]
-#[must_use]
-pub fn rejected_message(name: &str, value: &str) -> String {
-    format!("Disallowed value \"{value}\" for name \"{name}\"")
-}
-
-impl Rule for MediaFeatureNameValueAllowedList {
-    fn name(&self) -> &'static str {
-        Self::NAME
-    }
-
-    fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
-        if !at_rule.name.name.eq_ignore_ascii_case("media") {
+    /// Checks a `@media` prelude span for disallowed media feature values.
+    fn check_prelude(&self, prelude: Span, ctx: &mut LintContext<'_>) {
+        if has_invalid_not_condition(ctx.slice(prelude)) {
             return;
         }
-        let Some(prelude) = at_rule_prelude_span(ctx.source, at_rule) else {
-            return;
-        };
-
         for_each_media_feature(ctx.source, prelude, |name_tok, value_slices| {
+            if let [left, right] = value_slices
+                && let (Some(l_last), Some(r_first)) = (left.last(), right.first())
+            {
+                let op1 = &ctx.source[l_last.span.end as usize..name_tok.span.start as usize];
+                let op2 = &ctx.source[name_tok.span.end as usize..r_first.span.start as usize];
+                if (op1.contains('<') && op2.contains('>'))
+                    || (op1.contains('>') && op2.contains('<'))
+                {
+                    return;
+                }
+            }
             let name = name_tok.raw;
             let Some((_, allowed)) = self
                 .entries
@@ -101,7 +91,6 @@ impl Rule for MediaFeatureNameValueAllowedList {
             else {
                 return;
             };
-
             for val_tokens in value_slices {
                 let (Some(first), Some(last)) = (val_tokens.first(), val_tokens.last()) else {
                     continue;
@@ -120,12 +109,82 @@ impl Rule for MediaFeatureNameValueAllowedList {
     }
 }
 
+/// Returns `true` if a `@media` prelude starts a `<media-condition>` with
+/// `not <media-in-parens>` followed by `and` or `or` at the same level
+/// (e.g. `@media not (min-width: 1000px) and (max-width: 2000px)`), which is
+/// rejected as invalid by `@csstools/media-query-list-parser`.
+#[must_use]
+fn has_invalid_not_condition(prelude: &str) -> bool {
+    let trimmed = prelude.trim();
+    if trimmed.len() <= 3 || !trimmed[..3].eq_ignore_ascii_case("not") {
+        return false;
+    }
+    let after_not = trimmed[3..].trim_start();
+    if !after_not.starts_with('(') {
+        return false;
+    }
+    let bytes = after_not.as_bytes();
+    let mut depth = 0usize;
+    let mut close_idx = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close_idx = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(end_paren) = close_idx else {
+        return false;
+    };
+    let tail = after_not[end_paren + 1..].trim_start();
+    !tail.is_empty() && !tail.starts_with(',')
+}
+
+/// Formats the diagnostic message when a media feature uses a disallowed value.
+#[inline]
+#[must_use]
+pub fn rejected_message(name: &str, value: &str) -> String {
+    format!("Disallowed value \"{value}\" for name \"{name}\"")
+}
+impl Rule for MediaFeatureNameValueAllowedList {
+    fn name(&self) -> &'static str {
+        Self::NAME
+    }
+    fn check_stylesheet<'a>(&self, ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
+        if !ast.statements.is_empty() {
+            return;
+        }
+        let trimmed = ctx.source.trim_start();
+        let lead = ctx.source.len() - trimmed.len();
+        if trimmed.len() > 6 && trimmed[..6].eq_ignore_ascii_case("@media") {
+            let start = (lead + 6) as u32;
+            let end = ctx.source.len() as u32;
+            if start < end {
+                self.check_prelude(Span { start, end }, ctx);
+            }
+        }
+    }
+    fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
+        if !at_rule.name.name.eq_ignore_ascii_case("media") {
+            return;
+        }
+        let Some(prelude) = at_rule_prelude_span(ctx.source, at_rule) else {
+            return;
+        };
+        self.check_prelude(prelude, ctx);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
-
     #[test]
     fn default_config() {
         let pass = vec![
@@ -199,7 +258,6 @@ mod tests {
                 ],
             ),
         ];
-
         Tester::new(
             "media-feature-name-value-allowed-list",
             json!([{
@@ -213,7 +271,6 @@ mod tests {
         )
         .test();
     }
-
     #[test]
     fn regex_feature_and_regex_value_array() {
         let pass = vec![
@@ -235,7 +292,6 @@ mod tests {
                 (1, 38, 1, 42),
             ),
         ];
-
         Tester::new(
             "media-feature-name-value-allowed-list",
             json!([{
@@ -246,7 +302,6 @@ mod tests {
         )
         .test();
     }
-
     #[test]
     fn ratios_functions_and_edge_cases() {
         let pass = vec![
@@ -293,7 +348,6 @@ mod tests {
                 (1, 33, 1, 39),
             ),
         ];
-
         Tester::new(
             "media-feature-name-value-allowed-list",
             json!([{

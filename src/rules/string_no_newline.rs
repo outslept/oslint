@@ -1,7 +1,7 @@
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{options_matches, parse_option_matchers},
+    utils::{is_standard_syntax_selector, options_matches, parse_option_matchers},
 };
 use oxc_css_parser::{Span, Syntax, ast::Stylesheet};
 use serde_json::{Map, Value};
@@ -33,20 +33,8 @@ impl StringNoNewline {
             ignore_values: options_matches(&ignore, "declaration-values"),
         }
     }
-}
 
-impl Rule for StringNoNewline {
-    fn name(&self) -> &'static str {
-        Self::NAME
-    }
-
-    fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
-        let bytes = ctx.source.as_bytes();
-        if !bytes.contains(&b'\n') {
-            return;
-        }
-        let len = bytes.len();
-        let mut i = 0usize;
+    fn check_range<'a>(&self, bytes: &[u8], mut i: usize, len: usize, ctx: &mut LintContext<'a>) {
         let mut head = None;
         let mut colon = false;
         let mut brackets = 0usize;
@@ -55,6 +43,16 @@ impl Rule for StringNoNewline {
 
         while i <= len {
             let byte = bytes.get(i).copied().unwrap_or(b';');
+
+            if i + 1 < len && bytes[i] == b'<' && bytes[i + 1] == b'%' {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'%' && bytes[i + 1] == b'>') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+                continue;
+            }
+
             if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
                 i += 2;
                 while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
@@ -91,14 +89,21 @@ impl Rule for StringNoNewline {
                     continue;
                 }
             }
+
             if brackets == 0
                 && value_braces == 0
                 && (matches!(byte, b'{' | b'}' | b';')
                     || (ctx.syntax == Syntax::Sass && byte == b'\n'))
             {
                 if !colon || byte == b'{' {
+                    let is_valid_sel = head.is_none_or(|start| {
+                        let sel = &ctx.source[start..i.min(len)];
+                        is_standard_syntax_selector(sel.trim())
+                    });
                     for span in pending.drain(..) {
-                        ctx.report(self.name(), span, "Newline in string");
+                        if is_valid_sel {
+                            ctx.report(self.name(), span, "Newline in string");
+                        }
                     }
                 } else {
                     pending.clear();
@@ -108,9 +113,11 @@ impl Rule for StringNoNewline {
                 i += 1;
                 continue;
             }
+
             if !byte.is_ascii_whitespace() {
                 head.get_or_insert(i);
             }
+
             match byte {
                 b'(' | b'[' => brackets += 1,
                 b')' | b']' => brackets = brackets.saturating_sub(1),
@@ -164,9 +171,40 @@ impl Rule for StringNoNewline {
                 }
                 continue;
             }
-
             i += 1;
         }
+    }
+}
+
+impl Rule for StringNoNewline {
+    fn name(&self) -> &'static str {
+        Self::NAME
+    }
+
+    fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
+        let bytes = ctx.source.as_bytes();
+        if !bytes.contains(&b'\n') && !bytes.contains(&b'\r') {
+            return;
+        }
+        let trimmed = ctx.source.trim_start();
+        if trimmed.starts_with('<') && !trimmed.starts_with("<%") {
+            let lower = ctx.source.to_ascii_lowercase();
+            let mut search_from = 0usize;
+            while let Some(rel_start) = lower[search_from..].find("<style") {
+                let tag_start = search_from + rel_start;
+                let Some(rel_gt) = lower[tag_start..].find('>') else {
+                    break;
+                };
+                let content_start = tag_start + rel_gt + 1;
+                let content_end = lower[content_start..]
+                    .find("</style>")
+                    .map_or(bytes.len(), |rel_end| content_start + rel_end);
+                self.check_range(bytes, content_start, content_end, ctx);
+                search_from = (content_end + 8).min(bytes.len());
+            }
+            return;
+        }
+        self.check_range(bytes, 0, bytes.len(), ctx);
     }
 }
 
@@ -180,6 +218,115 @@ mod tests {
     };
     use oxc_css_parser::Syntax;
     use serde_json::json;
+
+    const REJECTED: &str = "Newline in string";
+
+    #[test]
+    fn default_options() {
+        Tester::new(
+            "string-no-newline",
+            json!(true),
+            [
+                "a::before { content: 'one'; }",
+                "a::before { content: 'one\\\ntwo'; }",
+                "a::before { content: 'one\\Atwo'; }",
+                "a[href^='one\\\r\ntwo'] { display: block; }",
+                "a::before {\n\tcontent: 'one\\\n\ttwo';\n}",
+                "p[href^=\"https://\"]:before {\n\ttop: 0;\n}",
+            ],
+            [
+                reject(
+                    "a::before { content: 'one\ntwo'; }",
+                    None,
+                    REJECTED,
+                    (1, 22, 1, 26),
+                ),
+                reject(
+                    "a::before { content: 'one\r\ntwo'; }",
+                    None,
+                    REJECTED,
+                    (1, 22, 1, 26),
+                ),
+                reject(
+                    "a[href^='one\r\ntwo'] { display: block; }",
+                    None,
+                    REJECTED,
+                    (1, 9, 1, 13),
+                ),
+                reject("@import 'foo\n.css';", None, REJECTED, (1, 9, 1, 13)),
+            ],
+        )
+        .test();
+    }
+
+    #[test]
+    fn scss_syntax() {
+        Tester::new(
+            "string-no-newline",
+            json!(true),
+            ["/// it's within a comment\na {}"],
+            [],
+        )
+        .with_custom_syntax("postcss-scss")
+        .test();
+    }
+
+    #[test]
+    fn html_syntax() {
+        Tester::new(
+            "string-no-newline",
+            json!(true),
+            [
+                "<span\n\tclass=\"\n\t\tclassName\n\t\"\n/>\n<style>\n\t.selector {\n\t\t--property: value;\n\t}\n</style>",
+                "<p>this is fine.</p>\n<p>this isn't.</p>\n<span>this line is still affected.</span>\n<div style=\"ttt: auto\">actual issues are still reported</div>",
+                "<style>\n.highlight {\n\tpadding: 2px;\n}\n<%- SEVERITY_COLORS.each do |severity, color| %>\n.severity.<%= severity %> {\n\tcolor: <%= color %>;\n}\n.highlight.<%= severity %> {\n\tbackground-color: <%= color.fade_out(0.4) %>;\n}\n</style>",
+            ],
+            [],
+        )
+        .with_custom_syntax("postcss-html")
+        .test();
+    }
+
+    #[test]
+    fn ignore_at_rule_preludes() {
+        Tester::new(
+            "string-no-newline",
+            json!([true, { "ignore": ["at-rule-preludes"] }]),
+            [
+                "@import 'foo\n.css';",
+                "@import 'foo\r\n.css';",
+                "@import 'foo\n.css';",
+            ],
+            [
+                reject(
+                    "a::before { content: 'foo\nbar'; }",
+                    None,
+                    REJECTED,
+                    (1, 22, 1, 26),
+                ),
+                reject("a[href^='foo\r\nbar'] {}", None, REJECTED, (1, 9, 1, 13)),
+            ],
+        )
+        .test();
+    }
+
+    #[test]
+    fn ignore_declaration_values() {
+        Tester::new(
+            "string-no-newline",
+            json!([true, { "ignore": ["declaration-values"] }]),
+            [
+                "a::before { content: 'foo\nbar'; }",
+                "a::before { content: 'foo\r\nbar'; }",
+                "a::before {\n\tcontent: 'foo\n\tbar';\n}",
+            ],
+            [
+                reject("a[href^='foo\r\nbar'] {}", None, REJECTED, (1, 9, 1, 13)),
+                reject("@import 'foo\n.css';", None, REJECTED, (1, 9, 1, 13)),
+            ],
+        )
+        .test();
+    }
 
     #[test]
     fn closing_quote_does_not_start_another_warning() {

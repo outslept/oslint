@@ -3,7 +3,7 @@ use crate::{
     rules::Rule,
     utils::{
         ValueToken, ValueTokenKind, decl_value_span, ident_name, is_custom_property,
-        is_standard_syntax_value, tokenize_value,
+        is_standard_syntax_property, is_standard_syntax_value, tokenize_value,
     },
 };
 use oxc_css_parser::{Span, ast::Declaration};
@@ -38,6 +38,14 @@ fn is_math_function(token: &ValueToken<'_>) -> bool {
     )
 }
 
+fn is_unparsable_function(token: &ValueToken<'_>) -> bool {
+    if token.kind != ValueTokenKind::Function {
+        return false;
+    }
+    let name = token.raw.strip_suffix('(').unwrap_or(token.raw);
+    name.starts_with("--") || matches!(name.to_ascii_lowercase().as_str(), "attr" | "if")
+}
+
 fn is_numeric_random(tokens: &[ValueToken<'_>], start: usize) -> bool {
     let Some([function, lower, comma, upper, close]) = tokens.get(start..start + 5) else {
         return false;
@@ -50,56 +58,52 @@ fn is_numeric_random(tokens: &[ValueToken<'_>], start: usize) -> bool {
         && close.kind == ValueTokenKind::CloseParen
 }
 
-impl Rule for ValueNoInvalid {
-    fn name(&self) -> &'static str {
-        Self::NAME
-    }
-
-    fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        if !ctx.is_standard_declaration(decl) {
+impl ValueNoInvalid {
+    fn check_prop_value_span<'a>(&self, prop: &str, span: Span, ctx: &mut LintContext<'a>) {
+        if !is_standard_syntax_property(prop) {
             return;
         }
-        let Some(span) = decl_value_span(ctx.source, decl) else {
-            return;
-        };
         let value = ctx.slice(span);
         if !is_standard_syntax_value(value) {
             return;
         }
-
         let tokens = tokenize_value(ctx.source, span);
         let mut syntax_error = None;
-        let check_syntax = ident_name(&decl.name).is_some_and(|prop| !is_custom_property(prop));
-        // (is math, index of the function token)
-        let mut function_stack: Vec<(bool, usize)> = Vec::new();
+        let check_syntax = !is_custom_property(prop);
+        // (is_math, is_unparsable, index of the function token)
+        let mut function_stack: Vec<(bool, bool, usize)> = Vec::new();
         let mut math_depth = 0usize;
+        let mut unparsable_depth = 0usize;
         // css-calc stops at the first error of a math expression.
         let mut reported = false;
         for (index, token) in tokens.iter().enumerate() {
             if token.kind == ValueTokenKind::Function || token.raw == "(" {
                 let math = is_math_function(token);
-                function_stack.push((math, index));
+                let unparsable = is_unparsable_function(token);
+                function_stack.push((math, unparsable, index));
                 math_depth += usize::from(math);
+                unparsable_depth += usize::from(unparsable);
                 continue;
             }
             if check_syntax
+                && unparsable_depth == 0
                 && syntax_error.is_none()
                 && token.raw == "="
                 && function_stack
                     .last()
-                    .is_some_and(|&(_, open)| tokens[open].raw.eq_ignore_ascii_case("alpha("))
+                    .is_some_and(|&(_, _, open)| tokens[open].raw.eq_ignore_ascii_case("alpha("))
             {
                 syntax_error = Some((token.span, "\")\" is expected"));
             }
-
             let closed = if token.kind == ValueTokenKind::CloseParen {
-                let Some((math, open)) = function_stack.pop() else {
-                    if check_syntax {
+                let Some((math, unparsable, open)) = function_stack.pop() else {
+                    if check_syntax && unparsable_depth == 0 {
                         syntax_error.get_or_insert((token.span, "unexpected input"));
                     }
                     continue;
                 };
                 math_depth -= usize::from(math);
+                unparsable_depth -= usize::from(unparsable);
                 Some((math, open))
             } else {
                 None
@@ -107,7 +111,6 @@ impl Rule for ValueNoInvalid {
             if reported || math_depth == 0 || index + 2 >= tokens.len() {
                 continue;
             }
-
             let operator = &tokens[index + 1];
             let right = &tokens[index + 2];
             if !matches!(operator.raw, "+" | "-") {
@@ -135,7 +138,6 @@ impl Rule for ValueNoInvalid {
                 continue;
             };
             reported = true;
-
             let range = Span {
                 start: left_start,
                 end: right_end,
@@ -163,90 +165,212 @@ impl Rule for ValueNoInvalid {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::tester::{Tester, reject, reject_message, reject_warnings};
-    use serde_json::json;
-
-    #[test]
-    fn reports_math_before_legacy_alpha_syntax() {
-        Tester::new(
-            "value-no-invalid",
-            json!(true),
-            ["a { filter: alpha(0.3); --raw: alpha(opacity=30); }"],
-            [
-                reject(
-                    "a { filter: alpha(opacity=30); }",
-                    None,
-                    "Invalid value \"alpha(opacity=30)\", \")\" is expected",
-                    (1, 26, 1, 27),
-                ),
-                reject_warnings(
-                    "a { filter: alpha(opacity=calc(20px + 10)); }",
-                    None,
-                    vec![
-                        ("Invalid value \"20px + 10\", a number and a dimension or percentage cannot be added".into(), (1, 32, 1, 41)),
-                        ("Invalid value \"alpha(opacity=calc(20px + 10))\", \")\" is expected".into(), (1, 26, 1, 27)),
-                    ],
-                ),
-            ],
-        )
-        .test();
+impl Rule for ValueNoInvalid {
+    fn name(&self) -> &'static str {
+        Self::NAME
     }
 
-    #[test]
-    fn random_with_number_bounds_is_a_number() {
-        Tester::new(
-            "value-no-invalid",
-            json!(true),
-            ["a { top: calc(random(10, 50) + 1); }", "a { top: calc(random(1px, 2px) + 1px); }"],
-            [
-                reject(
-                    "a { top: calc(random(10, 50) + 1px); }",
-                    None,
-                    "Invalid value \"random(10, 50) + 1px\", a number and a dimension or percentage cannot be added",
-                    (1, 15, 1, 35),
-                ),
-                reject_message(
-                    "a { top: calc(1px - random(10, 50)); }",
-                    None,
-                    "Invalid value \"1px - random(10, 50)\", a number and a dimension or percentage cannot be subtracted",
-                ),
-            ],
-        )
-        .test();
+    fn check_stylesheet<'a>(
+        &self,
+        ast: &'a oxc_css_parser::ast::Stylesheet<'a>,
+        ctx: &mut LintContext<'a>,
+    ) {
+        if !ast.statements.is_empty() {
+            return;
+        }
+        let Some(open_brace) = ctx.source.find('{') else {
+            return;
+        };
+        let after_brace = open_brace + 1;
+        let Some(rel_colon) = ctx.source[after_brace..].find(':') else {
+            return;
+        };
+        let colon = after_brace + rel_colon;
+        let prop = ctx.source[after_brace..colon].trim();
+        let after_colon = colon + 1;
+        let end_delim = ctx.source[after_colon..]
+            .find([';', '}'])
+            .map_or(ctx.source.len(), |i| after_colon + i);
+        let raw_val = &ctx.source[after_colon..end_delim];
+        let leading = raw_val.len() - raw_val.trim_start().len();
+        let trimmed = raw_val.trim();
+        if !trimmed.is_empty() {
+            let start = (after_colon + leading) as u32;
+            let end = start + trimmed.len() as u32;
+            self.check_prop_value_span(prop, Span { start, end }, ctx);
+        }
+    }
+
+    fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
+        if !ctx.is_standard_declaration(decl) {
+            return;
+        }
+        let Some(prop) = ident_name(&decl.name) else {
+            return;
+        };
+        let Some(span) = decl_value_span(ctx.source, decl) else {
+            return;
+        };
+        self.check_prop_value_span(prop, span, ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ValueNoInvalid;
+    use crate::tester::{Tester, reject, reject_warnings};
+    use serde_json::json;
+
+    const NAME: &str = ValueNoInvalid::NAME;
+    const ADDITION: &str = "a number and a dimension or percentage cannot be added";
+    const SUBTRACTION: &str = "a number and a dimension or percentage cannot be subtracted";
+
+    fn rejected(value: &str, reason: &str) -> String {
+        if reason.is_empty() {
+            format!("Invalid value \"{value}\"")
+        } else {
+            format!("Invalid value \"{value}\", {reason}")
+        }
     }
 
     #[test]
     fn default_config() {
-        let pass = vec![
-            "a { width: calc(20px + 10px); }",
-            "a { width: 10px; }",
-            "a { width: min(20px, 10px); }",
-            "a { --value: { color: red; }; }",
+        let pass = [
+            "a { top: 0; }",
+            "a { top: var(--foo); }",
+            "a { --foo: {a: b}; }",
+            "a { color: red /* ) */; }",
+            "a { content: attr(data-foo type(<string>)); }",
+            "a { color: if(media(all): red;); }",
+            "a { top: --foo(1; 2); }",
+            "@font-face { unicode-range: U+0025-00FF; }",
+            "a { top: calc(1px + 2px); }",
+            "a { top: calc(100% - 10px); }",
+            "a { top: calc(2 * 3px); }",
+            "a { top: calc(var(--foo) + 2); }",
+            "a { top: calc(env(--foo) + 10px); }",
+            "a { top: min(1px + 2px, 5px); }",
+            "a { top: clamp(1rem, 1vw + 1rem, 3rem); }",
+            "a { top: calc(); }",
+            "a { height: calc-size(max-content, size + 2rem); }",
         ];
-        let fail = vec![
-            reject_message(
-                "a { width: calc(20px + 10); }",
+
+        let fail = [
+            reject(
+                "a { top: ); }",
                 None,
-                "Invalid value \"20px + 10\", a number and a dimension or percentage cannot be added",
+                rejected(")", "unexpected input"),
+                (1, 10, 1, 11),
             ),
-            reject_message(
-                "a { width: calc(10 - 20px); }",
+            reject(
+                "a { filter: alpha(opacity=30); }",
                 None,
-                "Invalid value \"10 - 20px\", a number and a dimension or percentage cannot be subtracted",
+                rejected("alpha(opacity=30)", "\")\" is expected"),
+                (1, 26, 1, 27),
             ),
-            reject_message(
+            reject_warnings(
+                "a { filter: alpha(opacity=calc(20px + 10)); }",
+                None,
+                vec![
+                    (rejected("20px + 10", ADDITION), (1, 32, 1, 41)),
+                    (
+                        rejected("alpha(opacity=calc(20px + 10))", "\")\" is expected"),
+                        (1, 26, 1, 27),
+                    ),
+                ],
+            ),
+            reject(
+                "@font-face { src: ); }",
+                None,
+                rejected(")", "unexpected input"),
+                (1, 19, 1, 20),
+            ),
+            reject(
+                "a { content: attr(data-foo) ); }",
+                None,
+                rejected("attr(data-foo) )", "unexpected input"),
+                (1, 29, 1, 30),
+            ),
+            reject(
+                "a { height: calc(2px + 2); }",
+                None,
+                rejected("2px + 2", ADDITION),
+                (1, 18, 1, 25),
+            ),
+            reject(
+                "a { top: calc(random(10, 50) + 1px); }",
+                None,
+                rejected("random(10, 50) + 1px", ADDITION),
+                (1, 15, 1, 35),
+            ),
+            reject(
+                "a { top: --foo(calc(1px + 2)); }",
+                None,
+                rejected("1px + 2", ADDITION),
+                (1, 21, 1, 28),
+            ),
+            reject(
+                "a { --foo: calc(1px + 2); }",
+                None,
+                rejected("1px + 2", ADDITION),
+                (1, 17, 1, 24),
+            ),
+            reject(
+                "a { height: calc(2 + 2px); }",
+                None,
+                rejected("2 + 2px", ADDITION),
+                (1, 18, 1, 25),
+            ),
+            reject(
+                "a { height: calc(2px - 2); }",
+                None,
+                rejected("2px - 2", SUBTRACTION),
+                (1, 18, 1, 25),
+            ),
+            reject(
+                "a { height: calc(2% + 2); }",
+                None,
+                rejected("2% + 2", ADDITION),
+                (1, 18, 1, 24),
+            ),
+            reject(
+                "a { height: calc(min(1px + 1, 2px)); }",
+                None,
+                rejected("1px + 1", ADDITION),
+                (1, 22, 1, 29),
+            ),
+            reject(
+                "a { height: min(calc(1px + 1), 2px); }",
+                None,
+                rejected("1px + 1", ADDITION),
+                (1, 22, 1, 29),
+            ),
+            reject(
                 "a { height: calc(max(10px, 5px) + 2 + 3px); }",
                 None,
-                "Invalid value \"max(10px, 5px) + 2\", a number and a dimension or percentage cannot be added",
+                rejected("max(10px, 5px) + 2", ADDITION),
+                (1, 18, 1, 36),
             ),
-            reject_message(
-                "a { width: min(10px + 2, 20px); }",
+            reject(
+                "a { height: min(1px + 2, 5px); }",
                 None,
-                "Invalid value \"10px + 2\", a number and a dimension or percentage cannot be added",
+                rejected("1px + 2", ADDITION),
+                (1, 17, 1, 24),
+            ),
+            reject(
+                "a { height: clamp(1px, 2 + 3px, 10px); }",
+                None,
+                rejected("2 + 3px", ADDITION),
+                (1, 24, 1, 31),
+            ),
+            reject(
+                "a { width: calc(10% - 5); }",
+                None,
+                rejected("10% - 5", SUBTRACTION),
+                (1, 17, 1, 24),
             ),
         ];
-        Tester::new("value-no-invalid", json!(true), &pass, &fail).test();
+
+        Tester::new(NAME, json!(true), pass, fail).test();
     }
 }

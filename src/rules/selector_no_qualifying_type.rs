@@ -1,3 +1,20 @@
+//! Disallows qualifying a selector by type (`selector-no-qualifying-type`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Compound selectors (after resolving CSS/preprocessor nesting)**: Flags
+//!    type selectors (`div`, `ul`, `a`) that appear in the same compound selector
+//!    as an ID (`#id`), class (`.class`), or attribute (`[attr]`) selector.
+//! 2. **Functional pseudo-classes**: Expands compound-joining pseudo-classes
+//!    (`:is()`, `:matches()`, `:not()`, `:where()`, `:host()`) into compound
+//!    branches while checking relative selector arguments inside `:has()`
+//!    independently.
+//! 3. **Secondary `ignore` exemptions**: Supports `ignore: ["attribute", "class", "id"]`
+//!    to allow type selectors qualified by specific selector kinds.
+//! 4. **Non-standard exclusions**: Skips `@keyframes` rules, SCSS placeholder
+//!    selectors (`%foo`), Less `:extend(...)`, and rules with preprocessor
+//!    interpolation.
+
 use std::borrow::Cow;
 
 use oxc_css_parser::{
@@ -20,6 +37,12 @@ use crate::{
 const NAME: &str = SelectorNoQualifyingType::NAME;
 const MAX_ALTERNATIVES: usize = 10_000;
 
+/// Formats the diagnostic message when a type selector qualifies an ID, class, or attribute selector.
+#[must_use]
+pub fn rejected_message(selector: &str, tag: &str) -> String {
+    format!("Disallowed qualifying type selector \"{tag}\" in \"{selector}\"")
+}
+
 crate::define_stx_lint! {
     /// Disallows qualifying an ID, class, or attribute selector with a type selector.
     ///
@@ -29,9 +52,14 @@ crate::define_stx_lint! {
     ///
     /// Example: `a[href='place']:hover {}` is reported, but `a:hover [attribute] {}` is not.
     "selector-no-qualifying-type", restriction;
+
+    #[derive(Debug, Default, Clone, Copy)]
     pub struct SelectorNoQualifyingType {
+        /// Whether `ignore: ["id"]` is enabled.
         ignore_id: bool,
+        /// Whether `ignore: ["class"]` is enabled.
         ignore_class: bool,
+        /// Whether `ignore: ["attribute"]` is enabled.
         ignore_attribute: bool,
     }
 }
@@ -273,6 +301,8 @@ fn resolve_nested(parent: &str, list: &SelectorList<'_>, source: &str) -> Vec<St
         .collect()
 }
 
+/// Resolves nested selectors for `rule` against its ancestor style rules and `@scope` rules.
+#[must_use]
 pub(crate) fn resolve_nested_selectors(
     rule: &QualifiedRule<'_>,
     ctx: &LintContext<'_>,
@@ -293,6 +323,8 @@ pub(crate) fn resolve_nested_selectors(
 }
 
 impl SelectorNoQualifyingType {
+    /// Constructs the rule from optional secondary configuration.
+    #[must_use]
     pub fn new(s: Option<&serde_json::Map<String, serde_json::Value>>) -> Self {
         Self {
             ignore_id: secondary_has_flag(s, "ignore", "id"),
@@ -300,7 +332,6 @@ impl SelectorNoQualifyingType {
             ignore_attribute: secondary_has_flag(s, "ignore", "attribute"),
         }
     }
-
     fn group_selector<'a>(
         &self,
         selector: &'a ComplexSelector<'a>,
@@ -328,7 +359,6 @@ impl SelectorNoQualifyingType {
         }
         branches
     }
-
     fn group_compound<'a>(
         &self,
         nodes: &'a [SimpleSelector<'a>],
@@ -389,6 +419,7 @@ impl SelectorNoQualifyingType {
                 branch.qualified |= qualifies;
                 if let SimpleSelector::Type(TypeSelector::TagName(tag)) = node
                     && let InterpolableIdent::Literal(ident) = &tag.name.name
+                    && !ident.name.starts_with('%')
                 {
                     branch.tags.push(Tag { ident, original });
                 }
@@ -396,7 +427,6 @@ impl SelectorNoQualifyingType {
         }
         branches
     }
-
     fn report_selector(
         &self,
         selector: &ComplexSelector<'_>,
@@ -421,15 +451,41 @@ impl SelectorNoQualifyingType {
                 }
                 span
             });
-            ctx.report(
-                NAME,
-                span,
-                format!(
-                    "Disallowed qualifying type selector \"{}\" in \"{}\"",
-                    ident.name,
-                    compound.trim()
-                ),
-            );
+            ctx.report(NAME, span, rejected_message(compound.trim(), ident.name));
+        }
+    }
+    fn check_raw_prelude(&self, prelude_span: Span, ctx: &mut LintContext<'_>) {
+        let stripped = strip_selector_span(ctx.source, prelude_span);
+        let raw = text(ctx.source, stripped);
+        if !raw.contains(['#', '.', '[']) {
+            return;
+        }
+        let normalized = raw.replace(":is(,)", "").replace(":has(,)", "");
+        let allocator = Allocator::default();
+        if let Ok(list) = ParserBuilder::new(&allocator, &normalized)
+            .build()
+            .parse::<SelectorList>()
+        {
+            for selector in &list.selectors {
+                let mut tags = Vec::new();
+                let branches = self.group_selector(selector, None, &mut tags);
+                append_qualified(branches, &mut tags);
+                for Tag { ident, original } in tags {
+                    let compound = if raw.contains(":is(,)") {
+                        raw.to_string()
+                    } else {
+                        original
+                            .iter()
+                            .map(|node| text(&normalized, node.span()))
+                            .collect::<String>()
+                    };
+                    let span = Span {
+                        start: stripped.start + ident.span.start,
+                        end: stripped.start + ident.span.end,
+                    };
+                    ctx.report(NAME, span, rejected_message(compound.trim(), ident.name));
+                }
+            }
         }
     }
 }
@@ -438,7 +494,37 @@ impl Rule for SelectorNoQualifyingType {
     fn name(&self) -> &'static str {
         Self::NAME
     }
-
+    fn check_stylesheet<'a>(
+        &self,
+        ast: &'a oxc_css_parser::ast::Stylesheet<'a>,
+        ctx: &mut LintContext<'a>,
+    ) {
+        if !ast.statements.is_empty() {
+            return;
+        }
+        if (self.ignore_id && self.ignore_class && self.ignore_attribute) || ctx.in_keyframes() {
+            return;
+        }
+        if let Some(brace) = ctx.source.find('{') {
+            self.check_raw_prelude(
+                Span {
+                    start: 0,
+                    end: brace as u32,
+                },
+                ctx,
+            );
+        }
+    }
+    fn check_unknown_qualified_rule<'a>(
+        &self,
+        rule: &'a oxc_css_parser::ast::UnknownQualifiedRule<'a>,
+        ctx: &mut LintContext<'a>,
+    ) {
+        if (self.ignore_id && self.ignore_class && self.ignore_attribute) || ctx.in_keyframes() {
+            return;
+        }
+        self.check_raw_prelude(rule.prelude.span, ctx);
+    }
     fn check_qualified_rule<'a>(&self, rule: &'a QualifiedRule<'a>, ctx: &mut LintContext<'a>) {
         if (self.ignore_id && self.ignore_class && self.ignore_attribute)
             || ctx.in_keyframes()
@@ -451,7 +537,9 @@ impl Rule for SelectorNoQualifyingType {
         for ancestor in &ctx.ancestors {
             match ancestor {
                 AstParent::QualifiedRule(rule) => {
-                    if !is_standard_syntax_rule(ctx.source, rule) {
+                    if !is_standard_syntax_rule(ctx.source, rule)
+                        || ctx.slice(rule.selector.span).trim_start().starts_with('%')
+                    {
                         return;
                     }
                     parent = resolve_nested(&parent, &rule.selector, ctx.source).join(",");
@@ -470,30 +558,38 @@ impl Rule for SelectorNoQualifyingType {
         }
         let resolved = resolve_nested(&parent, &rule.selector, ctx.source);
         for (selector, resolved) in rule.selector.selectors.iter().zip(resolved) {
+            let stripped_span = strip_selector_span(ctx.source, selector.span);
             let allocator = Allocator::default();
             if let Ok(list) = ParserBuilder::new(&allocator, &resolved)
                 .build()
                 .parse::<SelectorList>()
             {
                 for resolved_selector in &list.selectors {
-                    self.report_selector(resolved_selector, &resolved, Some(selector.span), ctx);
+                    self.report_selector(resolved_selector, &resolved, Some(stripped_span), ctx);
                 }
             } else {
-                self.report_selector(selector, ctx.source, Some(selector.span), ctx);
+                self.report_selector(selector, ctx.source, Some(stripped_span), ctx);
             }
         }
     }
 }
 
+fn strip_selector_span(source: &str, span: Span) -> Span {
+    let raw = &source[span.start as usize..span.end as usize];
+    let trimmed_start = raw.trim_start();
+    let leading = raw.len() - trimmed_start.len();
+    let trimmed = trimmed_start.trim_end();
+    let start = span.start + leading as u32;
+    let end = start + trimmed.len() as u32;
+    Span { start, end }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::NAME;
-    use crate::tester::{FailCase, Tester, reject, reject_warnings};
     use serde_json::json;
 
-    fn rejected(compound: &str, tag: &str) -> String {
-        format!("Disallowed qualifying type selector \"{tag}\" in \"{compound}\"")
-    }
+    use super::{NAME, rejected_message as rejected};
+    use crate::tester::{FailCase, Tester, reject, reject_start, reject_warnings};
 
     fn warning<'a>(
         code: &'a str,
@@ -504,60 +600,285 @@ mod tests {
         reject(code, None, rejected(compound, tag), span)
     }
 
+    fn warning_start<'a>(
+        code: &'a str,
+        compound: &str,
+        tag: &str,
+        pos: (usize, usize),
+    ) -> FailCase<'a> {
+        reject_start(code, None, rejected(compound, tag), pos)
+    }
+
     #[test]
-    fn compounds() {
+    fn default_config() {
         let pass = [
-            "div #id { }",
+            ".class { }",
+            ".foo.class > .foo.class { }",
+            ".foo#id { }",
+            ".class[target] { }",
+            ".class#id[target] { }",
+            "#id { }",
+            "#id.class { }",
+            "#id.class[target] { }",
+            "* { }",
+            "p { }",
+            "div, p { }",
+            ".class, p { }",
+            "div, .class { }",
+            ".class, .class { }",
+            "#id, p { }",
+            "div, #id { }",
+            "#id, #id { }",
+            "[attribute], p { }",
+            "div, [attribute] { }",
+            "[attribute], [src] { }",
+            "div p { }",
+            ".class p { }",
             "div .class { }",
-            "a:hover [attribute] { }",
+            ".class .class { }",
+            "#id p { }",
+            "div #id { }",
+            "#id #id { }",
+            "[attribute] p { }",
+            "div [attribute] { }",
+            "[attribute] [src] { }",
+            "div > p { }",
+            ".class > p { }",
+            "div > .class { }",
+            ".class > .class { }",
+            "#id > p { }",
+            "div > #id { }",
+            "#id > #id { }",
+            "[attribute] > p { }",
+            "div > [attribute] { }",
+            "[attribute] > [src] { }",
+            "div + p { }",
+            ".class + p { }",
+            "div + .class { }",
+            ".class + .class { }",
+            "#id + p { }",
+            "div + #id { }",
+            "#id + #id { }",
+            "[attribute] + p { }",
+            "div + [attribute] { }",
+            "[attribute] + [src] { }",
+            "div ~ p { }",
+            ".class ~ p { }",
+            "div ~ .class { }",
+            ".class ~ .class { }",
+            "#id ~ p { }",
+            "div ~ #id { }",
+            "#id ~ #id { }",
+            "[attribute] ~ p { }",
+            "div ~ [attribute] { }",
+            "[attribute] ~ [src] { }",
+            "[target] { }",
+            "[target].class { }",
+            "#id[target] { }",
+            "#id.class[target] { }",
+            "[target=_blank] { }",
+            "[title~=flower] { }",
+            "[lang|=en] { }",
+            "[href^=https] { }",
+            "[href$=.pdf] { }",
+            "[href*=w3schools] { }",
             "a:active { }",
             "p::after { }",
-            ".class#id[target] { }",
+            ":not(p) { }",
+            "::selection { }",
+            "a:hover .class { }",
+            "a:hover #id { }",
+            "a:hover [attribute] { }",
+            ":root { --foo: 1px; }",
+            "html { --foo: 1px; }",
+            ":root { --custom-property-set: {} }",
+            "html { --custom-property-set: {} }",
+            "/* stylelint-disable-next-line selector-no-qualifying-type */\ndiv#thing, /* stylelint-disable-next-line selector-no-qualifying-type */\ndiv#thing,\n/* stylelint-disable-next-line selector-no-qualifying-type */\ndiv#thing\n{}",
+            ":lang(a.bar)",
+            "a:is([attribute] :hover) {}",
+            "[attribute]:is(a :hover) {}",
+            ":is(a, [attribute]) {}",
+            ".foo:has(a) {}",
+            ".foo:has(a:hover) {}",
         ];
+        let repeated = "a:is(:is(.b, .c), :is(.d, .e))";
         let fail = [
             warning("div#thing { }", "div#thing", "div", (1, 1, 1, 4)),
+            warning(
+                "@media (min-width: 700px) { div#thing {} }",
+                "div#thing",
+                "div",
+                (1, 29, 1, 32),
+            ),
+            warning("div#thing, a { }", "div#thing", "div", (1, 1, 1, 4)),
+            warning("a, div#thing { }", "div#thing", "div", (1, 4, 1, 7)),
+            warning("div#thing a { }", "div#thing", "div", (1, 1, 1, 4)),
             warning("a div#thing { }", "div#thing", "div", (1, 3, 1, 6)),
+            warning("div#thing > a { }", "div#thing", "div", (1, 1, 1, 4)),
+            warning("a > div#thing { }", "div#thing", "div", (1, 5, 1, 8)),
+            warning("div#thing + a { }", "div#thing", "div", (1, 1, 1, 4)),
+            warning("a + div#thing { }", "div#thing", "div", (1, 5, 1, 8)),
+            warning("div#thing ~ a { }", "div#thing", "div", (1, 1, 1, 4)),
+            warning("a ~ div#thing { }", "div#thing", "div", (1, 5, 1, 8)),
+            warning("div#thing:hover { }", "div#thing", "div", (1, 1, 1, 4)),
+            warning(
+                "div:hover#thing { }",
+                "div:hover#thing",
+                "div",
+                (1, 1, 1, 4),
+            ),
+            warning(
+                "div:hover#thing a { }",
+                "div:hover#thing",
+                "div",
+                (1, 1, 1, 4),
+            ),
+            warning("a:hover div#thing { }", "div#thing", "div", (1, 9, 1, 12)),
+            warning(
+                "div#thing:nth-child(2n+1) { }",
+                "div#thing",
+                "div",
+                (1, 1, 1, 4),
+            ),
             warning("div#thing::before { }", "div#thing", "div", (1, 1, 1, 4)),
+            warning("ul.list { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning(
+                "@media (min-width: 700px) { ul.list {} }",
+                "ul.list",
+                "ul",
+                (1, 29, 1, 31),
+            ),
+            warning("ul.list, a { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning(
+                "ul.list.list--modifier, a { }",
+                "ul.list.list--modifier",
+                "ul",
+                (1, 1, 1, 3),
+            ),
+            warning("a, ul.list { }", "ul.list", "ul", (1, 4, 1, 6)),
+            warning("ul.list a { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning("a ul.list { }", "ul.list", "ul", (1, 3, 1, 5)),
+            warning("ul.list > a { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning("a > ul.list { }", "ul.list", "ul", (1, 5, 1, 7)),
+            warning("ul.list + a { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning("a + ul.list { }", "ul.list", "ul", (1, 5, 1, 7)),
+            warning("ul.list ~ a { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning("a ~ ul.list { }", "ul.list", "ul", (1, 5, 1, 7)),
+            warning("ul.list:hover { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning("a:hover ul.list { }", "ul.list", "ul", (1, 9, 1, 11)),
+            warning("ul.list:nth-child(2n+1) { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning("ul.list::before { }", "ul.list", "ul", (1, 1, 1, 3)),
+            warning("a[href='place'] { }", "a[href='place']", "a", (1, 1, 1, 2)),
+            warning(
+                "@media (min-width: 700px) { a[href='place'] {} }",
+                "a[href='place']",
+                "a",
+                (1, 29, 1, 30),
+            ),
+            warning(
+                "a[href='place'], a { }",
+                "a[href='place']",
+                "a",
+                (1, 1, 1, 2),
+            ),
+            warning(
+                "a, a[href='place'] { }",
+                "a[href='place']",
+                "a",
+                (1, 4, 1, 5),
+            ),
+            warning(
+                "a[href='place'] a { }",
+                "a[href='place']",
+                "a",
+                (1, 1, 1, 2),
+            ),
+            warning(
+                "a a[href='place'] { }",
+                "a[href='place']",
+                "a",
+                (1, 3, 1, 4),
+            ),
+            warning(
+                "a[href='place'] > a { }",
+                "a[href='place']",
+                "a",
+                (1, 1, 1, 2),
+            ),
+            warning(
+                "div > a[href='place'] { }",
+                "a[href='place']",
+                "a",
+                (1, 7, 1, 8),
+            ),
+            warning(
+                "a[href='place'] + a { }",
+                "a[href='place']",
+                "a",
+                (1, 1, 1, 2),
+            ),
+            warning(
+                "a + a[href='place'] { }",
+                "a[href='place']",
+                "a",
+                (1, 5, 1, 6),
+            ),
+            warning(
+                "a[href='place'] ~ a { }",
+                "a[href='place']",
+                "a",
+                (1, 1, 1, 2),
+            ),
+            warning(
+                "a ~ a[href='place'] { }",
+                "a[href='place']",
+                "a",
+                (1, 5, 1, 6),
+            ),
             warning(
                 "a[href='place']:hover { }",
                 "a[href='place']",
                 "a",
                 (1, 1, 1, 2),
             ),
-            warning("a/* comment */.class {}", "a.class", "a", (1, 1, 1, 2)),
-        ];
-        Tester::new(NAME, json!(true), pass, fail).test();
-    }
-
-    #[test]
-    fn functional_pseudo_classes() {
-        let pass = [
-            "a:is([attribute] :hover) {}",
-            "[attribute]:is(a :hover) {}",
-            ":is(a, [attribute]) {}",
-            ".foo:has(a) {}",
-        ];
-        let repeated = "a:is(:is(.b, .c), :is(.d, .e))";
-        let fail = [
+            warning(
+                "div:hover a[href='place'] { }",
+                "a[href='place']",
+                "a",
+                (1, 11, 1, 12),
+            ),
+            warning(
+                "a[href='place']:nth-child(2n+1) { }",
+                "a[href='place']",
+                "a",
+                (1, 1, 1, 2),
+            ),
+            warning(
+                "a[href='place']::before { }",
+                "a[href='place']",
+                "a",
+                (1, 1, 1, 2),
+            ),
+            reject_warnings(
+                "/* a comment */\ndiv#thing, /* a comment */\ndiv#thing,\n/* a comment */\ndiv#thing\n{}",
+                None,
+                vec![
+                    (rejected("div#thing", "div"), (2, 1, 2, 4)),
+                    (rejected("div#thing", "div"), (3, 1, 3, 4)),
+                    (rejected("div#thing", "div"), (5, 1, 5, 4)),
+                ],
+            ),
+            warning(
+                "div a { &[attribute] {} }",
+                "[attribute]:is(div a)",
+                "a",
+                (1, 9, 1, 21),
+            ),
             warning(
                 "a:is([attribute]) {}",
                 "a:is([attribute])",
                 "a",
                 (1, 1, 1, 2),
-            ),
-            warning(
-                ".class/* comment */:is(a) {}",
-                ".class:is(a)",
-                "a",
-                (1, 24, 1, 25),
-            ),
-            reject_warnings(
-                ".foo:has(a.bar, a.baz) {}",
-                None,
-                vec![
-                    (rejected("a.bar", "a"), (1, 10, 1, 11)),
-                    (rejected("a.baz", "a"), (1, 17, 1, 18)),
-                ],
             ),
             reject_warnings(
                 "a :is(a, [attribute]):is(b, .class) a {}",
@@ -573,6 +894,30 @@ mod tests {
                     ),
                 ],
             ),
+            warning(
+                "[attribute]:is(a) {}",
+                "[attribute]:is(a)",
+                "a",
+                (1, 16, 1, 17),
+            ),
+            warning(
+                ".class/* comment */:is(a) {}",
+                ".class:is(a)",
+                "a",
+                (1, 24, 1, 25),
+            ),
+            warning(".foo:has(a.bar) {}", "a.bar", "a", (1, 10, 1, 11)),
+            reject_warnings(
+                ".foo:has(a.bar, a.baz) {}",
+                None,
+                vec![
+                    (rejected("a.bar", "a"), (1, 10, 1, 11)),
+                    (rejected("a.baz", "a"), (1, 17, 1, 18)),
+                ],
+            ),
+            warning("a/* comment */.class {}", "a.class", "a", (1, 1, 1, 2)),
+            warning("a.class:is(,) {}", "a.class:is(,)", "a", (1, 1, 1, 2)),
+            warning("a.class:has(,) {}", "a.class", "a", (1, 1, 1, 2)),
             reject_warnings(
                 "a:is(:is(.b, .c), :is(.d, .e)) {}",
                 None,
@@ -583,10 +928,509 @@ mod tests {
     }
 
     #[test]
-    fn nested_compounds() {
-        let pass = [".class { &.class-two {} }", "a { & .class {} }"];
+    fn ignore_id() {
+        let pass = [
+            ".class { }",
+            ".foo.class { }",
+            ".foo#id { }",
+            ".class[target] { }",
+            ".class#id[target] { }",
+            "#id { }",
+            "#id.class { }",
+            "#id.class[target] { }",
+            "* { }",
+            "p { }",
+            "div, p { }",
+            ".class, p { }",
+            "div, .class { }",
+            ".class, .class { }",
+            "#id, p { }",
+            "div, #id { }",
+            "#id, #id { }",
+            "[attribute], p { }",
+            "div, [attribute] { }",
+            "[attribute], [src] { }",
+            "div p { }",
+            ".class p { }",
+            "div .class { }",
+            ".class .class { }",
+            "#id p { }",
+            "div #id { }",
+            "#id #id { }",
+            "[attribute] p { }",
+            "div [attribute] { }",
+            "[attribute] [src] { }",
+            "div > p { }",
+            ".class > p { }",
+            "div > .class { }",
+            ".class > .class { }",
+            "#id > p { }",
+            "div > #id { }",
+            "#id > #id { }",
+            "[attribute] > p { }",
+            "div > [attribute] { }",
+            "[attribute] > [src] { }",
+            "div + p { }",
+            ".class + p { }",
+            "div + .class { }",
+            ".class + .class { }",
+            "#id + p { }",
+            "div + #id { }",
+            "#id + #id { }",
+            "[attribute] + p { }",
+            "div + [attribute] { }",
+            "[attribute] + [src] { }",
+            "div ~ p { }",
+            ".class ~ p { }",
+            "div ~ .class { }",
+            ".class ~ .class { }",
+            "#id ~ p { }",
+            "div ~ #id { }",
+            "#id ~ #id { }",
+            "[attribute] ~ p { }",
+            "div ~ [attribute] { }",
+            "[attribute] ~ [src] { }",
+            "[target] { }",
+            "[target].class { }",
+            "#id[target] { }",
+            "#id.class[target] { }",
+            "[target=_blank] { }",
+            "[title~=flower] { }",
+            "[lang|=en] { }",
+            "[href^=https] { }",
+            "[href$=.pdf] { }",
+            "[href*=w3schools] { }",
+            "a:active { }",
+            "p::after { }",
+            ":not(p) { }",
+            "::selection { }",
+            "a:hover .class { }",
+            "a:hover #id { }",
+            "a:hover [attribute] { }",
+            "div#thing { }",
+            "@media (min-width: 700px) { div#thing {} }",
+            "div#thing, a { }",
+            "a, div#thing { }",
+            "div#thing a { }",
+            "a div#thing { }",
+            "div#thing > a { }",
+            "a > div#thing { }",
+            "div#thing + a { }",
+            "a + div#thing { }",
+            "div#thing ~ a { }",
+            "a ~ div#thing { }",
+            "div#thing:hover { }",
+            "a:hover div#thing { }",
+            "div#thing:nth-child(2n+1) { }",
+            "div#thing::before { }",
+        ];
         let fail = [
+            warning_start("ul.list { }", "ul.list", "ul", (1, 1)),
+            warning_start(
+                "@media (min-width: 700px) { ul.list {} }",
+                "ul.list",
+                "ul",
+                (1, 29),
+            ),
+            warning_start("ul.list, a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a, ul.list { }", "ul.list", "ul", (1, 4)),
+            warning_start("ul.list a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a ul.list { }", "ul.list", "ul", (1, 3)),
+            warning_start("ul.list > a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a > ul.list { }", "ul.list", "ul", (1, 5)),
+            warning_start("ul.list + a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a + ul.list { }", "ul.list", "ul", (1, 5)),
+            warning_start("ul.list ~ a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a ~ ul.list { }", "ul.list", "ul", (1, 5)),
+            warning_start("ul.list:hover { }", "ul.list", "ul", (1, 1)),
+            warning_start("a:hover ul.list { }", "ul.list", "ul", (1, 9)),
+            warning_start("ul.list:nth-child(2n+1) { }", "ul.list", "ul", (1, 1)),
+            warning_start("ul.list::before { }", "ul.list", "ul", (1, 1)),
+            warning_start("a[href='place'] { }", "a[href='place']", "a", (1, 1)),
+            warning_start(
+                "@media (min-width: 700px) { a[href='place'] {} }",
+                "a[href='place']",
+                "a",
+                (1, 29),
+            ),
+            warning_start("a[href='place'], a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("a, a[href='place'] { }", "a[href='place']", "a", (1, 4)),
+            warning_start("a[href='place'] a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("a a[href='place'] { }", "a[href='place']", "a", (1, 3)),
+            warning_start("a[href='place'] > a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("div > a[href='place'] { }", "a[href='place']", "a", (1, 7)),
+            warning_start("a[href='place'] + a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("a + a[href='place'] { }", "a[href='place']", "a", (1, 5)),
+            warning_start("a[href='place'] ~ a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("a ~ a[href='place'] { }", "a[href='place']", "a", (1, 5)),
+            warning_start("a[href='place']:hover { }", "a[href='place']", "a", (1, 1)),
+            warning_start(
+                "div:hover a[href='place'] { }",
+                "a[href='place']",
+                "a",
+                (1, 11),
+            ),
+            warning_start(
+                "a[href='place']:nth-child(2n+1) { }",
+                "a[href='place']",
+                "a",
+                (1, 1),
+            ),
+            warning_start(
+                "a[href='place']::before { }",
+                "a[href='place']",
+                "a",
+                (1, 1),
+            ),
+        ];
+        Tester::new(NAME, json!([true, { "ignore": ["id"] }]), pass, fail).test();
+    }
+
+    #[test]
+    fn ignore_class() {
+        let pass = [
+            ".class { }",
+            ".foo.class { }",
+            ".foo#id { }",
+            ".class[target] { }",
+            ".class#id[target] { }",
+            "#id { }",
+            "#id.class { }",
+            "#id.class[target] { }",
+            "* { }",
+            "p { }",
+            "div, p { }",
+            ".class, p { }",
+            "div, .class { }",
+            ".class, .class { }",
+            "#id, p { }",
+            "div, #id { }",
+            "#id, #id { }",
+            "[attribute], p { }",
+            "div, [attribute] { }",
+            "[attribute], [src] { }",
+            "div p { }",
+            ".class p { }",
+            "div .class { }",
+            ".class .class { }",
+            "#id p { }",
+            "div #id { }",
+            "#id #id { }",
+            "[attribute] p { }",
+            "div [attribute] { }",
+            "[attribute] [src] { }",
+            "div > p { }",
+            ".class > p { }",
+            "div > .class { }",
+            ".class > .class { }",
+            "#id > p { }",
+            "div > #id { }",
+            "#id > #id { }",
+            "[attribute] > p { }",
+            "div > [attribute] { }",
+            "[attribute] > [src] { }",
+            "div + p { }",
+            ".class + p { }",
+            "div + .class { }",
+            ".class + .class { }",
+            "#id + p { }",
+            "div + #id { }",
+            "#id + #id { }",
+            "[attribute] + p { }",
+            "div + [attribute] { }",
+            "[attribute] + [src] { }",
+            "div ~ p { }",
+            ".class ~ p { }",
+            "div ~ .class { }",
+            ".class ~ .class { }",
+            "#id ~ p { }",
+            "div ~ #id { }",
+            "#id ~ #id { }",
+            "[attribute] ~ p { }",
+            "div ~ [attribute] { }",
+            "[attribute] ~ [src] { }",
+            "[target] { }",
+            "[target].class { }",
+            "#id[target] { }",
+            "#id.class[target] { }",
+            "[target=_blank] { }",
+            "[title~=flower] { }",
+            "[lang|=en] { }",
+            "[href^=https] { }",
+            "[href$=.pdf] { }",
+            "[href*=w3schools] { }",
+            "a:active { }",
+            "p::after { }",
+            ":not(p) { }",
+            "::selection { }",
+            "a:hover .class { }",
+            "a:hover #id { }",
+            "a:hover [attribute] { }",
+            "ul.list { }",
+            "ul.list.class { }",
+            "@media (min-width: 700px) { ul.list {} }",
+            "ul.list, a { }",
+            "a, ul.list { }",
+            "ul.list a { }",
+            "a ul.list { }",
+            "ul.list > a { }",
+            "a > ul.list { }",
+            "ul.list + a { }",
+            "a + ul.list { }",
+            "ul.list ~ a { }",
+            "a ~ ul.list { }",
+            "ul.list:hover { }",
+            "a:hover ul.list { }",
+            "ul.list:nth-child(2n+1) { }",
+            "ul.list::before { }",
+        ];
+        let fail = [
+            warning_start("div#thing { }", "div#thing", "div", (1, 1)),
+            warning_start("div.class#thing { }", "div.class#thing", "div", (1, 1)),
+            warning_start(
+                "@media (min-width: 700px) { div#thing {} }",
+                "div#thing",
+                "div",
+                (1, 29),
+            ),
+            warning_start("div#thing, a { }", "div#thing", "div", (1, 1)),
+            warning_start("a, div#thing { }", "div#thing", "div", (1, 4)),
+            warning_start("div#thing a { }", "div#thing", "div", (1, 1)),
+            warning_start("a div#thing { }", "div#thing", "div", (1, 3)),
+            warning_start("div#thing > a { }", "div#thing", "div", (1, 1)),
+            warning_start("a > div#thing { }", "div#thing", "div", (1, 5)),
+            warning_start("div#thing + a { }", "div#thing", "div", (1, 1)),
+            warning_start("a + div#thing { }", "div#thing", "div", (1, 5)),
+            warning_start("div#thing ~ a { }", "div#thing", "div", (1, 1)),
+            warning_start("a ~ div#thing { }", "div#thing", "div", (1, 5)),
+            warning_start("div#thing:hover { }", "div#thing", "div", (1, 1)),
+            warning_start("a:hover div#thing { }", "div#thing", "div", (1, 9)),
+            warning_start("div#thing:nth-child(2n+1) { }", "div#thing", "div", (1, 1)),
+            warning_start("div#thing::before { }", "div#thing", "div", (1, 1)),
+            warning_start("a[href='place'] { }", "a[href='place']", "a", (1, 1)),
+            warning_start(
+                "a.class[data='place'] { }",
+                "a.class[data='place']",
+                "a",
+                (1, 1),
+            ),
+            warning_start(
+                "@media (min-width: 700px) { a[href='place'] {} }",
+                "a[href='place']",
+                "a",
+                (1, 29),
+            ),
+            warning_start("a[href='place'], a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("a, a[href='place'] { }", "a[href='place']", "a", (1, 4)),
+            warning_start("a[href='place'] a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("a a[href='place'] { }", "a[href='place']", "a", (1, 3)),
+            warning_start("a[href='place'] > a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("div > a[href='place'] { }", "a[href='place']", "a", (1, 7)),
+            warning_start("a[href='place'] + a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("a + a[href='place'] { }", "a[href='place']", "a", (1, 5)),
+            warning_start("a[href='place'] ~ a { }", "a[href='place']", "a", (1, 1)),
+            warning_start("a ~ a[href='place'] { }", "a[href='place']", "a", (1, 5)),
+            warning_start("a[href='place']:hover { }", "a[href='place']", "a", (1, 1)),
+            warning_start(
+                "div:hover a[href='place'] { }",
+                "a[href='place']",
+                "a",
+                (1, 11),
+            ),
+            warning_start(
+                "a[href='place']:nth-child(2n+1) { }",
+                "a[href='place']",
+                "a",
+                (1, 1),
+            ),
+            warning_start(
+                "a[href='place']::before { }",
+                "a[href='place']",
+                "a",
+                (1, 1),
+            ),
+        ];
+        Tester::new(NAME, json!([true, { "ignore": ["class"] }]), pass, fail).test();
+    }
+
+    #[test]
+    fn ignore_attribute() {
+        let pass = [
+            ".class { }",
+            ".foo.class { }",
+            ".foo#id { }",
+            ".class[target] { }",
+            ".class#id[target] { }",
+            "#id { }",
+            "#id.class { }",
+            "#id.class[target] { }",
+            "* { }",
+            "p { }",
+            "div, p { }",
+            ".class, p { }",
+            "div, .class { }",
+            ".class, .class { }",
+            "#id, p { }",
+            "div, #id { }",
+            "#id, #id { }",
+            "[attribute], p { }",
+            "div, [attribute] { }",
+            "[attribute], [src] { }",
+            "div p { }",
+            ".class p { }",
+            "div .class { }",
+            ".class .class { }",
+            "#id p { }",
+            "div #id { }",
+            "#id #id { }",
+            "[attribute] p { }",
+            "div [attribute] { }",
+            "[attribute] [src] { }",
+            "div > p { }",
+            ".class > p { }",
+            "div > .class { }",
+            ".class > .class { }",
+            "#id > p { }",
+            "div > #id { }",
+            "#id > #id { }",
+            "[attribute] > p { }",
+            "div > [attribute] { }",
+            "[attribute] > [src] { }",
+            "div + p { }",
+            ".class + p { }",
+            "div + .class { }",
+            ".class + .class { }",
+            "#id + p { }",
+            "div + #id { }",
+            "#id + #id { }",
+            "[attribute] + p { }",
+            "div + [attribute] { }",
+            "[attribute] + [src] { }",
+            "div ~ p { }",
+            ".class ~ p { }",
+            "div ~ .class { }",
+            ".class ~ .class { }",
+            "#id ~ p { }",
+            "div ~ #id { }",
+            "#id ~ #id { }",
+            "[attribute] ~ p { }",
+            "div ~ [attribute] { }",
+            "[attribute] ~ [src] { }",
+            "[target] { }",
+            "[target].class { }",
+            "#id[target] { }",
+            "#id.class[target] { }",
+            "[target=_blank] { }",
+            "[title~=flower] { }",
+            "[lang|=en] { }",
+            "[href^=https] { }",
+            "[href$=.pdf] { }",
+            "[href*=w3schools] { }",
+            "a:active { }",
+            "p::after { }",
+            ":not(p) { }",
+            "::selection { }",
+            "a:hover .class { }",
+            "a:hover #id { }",
+            "a:hover [attribute] { }",
+            "a[href='place'] { }",
+            "a[href='place'][data='place'] { }",
+            "a[target][data='place'] { }",
+            "@media (min-width: 700px) { a[href='place'] {} }",
+            "a[href='place'], a { }",
+            "a, a[href='place'] { }",
+            "a[href='place'] a { }",
+            "a a[href='place'] { }",
+            "a[href='place'] > a { }",
+            "div > a[href='place'] { }",
+            "a[href='place'] + a { }",
+            "a + a[href='place'] { }",
+            "a[href='place'] ~ a { }",
+            "a ~ a[href='place'] { }",
+            "a[href='place']:hover { }",
+            "div:hover a[href='place'] { }",
+            "a[href='place']:nth-child(2n+1) { }",
+            "a[href='place']::before { }",
+        ];
+        let fail = [
+            warning_start("div#thing { }", "div#thing", "div", (1, 1)),
+            warning_start("div[target]#thing { }", "div[target]#thing", "div", (1, 1)),
+            warning_start(
+                "div[target=_blank]#thing { }",
+                "div[target=_blank]#thing",
+                "div",
+                (1, 1),
+            ),
+            warning_start(
+                "@media (min-width: 700px) { div#thing {} }",
+                "div#thing",
+                "div",
+                (1, 29),
+            ),
+            warning_start("div#thing, a { }", "div#thing", "div", (1, 1)),
+            warning_start("a, div#thing { }", "div#thing", "div", (1, 4)),
+            warning_start("div#thing a { }", "div#thing", "div", (1, 1)),
+            warning_start("a div#thing { }", "div#thing", "div", (1, 3)),
+            warning_start("div#thing > a { }", "div#thing", "div", (1, 1)),
+            warning_start("a > div#thing { }", "div#thing", "div", (1, 5)),
+            warning_start("div#thing + a { }", "div#thing", "div", (1, 1)),
+            warning_start("a + div#thing { }", "div#thing", "div", (1, 5)),
+            warning_start("div#thing ~ a { }", "div#thing", "div", (1, 1)),
+            warning_start("a ~ div#thing { }", "div#thing", "div", (1, 5)),
+            warning_start("div#thing:hover { }", "div#thing", "div", (1, 1)),
+            warning_start("a:hover div#thing { }", "div#thing", "div", (1, 9)),
+            warning_start("div#thing:nth-child(2n+1) { }", "div#thing", "div", (1, 1)),
+            warning_start("div#thing::before { }", "div#thing", "div", (1, 1)),
+            warning_start("ul.list { }", "ul.list", "ul", (1, 1)),
+            warning_start("ul[target].class { }", "ul[target].class", "ul", (1, 1)),
+            warning_start(
+                "ul[target=_blank].class { }",
+                "ul[target=_blank].class",
+                "ul",
+                (1, 1),
+            ),
+            warning_start(
+                "@media (min-width: 700px) { ul.list {} }",
+                "ul.list",
+                "ul",
+                (1, 29),
+            ),
+            warning_start("ul.list, a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a, ul.list { }", "ul.list", "ul", (1, 4)),
+            warning_start("ul.list a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a ul.list { }", "ul.list", "ul", (1, 3)),
+            warning_start("ul.list > a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a > ul.list { }", "ul.list", "ul", (1, 5)),
+            warning_start("ul.list + a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a + ul.list { }", "ul.list", "ul", (1, 5)),
+            warning_start("ul.list ~ a { }", "ul.list", "ul", (1, 1)),
+            warning_start("a ~ ul.list { }", "ul.list", "ul", (1, 5)),
+            warning_start("ul.list:hover { }", "ul.list", "ul", (1, 1)),
+            warning_start("a:hover ul.list { }", "ul.list", "ul", (1, 9)),
+            warning_start("ul.list:nth-child(2n+1) { }", "ul.list", "ul", (1, 1)),
+            warning_start("ul.list::before { }", "ul.list", "ul", (1, 1)),
+        ];
+        Tester::new(NAME, json!([true, { "ignore": ["attribute"] }]), pass, fail).test();
+    }
+
+    #[test]
+    fn less_syntax() {
+        let pass = [
+            "[target] { &[attribute] {} }",
+            "[target] { &.class {} }",
+            "[target] { &#id {} }",
+            ".class { &[attribute] {} }",
+            ".class { &.class-two {} }",
+            ".class { &#id {} }",
+            "#id { &[attribute] {} }",
+            "#id { &.class-two {} }",
+            ".some-class:extend(a) {}",
+            "a@{variable}:extend(.bucket) {}",
+        ];
+        let fail = [
+            warning("a { &[attribute] {} }", "a[attribute]", "a", (1, 5, 1, 17)),
             warning("a { &.class {} }", "a.class", "a", (1, 5, 1, 12)),
+            warning("a { &#id {} }", "a#id", "a", (1, 5, 1, 9)),
             warning(
                 "div a { &[attribute] {} }",
                 "[attribute]:is(div a)",
@@ -594,10 +1438,87 @@ mod tests {
                 (1, 9, 1, 21),
             ),
             warning(
+                "div a { &.class {} }",
+                ".class:is(div a)",
+                "a",
+                (1, 9, 1, 16),
+            ),
+            warning("div a { &#id {} }", "#id:is(div a)", "a", (1, 9, 1, 13)),
+            warning(
                 "div { & > a { &[attribute] {} } }",
                 "[attribute]:is(div > a)",
                 "a",
                 (1, 15, 1, 27),
+            ),
+            warning(
+                "div { & > a { &.class {} } }",
+                ".class:is(div > a)",
+                "a",
+                (1, 15, 1, 22),
+            ),
+            warning(
+                "div { & > a { &#id {} } }",
+                "#id:is(div > a)",
+                "a",
+                (1, 15, 1, 19),
+            ),
+        ];
+        Tester::new(NAME, json!(true), pass, fail)
+            .with_custom_syntax("postcss-less")
+            .test();
+    }
+
+    #[test]
+    fn scss_syntax() {
+        let pass = [
+            "[target] { &[attribute] {} }",
+            "[target] { &.class {} }",
+            "[target] { &#id {} }",
+            ".class { &[attribute] {} }",
+            ".class { &.class-two {} }",
+            ".class { &#id {} }",
+            "#id { &[attribute] {} }",
+            "#id { &.class-two {} }",
+            "a#{$selector}.class { }",
+            "#{$selector}.class { }",
+            "a.class#{$selector}.class { }",
+            "%foo { &.bar {} }",
+            ".foo { &--bar {} }",
+        ];
+        let fail = [
+            warning("a { &[attribute] {} }", "a[attribute]", "a", (1, 5, 1, 17)),
+            warning("a { &.class {} }", "a.class", "a", (1, 5, 1, 12)),
+            warning("a { &#id {} }", "a#id", "a", (1, 5, 1, 9)),
+            warning(
+                "div a { &[attribute] {} }",
+                "[attribute]:is(div a)",
+                "a",
+                (1, 9, 1, 21),
+            ),
+            warning(
+                "div a { &.class {} }",
+                ".class:is(div a)",
+                "a",
+                (1, 9, 1, 16),
+            ),
+            warning("div a { &#id {} }", "#id:is(div a)", "a", (1, 9, 1, 13)),
+            warning(
+                "div { & > a { &[attribute] {} } }",
+                "[attribute]:is(div > a)",
+                "a",
+                (1, 15, 1, 27),
+            ),
+            warning(
+                "div { & > a { &.class {} } }",
+                ".class:is(div > a)",
+                "a",
+                (1, 15, 1, 22),
+            ),
+            warning(
+                "div { & > a { &#id {} } }",
+                "#id:is(div > a)",
+                "a",
+                (1, 15, 1, 19),
             ),
             warning(
                 "div {\n\tdiv {\n\t\ta#id {}\n\t}\n}",
@@ -606,31 +1527,8 @@ mod tests {
                 (3, 3, 3, 7),
             ),
         ];
-        Tester::new(NAME, json!(true), pass, &fail).test();
-        for syntax in ["postcss-scss", "postcss-less"] {
-            Tester::new(NAME, json!(true), pass, &fail)
-                .with_custom_syntax(syntax)
-                .test();
-        }
-    }
-
-    #[test]
-    fn ignores() {
-        let id_case = warning("div#thing { }", "div#thing", "div", (1, 1, 1, 4));
-        let class_case = warning("ul.list { }", "ul.list", "ul", (1, 1, 1, 3));
-        let attribute_case = warning("a[href='place'] { }", "a[href='place']", "a", (1, 1, 1, 2));
-        for (ignore, accepted, rejected) in [
-            ("id", &id_case, &class_case),
-            ("class", &class_case, &attribute_case),
-            ("attribute", &attribute_case, &id_case),
-        ] {
-            Tester::new(
-                NAME,
-                json!([true, {"ignore": [ignore]}]),
-                [accepted.code],
-                std::slice::from_ref(rejected),
-            )
+        Tester::new(NAME, json!(true), pass, fail)
+            .with_custom_syntax("postcss-scss")
             .test();
-        }
     }
 }

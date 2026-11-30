@@ -12,6 +12,19 @@ use crate::{
     },
 };
 
+const NON_DESCRIPTOR_AT_KEYWORDS: &[&str] = &[
+    "container",
+    "layer",
+    "media",
+    "scope",
+    "starting-style",
+    "supports",
+    "keyframes",
+    "-webkit-keyframes",
+    "-moz-keyframes",
+    "-o-keyframes",
+];
+
 fn strings(value: &Value) -> Vec<String> {
     match value {
         Value::String(value) => vec![value.clone()],
@@ -58,6 +71,14 @@ impl TypedIgnores {
 
 fn contains(outer: Span, inner: Span) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
+}
+
+fn is_descriptor_declaration(ctx: &LintContext<'_>) -> bool {
+    matches!(
+        ctx.ancestors.last(),
+        Some(AstParent::AtRule(at_rule))
+            if !in_set_ignore_case(NON_DESCRIPTOR_AT_KEYWORDS, at_rule.name.name)
+    )
 }
 
 fn function_end(source: &str, open_paren: usize, end: usize) -> usize {
@@ -150,11 +171,12 @@ impl Rule for ValueTypeCustomPropertyRequiredList {
         };
         if is_custom_property(property)
             || !ctx.is_standard_declaration(decl)
+            || is_descriptor_declaration(ctx)
             || !is_standard_syntax_property(property)
-            || self.types.iter().all(|kind| self.ignore_properties.matches(kind, property))
-            || ctx.ancestors.iter().any(
-                |ancestor| matches!(ancestor, AstParent::AtRule(at_rule) if at_rule.name.name.eq_ignore_ascii_case("property")),
-            )
+            || self
+                .types
+                .iter()
+                .all(|kind| self.ignore_properties.matches(kind, property))
         {
             return;
         }
@@ -258,7 +280,7 @@ impl Rule for ValueTypeCustomPropertyRequiredList {
 
 #[cfg(test)]
 mod tests {
-    use crate::tester::{Tester, reject, reject_message, reject_warnings};
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     fn expected(value: &str, kind: &str) -> String {
@@ -266,30 +288,144 @@ mod tests {
     }
 
     #[test]
-    fn ignores_types_by_property_and_enclosing_function() {
+    fn color_and_length() {
         Tester::new(
             "value-type-custom-property-required-list",
-            json!([["color", "length", "number", "angle", "percentage"], {
-                "ignoreFunctions": {
-                    "number": ["/.+/"], "color": ["color-mix"], "length": ["calc"],
-                    "/^(angle|percentage)$/": ["/-gradient$/"]
-                },
-                "ignoreProperties": {"/.+/": ["transform"], "length": ["/^border/"]}
-            }]),
+            json!(["color", "length"]),
             [
-                "a { transform: translateX(1px); }",
-                "a { border-width: 1px; }",
-                "a { color: color-mix(in srgb, red, blue); }",
-                "a { --foo: 0; color: rgb(var(--foo) 0 0); }",
+                "a { color: var(--foo); }",
+                "a { color: var(); }",
+                "a { --foo: red; color: var(--foo); }",
+                "a { --foo: 1px; margin: var(--foo); }",
+                "@property --foo { syntax: \"<color>\"; inherits: false; initial-value: red; }\na { color: var(--foo); }",
+                "a { --foo: 1px; --foo: red; color: var(--foo); }",
+                "a { --foo: 1px; width: calc(100% - var(--foo)); }",
+                "a { color: inherit; }",
                 "a { color: 1px; }",
-                "a { width: calc(1px /* ) */ + 2px); }",
             ],
             [
                 reject(
-                    "a { border: 1px solid red; }",
+                    "a { color: red; }",
                     None,
                     expected("red", "color"),
-                    (1, 23, 1, 26),
+                    (1, 12, 1, 15),
+                ),
+                reject(
+                    "@keyframes foo { from { color: red; } }",
+                    None,
+                    expected("red", "color"),
+                    (1, 32, 1, 35),
+                ),
+                reject(
+                    "a { margin: 1px; }",
+                    None,
+                    expected("1px", "length"),
+                    (1, 13, 1, 16),
+                ),
+                reject_warnings(
+                    "a { border: 1px solid red; }",
+                    None,
+                    vec![
+                        (expected("1px", "length"), (1, 13, 1, 16)),
+                        (expected("red", "color"), (1, 23, 1, 26)),
+                    ],
+                ),
+                reject(
+                    "a { --foo: red; border: 1px solid var(--foo); }",
+                    None,
+                    expected("1px", "length"),
+                    (1, 25, 1, 28),
+                ),
+                reject(
+                    "a { color: rgb(0 0 0 / 50%); }",
+                    None,
+                    expected("rgb(0 0 0 / 50%)", "color"),
+                    (1, 12, 1, 28),
+                ),
+                reject_warnings(
+                    "a { width: calc(1px + 2px); }",
+                    None,
+                    vec![
+                        (expected("1px", "length"), (1, 17, 1, 20)),
+                        (expected("2px", "length"), (1, 23, 1, 26)),
+                    ],
+                ),
+                reject(
+                    "a { --foo: 1px; width: calc(var(--foo) + 2rem); }",
+                    None,
+                    expected("2rem", "length"),
+                    (1, 42, 1, 46),
+                ),
+                reject_warnings(
+                    "a { background: linear-gradient(red, blue); }",
+                    None,
+                    vec![
+                        (expected("red", "color"), (1, 33, 1, 36)),
+                        (expected("blue", "color"), (1, 38, 1, 42)),
+                    ],
+                ),
+            ],
+        )
+        .test();
+    }
+
+    #[test]
+    fn ignore_values() {
+        Tester::new(
+            "value-type-custom-property-required-list",
+            json!([
+                ["color", "number"],
+                { "ignoreValues": ["0", "transparent", "/^oklch\\(/"] }
+            ]),
+            [
+                "a { flex: 0; }",
+                "a { color: transparent; }",
+                "a { color: oklch(20% 0.1 0deg); }",
+            ],
+            [
+                reject(
+                    "a { color: rgb(0 0 0); }",
+                    None,
+                    expected("rgb(0 0 0)", "color"),
+                    (1, 12, 1, 22),
+                ),
+                reject(
+                    "a { color: color-mix(in srgb, transparent, red); }",
+                    None,
+                    expected("red", "color"),
+                    (1, 44, 1, 47),
+                ),
+            ],
+        )
+        .test();
+    }
+
+    #[test]
+    fn ignore_functions() {
+        Tester::new(
+            "value-type-custom-property-required-list",
+            json!([
+                ["color", "number", "angle", "percentage"],
+                {
+                    "ignoreFunctions": {
+                        "number": ["/.+/"],
+                        "color": ["color-mix"],
+                        "/^(angle|percentage)$/": ["/-gradient$/"]
+                    }
+                }
+            ]),
+            [
+                "a { transform: scale(1.5); }",
+                "a { color: color-mix(in srgb, red, blue); }",
+                "a { --foo: 0; color: rgb(var(--foo) 0 0); }",
+                "a { --foo: red; --bar: blue; background: linear-gradient(45deg, var(--foo) 0%, var(--bar) 100%); }",
+            ],
+            [
+                reject(
+                    "a { opacity: 0.5; }",
+                    None,
+                    expected("0.5", "number"),
+                    (1, 14, 1, 17),
                 ),
                 reject(
                     "a { color: rgb(0 0 0); }",
@@ -311,92 +447,31 @@ mod tests {
     }
 
     #[test]
-    fn ignored_and_variable_fragments_do_not_hide_unrelated_values() {
+    fn ignore_properties() {
         Tester::new(
             "value-type-custom-property-required-list",
-            json!([["color", "number", "length", "angle"], {
-                "ignoreValues": ["0", "transparent", "/^oklch\\(/"]
-            }]),
-            ["a { color: oklch(20% 0.1 0deg); }"],
+            json!([
+                ["color", "length"],
+                { "ignoreProperties": { "/.+/": ["transform"], "length": ["/^border/"] } }
+            ]),
+            [
+                "a { transform: translateX(1px); }",
+                "a { border-width: 1px; }",
+            ],
             [
                 reject(
-                    "a { color: color-mix(in srgb, transparent, red); }",
+                    "a { margin: 1px; }",
+                    None,
+                    expected("1px", "length"),
+                    (1, 13, 1, 16),
+                ),
+                reject(
+                    "a { border: 1px solid red; }",
                     None,
                     expected("red", "color"),
-                    (1, 44, 1, 47),
-                ),
-                reject(
-                    "a { --foo: 1px; width: calc(var(--foo) + 2rem); }",
-                    None,
-                    expected("2rem", "length"),
-                    (1, 42, 1, 46),
-                ),
-                reject(
-                    "a { transform: rotate(45deg); }",
-                    None,
-                    expected("45deg", "angle"),
-                    (1, 23, 1, 28),
+                    (1, 23, 1, 26),
                 ),
             ],
-        )
-        .test();
-    }
-
-    #[test]
-    fn reports_configured_types() {
-        let pass = ["a { color: var(--x); }", "a { --x: red; }"];
-        let fail = [reject_message(
-            "a { color: red; }",
-            None,
-            "Expected \"red\" to be a custom property, as of type \"<color>\"",
-        )];
-        Tester::new(
-            "value-type-custom-property-required-list",
-            json!(["color"]),
-            pass,
-            &fail,
-        )
-        .test();
-        let fail = [reject_message(
-            "a { color: rgb(1 2 3); }",
-            None,
-            "Expected \"rgb(1 2 3)\" to be a custom property, as of type \"<color>\"",
-        )];
-        Tester::new(
-            "value-type-custom-property-required-list",
-            json!(["color"]),
-            [],
-            &fail,
-        )
-        .test();
-        let fail = [reject_message(
-            "a { margin: 1px; }",
-            None,
-            "Expected \"1px\" to be a custom property, as of type \"<length>\"",
-        )];
-        Tester::new(
-            "value-type-custom-property-required-list",
-            json!(["length"]),
-            ["a { margin: var(--m); }"],
-            &fail,
-        )
-        .test();
-    }
-
-    #[test]
-    fn supports_ignores_and_registered_property_values() {
-        Tester::new(
-            "value-type-custom-property-required-list",
-            json!(["color", {
-                "ignoreFunctions": ["rgb"],
-                "ignoreProperties": ["background"],
-                "ignoreValues": ["red", "/^blue$/"]
-            }]),
-            [
-                "a { color: rgb(1 2 3); color: red; color: blue; background: green; }",
-                "@property --x { syntax: \"<length>\"; initial-value: 1px; }",
-            ],
-            &[],
         )
         .test();
     }

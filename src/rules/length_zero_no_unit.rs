@@ -29,7 +29,7 @@ use crate::{
 };
 use oxc_css_parser::{
     Span,
-    ast::{AtRule, Declaration, InterpolableIdent},
+    ast::{AtRule, Declaration, InterpolableIdent, Stylesheet},
 };
 use serde_json::{Map, Value};
 
@@ -119,6 +119,7 @@ impl LengthZeroNoUnit {
     fn check_span(&self, span: Span, is_font: bool, ctx: &mut LintContext<'_>) {
         let mut ignored_functions = Vec::new();
         let mut skip_font_line_height = false;
+        let mut has_emitted_fix = false;
         for tok in tokenize_value(ctx.source, span) {
             match tok.kind {
                 ValueTokenKind::Function => {
@@ -169,14 +170,86 @@ impl LengthZeroNoUnit {
                         start: tok.span.start + num_len as u32,
                         end: tok.span.end,
                     };
-                    let fix = if let Some(stripped) = num_str.strip_prefix('.') {
-                        Fix::single(tok.span, stripped)
+                    if !has_emitted_fix {
+                        has_emitted_fix = true;
+                        let fix = if let Some(stripped) = num_str.strip_prefix('.') {
+                            Fix::single(tok.span, stripped)
+                        } else {
+                            Fix::single(unit_span, "")
+                        };
+                        ctx.report_with_fix(Self::NAME, unit_span, REJECTED_MESSAGE, fix);
                     } else {
-                        Fix::single(unit_span, "")
-                    };
-                    ctx.report_with_fix(Self::NAME, unit_span, REJECTED_MESSAGE, fix);
+                        ctx.report(Self::NAME, unit_span, REJECTED_MESSAGE);
+                    }
                 }
             }
+        }
+    }
+
+    /// Fallback scanner for declarations when the stylesheet fails full CSS parsing.
+    fn check_raw_declarations(&self, ctx: &mut LintContext<'_>) {
+        let src = ctx.source;
+        let bytes = src.as_bytes();
+        let len = bytes.len();
+        let mut seg_start = 0usize;
+        let mut i = 0usize;
+        while i <= len {
+            let is_delim = if i == len {
+                true
+            } else {
+                match bytes[i] {
+                    b'"' | b'\'' => {
+                        let q = bytes[i];
+                        i += 1;
+                        while i < len {
+                            if bytes[i] == b'\\' {
+                                i += 2;
+                            } else if bytes[i] == q {
+                                break;
+                            } else {
+                                i += 1;
+                            }
+                        }
+                        false
+                    }
+                    b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                        i += 2;
+                        while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                            i += 1;
+                        }
+                        i += 1;
+                        false
+                    }
+                    b'{' | b'}' | b';' => true,
+                    _ => false,
+                }
+            };
+            if is_delim {
+                let seg = &src[seg_start..i];
+                let trimmed = seg.trim_start();
+                if !trimmed.is_empty()
+                    && !trimmed.starts_with('@')
+                    && let Some(colon_rel) = trimmed.find(':')
+                {
+                    let prop = trimmed[..colon_rel].trim();
+                    if !prop.is_empty()
+                        && !prop.starts_with(['$', '@'])
+                        && !(prop.starts_with("--") && self.ignore_custom_properties)
+                        && !prop.eq_ignore_ascii_case("line-height")
+                        && !prop.eq_ignore_ascii_case("flex")
+                    {
+                        let trim_offset = seg.len() - trimmed.len();
+                        let ident_end = (seg_start + trim_offset + colon_rel) as u32;
+                        if let Some(val_span) =
+                            declaration_value_span(src, ident_end, i as u32, None)
+                        {
+                            self.check_span(val_span, prop.eq_ignore_ascii_case("font"), ctx);
+                        }
+                    }
+                }
+                seg_start = i + 1;
+            }
+            i += 1;
         }
     }
 }
@@ -229,6 +302,12 @@ impl Rule for LengthZeroNoUnit {
         }
         if let Some(span) = at_rule_prelude_span(ctx.source, at_rule) {
             self.check_span(span, false, ctx);
+        }
+    }
+
+    fn check_stylesheet<'a>(&self, ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
+        if ast.statements.is_empty() && !ctx.source.trim().is_empty() {
+            self.check_raw_declarations(ctx);
         }
     }
 }
@@ -720,7 +799,6 @@ mod tests {
                 (1, 11, 1, 16),
             )
             .with_edit_info(0, (10, 15, "")),
-            // Multi-byte UTF-8 comment before zero length preserves exact byte/char spans
             reject(
                 "a { top: /* кириллица 🚀 */ 0px; }",
                 "a { top: /* кириллица 🚀 */ 0; }",

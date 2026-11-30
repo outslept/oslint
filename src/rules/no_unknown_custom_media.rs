@@ -1,14 +1,39 @@
-use crate::{context::LintContext, rules::Rule, utils::at_rule_prelude_span};
+//! Disallows unknown custom media queries (`no-unknown-custom-media`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Custom media declarations (`getDeclaredCustomMediaQueries`)**: Walks
+//!    all `@custom-media` rules across the stylesheet (case-insensitively) and
+//!    collects valid `<extension-name>` (`--*`) definitions.
+//! 2. **Media feature queries (`@media`)**: Walks all `@media` rules and
+//!    inspects media feature names starting with `--`. Any custom media query
+//!    name not declared in the stylesheet is reported.
+//! 3. **Comments and function arguments**: Custom property references inside
+//!    functions (such as `var(--foo)` or `env(--bar)`) and comments are ignored.
+
+use super::media_feature_name_no_unknown::for_each_media_feature;
+use crate::{
+    context::LintContext,
+    rules::Rule,
+    utils::{ValueTokenKind, at_rule_prelude_span, tokenize_value},
+};
 use oxc_css_parser::{
     Span,
     ast::{AtRule, Statement, Stylesheet},
 };
 use std::collections::HashSet;
 
+/// Formats the diagnostic message for an unknown custom media query name.
+#[inline]
+#[must_use]
+pub fn rejected_message(media_name: &str) -> String {
+    format!("Unknown custom media query \"{media_name}\"")
+}
+
 crate::define_stx_lint! {
     /// Report custom media references in `@media` without a matching `@custom-media`.
     ///
-    /// Reference: <https://stylelint.io/user-guide/rules/no-unknown-custom-media>
+    /// Reference: <https://stylelint.io/user-guide/rules/no-unknown-custom-media/>
     ///
     /// Enable with `true`; there are no rule-specific options. Names are matched
     /// case-sensitively against definitions anywhere in the same stylesheet.
@@ -18,32 +43,39 @@ crate::define_stx_lint! {
     /// @media (--narrow) { .layout { display: block; } } /* Needs @custom-media --narrow */
     /// ```
     "no-unknown-custom-media", correctness;
-    #[derive(Debug, Default)]
+    #[derive(Debug, Default, Clone)]
     pub struct NoUnknownCustomMedia;
 }
 
-fn custom_media_name(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim_start();
-    if !trimmed.starts_with("--") {
-        return None;
+/// Extracts the custom media query name (`--*`) from a `@custom-media` prelude
+/// if it is followed by a media query list or `true`/`false`.
+#[must_use]
+fn parse_custom_media_name(source: &str, prelude_span: Span) -> Option<&str> {
+    let tokens = tokenize_value(source, prelude_span);
+    let first = tokens.first()?;
+    if first.kind == ValueTokenKind::Ident
+        && first.raw.starts_with("--")
+        && first.raw.len() > 2
+        && tokens.len() >= 2
+    {
+        Some(first.raw)
+    } else {
+        None
     }
-    let end = trimmed
-        .find(|c: char| c.is_ascii_whitespace() || c == '(' || c == ')')
-        .unwrap_or(trimmed.len());
-    (end > 2).then_some(&trimmed[..end])
 }
 
-fn collect<'a>(at_rules: &mut Vec<&'a AtRule<'a>>, statements: &'a [Statement<'a>]) {
+/// Recursively collects all `@`-rules in pre-order across the stylesheet.
+fn collect_at_rules<'a>(at_rules: &mut Vec<&'a AtRule<'a>>, statements: &'a [Statement<'a>]) {
     for st in statements {
         match st {
             Statement::AtRule(a) => {
                 at_rules.push(a);
                 if let Some(b) = &a.block {
-                    collect(at_rules, &b.statements);
+                    collect_at_rules(at_rules, &b.statements);
                 }
             }
-            Statement::QualifiedRule(r) => collect(at_rules, &r.block.statements),
-            Statement::KeyframeBlock(k) => collect(at_rules, &k.block.statements),
+            Statement::QualifiedRule(r) => collect_at_rules(at_rules, &r.block.statements),
+            Statement::KeyframeBlock(k) => collect_at_rules(at_rules, &k.block.statements),
             _ => {}
         }
     }
@@ -53,20 +85,24 @@ impl Rule for NoUnknownCustomMedia {
     fn name(&self) -> &'static str {
         Self::NAME
     }
+
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
         let stylesheet = ctx.stylesheet;
         let source = ctx.source;
+
         let mut at_rules = Vec::new();
-        collect(&mut at_rules, &stylesheet.statements);
+        collect_at_rules(&mut at_rules, &stylesheet.statements);
+
         let mut declared = HashSet::new();
         for at_rule in &at_rules {
             if at_rule.name.name.eq_ignore_ascii_case("custom-media")
                 && let Some(sp) = at_rule_prelude_span(source, at_rule)
-                && let Some(name) = custom_media_name(&source[sp.start as usize..sp.end as usize])
+                && let Some(name) = parse_custom_media_name(source, sp)
             {
-                declared.insert(name.to_string());
+                declared.insert(name);
             }
         }
+
         for at_rule in at_rules {
             if !at_rule.name.name.eq_ignore_ascii_case("media") {
                 continue;
@@ -75,98 +111,98 @@ impl Rule for NoUnknownCustomMedia {
                 continue;
             };
             let params = &source[sp.start as usize..sp.end as usize];
-            let bytes = params.as_bytes();
-            let len = bytes.len();
-            let mut i = 0usize;
-            while i < len {
-                if bytes[i] == b'(' {
-                    let mut j = i + 1;
-                    while j < len && bytes[j].is_ascii_whitespace() {
-                        j += 1;
-                    }
-                    if j + 2 <= len && &params[j..j + 2] == "--" {
-                        let start = j;
-                        j += 2;
-                        while j < len
-                            && !bytes[j].is_ascii_whitespace()
-                            && !matches!(bytes[j], b')' | b':' | b',')
-                        {
-                            j += 1;
-                        }
-                        let name = &params[start..j];
-                        if !declared.contains(name) {
-                            ctx.report(
-                                self.name(),
-                                Span {
-                                    start: sp.start + start as u32,
-                                    end: sp.start + j as u32,
-                                },
-                                format!("Unknown custom media query \"{name}\""),
-                            );
-                        }
-                    }
-                    i = j.max(i + 1);
-                    continue;
-                }
-                i += 1;
+            if !params.contains("--") {
+                continue;
             }
+
+            for_each_media_feature(source, sp, |name_tok, _| {
+                let name = name_tok.raw;
+                if name.starts_with("--") && name.len() > 2 && !declared.contains(name) {
+                    ctx.report(self.name(), name_tok.span, rejected_message(name));
+                }
+            });
         }
     }
 }
+
 #[cfg(test)]
 mod tests {
-
+    use super::rejected_message;
     use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
+
     #[test]
-    fn default_config() {
-        let pass = vec![
+    fn stylelint_default_config() {
+        let pass = [
             "@media all {};",
             "@custom-media --foo (max-width: 30em); @media (--foo) {};",
             "@CUSTOM-MEDIA --foo (max-width: 30em); @media (--foo) {};",
+            "@cUStOM-mEDiA --foo (max-width: 30em); @media (--foo) {};",
             "@custom-media --modern (color), (hover);\n@media (--modern) and (width > 1024px) {}",
+            "@custom-media --narrow-window (max-width: 30em);\n@media (--narrow-window) {}\n@media (--narrow-window) and (script) {}",
+            "@keyframes foo {} a { animation-name: foo; }",
             "@media screen and (--bar) {}; @custom-media --bar (max-width: 30em);",
         ];
-        let fail = vec![
+        let fail = [
             reject(
                 "@custom-media --foo (max-width: 30em); @media screen and (--bar) {};",
                 None,
-                "Unknown custom media query \"--bar\"",
+                rejected_message("--bar"),
                 (1, 59, 1, 64),
             ),
             reject(
                 "@custom-media --foo (max-width: 30em); @media (--bar) {};",
                 None,
-                "Unknown custom media query \"--bar\"",
+                rejected_message("--bar"),
                 (1, 48, 1, 53),
             ),
             reject(
                 "@media (--bar) {};",
                 None,
-                "Unknown custom media query \"--bar\"",
+                rejected_message("--bar"),
                 (1, 9, 1, 14),
             ),
             reject_warnings(
                 "@media (--bar), (--baz) {};",
                 None,
                 vec![
-                    (
-                        "Unknown custom media query \"--bar\"".to_string(),
-                        (1, 9, 1, 14),
-                    ),
-                    (
-                        "Unknown custom media query \"--baz\"".to_string(),
-                        (1, 18, 1, 23),
-                    ),
+                    (rejected_message("--bar"), (1, 9, 1, 14)),
+                    (rejected_message("--baz"), (1, 18, 1, 23)),
                 ],
             ),
             reject(
                 "@media (--bar), (min-width: 40rem) {};",
                 None,
-                "Unknown custom media query \"--bar\"",
+                rejected_message("--bar"),
                 (1, 9, 1, 14),
             ),
+            reject(
+                "@custom-media --narrow-window (max-width: 30em);\n@media (--narrow-windows) {}\n@media (--narrow-window) and (script) {}",
+                None,
+                rejected_message("--narrow-windows"),
+                (2, 9, 2, 25),
+            ),
         ];
-        Tester::new("no-unknown-custom-media", json!(true), &pass, &fail).test();
+        Tester::new("no-unknown-custom-media", json!([true]), pass, fail).test();
+    }
+
+    #[test]
+    fn comments_and_function_arguments_are_ignored() {
+        Tester::new(
+            "no-unknown-custom-media",
+            json!(true),
+            [
+                "@media /* (--bar) */ all {}",
+                "@media (min-width: env(--safe-area)) {}",
+                "@custom-media /* comment */ --foo true; @media (/* comment */ --foo) {}",
+            ],
+            [reject(
+                "@media (/* comment */ --bar) {}",
+                None,
+                rejected_message("--bar"),
+                (1, 23, 1, 28),
+            )],
+        )
+        .test();
     }
 }

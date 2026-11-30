@@ -1,17 +1,31 @@
-use std::collections::HashSet;
-
-use oxc_css_parser::ast::{Statement, Stylesheet};
+//! Disallows unknown custom properties (`no-unknown-custom-properties`).
+//!
+//! # Checked Constructs
+//!
+//! 1. **Declared custom properties (`getDeclaredCustomPropertyNames`)**:
+//!    Collects all custom property declarations (`--*: ...`) and `@property`
+//!    registrations (`@property --foo` or `@property --foo, --bar`) across the
+//!    stylesheet regardless of selector scope or source order.
+//! 2. **Custom property usages (`var()`)**: Walks all declaration values and
+//!    inspects `var(...)` function calls (case-insensitively). Any `var(--foo)`
+//!    reference without a fallback whose custom property is not declared in the
+//!    stylesheet is reported.
+//! 3. **Fallback exemption**: `var(--foo, <fallback>)` is allowed even when
+//!    `--foo` is undeclared, while any nested `var(--bar)` inside `<fallback>`
+//!    is still checked.
 
 use crate::{
     context::LintContext,
     rules::Rule,
-    utils::{ValueTokenKind, at_rule_prelude_span, decl_value_span, ident_name, tokenize_value},
+    utils::{ValueTokenKind, at_rule_prelude_span, decl_value_span, tokenize_value},
 };
+use oxc_css_parser::ast::{Statement, Stylesheet};
+use std::collections::HashSet;
 
 crate::define_stx_lint! {
     /// Report `var()` references to undeclared custom properties without a fallback.
     ///
-    /// Reference: <https://stylelint.io/user-guide/rules/no-unknown-custom-properties>
+    /// Reference: <https://stylelint.io/user-guide/rules/no-unknown-custom-properties/>
     ///
     /// Enable with `true`; there are no rule-specific options. Custom property
     /// declarations and `@property` registrations anywhere in the same stylesheet
@@ -22,10 +36,13 @@ crate::define_stx_lint! {
     /// b { color: var(--link-color, blue); } /* Has a fallback */
     /// ```
     "no-unknown-custom-properties", correctness;
-    #[derive(Debug, Default)]
+    #[derive(Debug, Default, Clone)]
     pub struct NoUnknownCustomProperties;
 }
 
+/// Formats the diagnostic message for an unknown custom property.
+#[inline]
+#[must_use]
 pub fn rejected_message(property: &str) -> String {
     format!("Unknown custom property \"{property}\"")
 }
@@ -39,27 +56,24 @@ impl Rule for NoUnknownCustomProperties {
         let stylesheet = ctx.stylesheet;
         let source = ctx.source;
         let mut declared = HashSet::new();
-        collect(stylesheet, source, &mut declared);
-        check(stylesheet, &declared, ctx);
+        collect_statements(&stylesheet.statements, source, &mut declared);
+        check_statements(&stylesheet.statements, &declared, ctx);
     }
 }
 
-fn collect<'a>(stylesheet: &'a Stylesheet<'a>, source: &'a str, declared: &mut HashSet<String>) {
-    collect_statements(&stylesheet.statements, source, declared);
-}
-
+/// Recursively collects all custom property names from declarations and `@property` rules.
 fn collect_statements<'a>(
-    statements: &[Statement<'a>],
+    statements: &'a [Statement<'a>],
     source: &'a str,
-    declared: &mut HashSet<String>,
+    declared: &mut HashSet<&'a str>,
 ) {
     for statement in statements {
         match statement {
             Statement::Declaration(decl) => {
-                if let Some(name) = ident_name(&decl.name)
-                    && name.starts_with("--")
-                {
-                    declared.insert(name.to_string());
+                let span = decl.name.span();
+                let name = source[span.start as usize..span.end as usize].trim();
+                if name.starts_with("--") && name.len() > 2 {
+                    declared.insert(name);
                 }
             }
             Statement::QualifiedRule(rule) => {
@@ -69,10 +83,12 @@ fn collect_statements<'a>(
                 if at_rule.name.name.eq_ignore_ascii_case("property")
                     && let Some(prelude) = at_rule_prelude_span(source, at_rule)
                 {
-                    for part in source[prelude.start as usize..prelude.end as usize].split(',') {
-                        let name = part.trim();
-                        if name.starts_with("--") {
-                            declared.insert(name.to_string());
+                    for tok in tokenize_value(source, prelude) {
+                        if tok.kind == ValueTokenKind::Ident
+                            && tok.raw.starts_with("--")
+                            && tok.raw.len() > 2
+                        {
+                            declared.insert(tok.raw);
                         }
                     }
                 }
@@ -88,17 +104,10 @@ fn collect_statements<'a>(
     }
 }
 
-fn check<'a>(
-    stylesheet: &'a Stylesheet<'a>,
-    declared: &HashSet<String>,
-    ctx: &mut LintContext<'a>,
-) {
-    check_statements(&stylesheet.statements, declared, ctx);
-}
-
+/// Recursively checks all `var(...)` calls across declarations in the stylesheet.
 fn check_statements<'a>(
-    statements: &[Statement<'a>],
-    declared: &HashSet<String>,
+    statements: &'a [Statement<'a>],
+    declared: &HashSet<&'a str>,
     ctx: &mut LintContext<'a>,
 ) {
     let source = ctx.source;
@@ -127,10 +136,10 @@ fn check_statements<'a>(
                     if first.kind == ValueTokenKind::CloseParen || !first.raw.starts_with("--") {
                         continue;
                     }
-                    if tokens
-                        .get(index + 2)
-                        .is_some_and(|next| next.kind == ValueTokenKind::Comma)
-                    {
+                    if tokens.get(index + 2).is_some_and(|next| {
+                        next.kind == ValueTokenKind::Comma
+                            || (next.kind == ValueTokenKind::Other && matches!(next.raw, "/" | ":"))
+                    }) {
                         continue;
                     }
                     if declared.contains(first.raw) {
@@ -162,12 +171,12 @@ fn check_statements<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tester::{Tester, reject};
+    use crate::tester::{Tester, reject, reject_warnings};
     use serde_json::json;
 
     #[test]
     fn default_config() {
-        let pass = vec![
+        let pass = [
             "a { --foo: #f00; color: var(--foo); }",
             "a { --foo: #f00; border: solid var(--foo); }",
             "a { color: var(--foo, #f00); }",
@@ -176,8 +185,7 @@ mod tests {
             "@property --foo, --bar { syntax: \"<color>\"; inherits: false; initial-value: #f00; }\na { color: var(--bar); }",
             "a { color: var(); }",
         ];
-
-        let fail = vec![
+        let fail = [
             reject(
                 "a { color: var(--foo); }",
                 None,
@@ -197,7 +205,27 @@ mod tests {
                 (1, 27, 1, 32),
             ),
         ];
+        Tester::new("no-unknown-custom-properties", json!(true), pass, fail).test();
+    }
 
-        Tester::new("no-unknown-custom-properties", json!(true), &pass, &fail).test();
+    #[test]
+    fn order_independence_comments_and_case_insensitivity() {
+        Tester::new(
+            "no-unknown-custom-properties",
+            json!(true),
+            [
+                "a { color: VAR(--late); } :root { --late: green; }",
+                "@PROPERTY /* c */ --foo /* c */, --bar { syntax: \"*\"; inherits: false; }\na { color: var(/* c */ --foo); }",
+            ],
+            [reject_warnings(
+                "a { margin: VAR(--missing-a) var(--missing-b); }",
+                None,
+                vec![
+                    (rejected_message("--missing-a"), (1, 17, 1, 28)),
+                    (rejected_message("--missing-b"), (1, 34, 1, 45)),
+                ],
+            )],
+        )
+        .test();
     }
 }

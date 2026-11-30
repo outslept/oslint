@@ -64,6 +64,7 @@ impl MediaFeatureNameUnitAllowedList {
             }
             entries.push((OptionMatcher::parse(key), units));
         }
+        entries.sort_by_key(|(matcher, _)| matches!(matcher, OptionMatcher::Regex(_)));
         Some(Self { entries })
     }
 }
