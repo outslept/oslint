@@ -12,14 +12,18 @@
 //!    ampersands (`\.foo\&bar`), and non-standard preprocessor interpolations (`#{...}`, `@{...}`)
 //!    are ignored.
 
-use crate::{
-    context::{AstParent, LintContext},
-    rules::Rule,
-    utils::{OptionMatcher, at_rule_prelude_span, options_matches, parse_option_matchers},
-};
 use oxc_css_parser::{
     Span,
     ast::{AtRule, QualifiedRule},
+};
+
+use crate::{
+    context::{AstParent, LintContext},
+    rules::Rule,
+    utils::{
+        OptionMatcher, at_rule_prelude_span, options_matches, parse_option_matchers, skip_comment,
+        skip_escape, skip_line_comment_bounded, skip_quoted,
+    },
 };
 
 crate::define_stx_lint! {
@@ -80,43 +84,17 @@ impl NestingSelectorNoMissingScopingRoot {
         if has_non_standard_interpolation(raw) {
             return;
         }
-
         let bytes = raw.as_bytes();
         let len = bytes.len();
         let mut i = 0usize;
         let mut paren_depth = 0usize;
-
         while i < len {
             match bytes[i] {
-                b'\\' => {
-                    i = skip_escape(raw, i);
-                }
-                b'"' | b'\'' => {
-                    let quote = bytes[i];
-                    i += 1;
-                    while i < len {
-                        if bytes[i] == b'\\' {
-                            i = skip_escape(raw, i);
-                        } else if bytes[i] == quote {
-                            i += 1;
-                            break;
-                        } else {
-                            i += 1;
-                        }
-                    }
-                }
-                b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                    i += 2;
-                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        i += 1;
-                    }
-                    i = (i + 2).min(len);
-                }
+                b'\\' => i = skip_escape(raw, i),
+                b'"' | b'\'' => i = skip_quoted(bytes, i),
+                b'/' if i + 1 < len && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
                 b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                    i += 2;
-                    while i < len && bytes[i] != b'\n' {
-                        i += 1;
-                    }
+                    i = skip_line_comment_bounded(bytes, i, len);
                 }
                 b'(' => {
                     paren_depth += 1;
@@ -140,26 +118,10 @@ impl NestingSelectorNoMissingScopingRoot {
                     }
                     i += 1;
                 }
-                _ => {
-                    i += 1;
-                }
+                _ => i += 1,
             }
         }
     }
-}
-
-/// Advances past a backslash escape sequence in `s` starting at `backslash_idx`.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
 }
 
 /// Returns `true` if `s` contains SCSS (`#{`), Less (`@{`), or CSS-in-JS (`${`) interpolation.

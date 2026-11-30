@@ -30,8 +30,9 @@ use crate::{
     context::LintContext,
     rules::Rule,
     utils::{
-        LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, OptionMatcher, ident_name, in_set_ignore_case,
-        is_standard_syntax_rule, options_matches, parse_option_matchers,
+        LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, OptionMatcher, blank_trailing_selector_commas,
+        ident_name, in_set_ignore_case, is_standard_syntax_rule, options_matches,
+        parse_option_matchers, resolve_nested_rule_selectors,
     },
 };
 
@@ -157,27 +158,6 @@ impl NoDescendingSpecificity {
         }
     }
 
-    /// Resolves each selector in `rule` against `parent_selectors` according to CSS Nesting
-    /// (`@csstools/selector-resolve-nested`).
-    fn resolve_rule_selectors(
-        rule: &QualifiedRule<'_>,
-        parent_selectors: Option<&[String]>,
-        source: &str,
-    ) -> Vec<String> {
-        let parent_expr = parent_selectors.and_then(format_parent_selector_expr);
-        rule.selector
-            .selectors
-            .iter()
-            .map(|sel| {
-                let raw = source[sel.span.start as usize..sel.span.end as usize].trim();
-                match &parent_expr {
-                    None => raw.to_string(),
-                    Some(parent) => resolve_single_nested_selector(raw, parent),
-                }
-            })
-            .collect()
-    }
-
     /// Checks a single `QualifiedRule` and records its selectors in `seen`.
     fn check_rule<'a>(
         &self,
@@ -257,7 +237,8 @@ impl NoDescendingSpecificity {
                     if !is_standard_syntax_rule(ctx.source, rule) {
                         continue;
                     }
-                    let resolved = Self::resolve_rule_selectors(rule, parent_selectors, ctx.source);
+                    let resolved =
+                        resolve_nested_rule_selectors(rule, parent_selectors, ctx.source);
                     self.check_rule(rule, &resolved, seen, ctx);
                     if !rule.block.statements.is_empty() {
                         self.check_statements(&rule.block.statements, seen, Some(&resolved), ctx);
@@ -279,196 +260,11 @@ impl NoDescendingSpecificity {
     }
 }
 
-/// Formats the parent selector expression for CSS Nesting substitution:
-/// wraps in `:is(...)` if there are multiple parent selectors or if the single parent
-/// selector is a complex selector (contains a top-level combinator).
-fn format_parent_selector_expr(parents: &[String]) -> Option<String> {
-    if parents.is_empty() {
-        return None;
-    }
-    if parents.len() > 1 {
-        return Some(format!(":is({})", parents.join(", ")));
-    }
-    let only = &parents[0];
-    if is_complex_selector(only) {
-        Some(format!(":is({only})"))
-    } else {
-        Some(only.clone())
-    }
-}
-
-/// Returns `true` if `selector` parses as a complex selector containing at least one combinator.
-fn is_complex_selector(selector: &str) -> bool {
-    let allocator = Allocator::default();
-    if let Ok(list) = ParserBuilder::new(&allocator, selector)
-        .build()
-        .parse::<SelectorList>()
-    {
-        list.selectors.len() != 1 || list.selectors[0].children.len() > 1
-    } else {
-        true
-    }
-}
-
-/// Resolves a single child selector `raw` against `parent_expr` by replacing unescaped `&`
-/// occurrences outside strings and comments, or prepending `{parent_expr} ` if `&` is absent.
-fn resolve_single_nested_selector(raw: &str, parent_expr: &str) -> String {
-    let bytes = raw.as_bytes();
-    let len = bytes.len();
-    let mut i = 0usize;
-    let mut last_copy = 0usize;
-    let mut out = String::new();
-    let mut found_amp = false;
-    while i < len {
-        match bytes[i] {
-            b'\\' => {
-                i = skip_escape(raw, i);
-            }
-            b'"' | b'\'' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(raw, i);
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-            }
-            b'&' => {
-                found_amp = true;
-                out.push_str(&raw[last_copy..i]);
-                out.push_str(parent_expr);
-                i += 1;
-                last_copy = i;
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-    if found_amp {
-        out.push_str(&raw[last_copy..]);
-        out
-    } else {
-        format!("{parent_expr} {raw}")
-    }
-}
-
-/// Advances past a backslash escape sequence in `s` starting at `backslash_idx`.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
-
-/// Replaces trailing selector commas immediately preceding `{` (with only whitespace or comments
-/// in between) with spaces of the same byte length so `oxc_css_parser` can parse rules like
-/// `b a, { color: red; }` while preserving all byte offsets.
-fn blank_trailing_selector_commas(source: &str) -> Option<String> {
-    let bytes = source.as_bytes();
-    let len = bytes.len();
-    let mut commas_to_blank = Vec::new();
-    let mut i = 0usize;
-    while i < len {
-        match bytes[i] {
-            b'\\' => {
-                i = skip_escape(source, i);
-            }
-            b'"' | b'\'' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(source, i);
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b',' => {
-                let comma_idx = i;
-                let mut j = i + 1;
-                loop {
-                    while j < len && bytes[j].is_ascii_whitespace() {
-                        j += 1;
-                    }
-                    if j + 1 < len && bytes[j] == b'/' && bytes[j + 1] == b'*' {
-                        j += 2;
-                        while j + 1 < len && !(bytes[j] == b'*' && bytes[j + 1] == b'/') {
-                            j += 1;
-                        }
-                        j = (j + 2).min(len);
-                    } else if j + 1 < len && bytes[j] == b'/' && bytes[j + 1] == b'/' {
-                        j += 2;
-                        while j < len && bytes[j] != b'\n' {
-                            j += 1;
-                        }
-                    } else {
-                        break;
-                    }
-                }
-                if j < len && bytes[j] == b'{' {
-                    commas_to_blank.push(comma_idx);
-                }
-                i += 1;
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-    if commas_to_blank.is_empty() {
-        return None;
-    }
-    let mut out = String::with_capacity(len);
-    let mut last = 0usize;
-    for idx in commas_to_blank {
-        out.push_str(&source[last..idx]);
-        out.push(' ');
-        last = idx + 1;
-    }
-    out.push_str(&source[last..]);
-    Some(out)
-}
-
 impl Rule for NoDescendingSpecificity {
     fn name(&self) -> &'static str {
         Self::NAME
     }
+
     fn check_stylesheet<'a>(&self, stylesheet: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
         if let Some(sanitized) = blank_trailing_selector_commas(ctx.source) {
             let allocator = Allocator::default();

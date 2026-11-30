@@ -11,9 +11,10 @@ use crate::{
     rules::Rule,
     utils::{
         COLOR_PROPERTIES, FONT_FAMILY_KEYWORDS, NAMED_COLORS_KEYWORDS, OptionMatcher,
-        SYSTEM_COLORS_KEYWORDS, UNITS, ValueToken, ValueTokenKind, decl_value_span, function_ident,
-        ident_name, in_set_ignore_case, is_custom_property, is_math_function,
-        is_standard_syntax_value, options_matches, parse_primary_option_matchers,
+        SYSTEM_COLORS_KEYWORDS, UNITS, ValueToken, ValueTokenKind, contains_ascii_case_insensitive,
+        decl_value_span, find_matching_paren_escaped, function_ident, ident_name,
+        in_set_ignore_case, is_custom_property, is_math_function, is_standard_syntax_value,
+        options_matches, parse_property_matcher_entries, skip_comment, skip_escape, skip_quoted,
         syntax::is_valid_hex, tokenize_value,
     },
 };
@@ -45,17 +46,9 @@ impl DeclarationPropertyValueNoUnknown {
     #[must_use]
     pub fn from_config(secondary: Option<&Map<String, Value>>) -> Self {
         let ignore_properties = secondary
-            .and_then(|options| options.get("ignoreProperties"))
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-            .map(|(name, values)| {
-                (
-                    OptionMatcher::parse(name),
-                    parse_primary_option_matchers(values),
-                )
-            })
-            .collect();
+            .and_then(|s| s.get("ignoreProperties"))
+            .and_then(parse_property_matcher_entries)
+            .unwrap_or_default();
         Self { ignore_properties }
     }
 
@@ -77,7 +70,6 @@ pub fn rejected_message(
     syntax: Option<&str>,
 ) -> String {
     use std::fmt::Write as _;
-
     let mut message = format!("Unexpected unknown value \"{value}\" for property \"{property}\"");
     if let Some(syntax) = syntax {
         let _ = write!(message, ", registered as \"{syntax}\"");
@@ -628,48 +620,6 @@ fn font_or_edge_mismatch(prop: &str, tokens: &[ValueToken<'_>]) -> Option<Span> 
     }
 }
 
-/// Advances past a backslash escape sequence starting at `backslash_idx`.
-#[inline]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    let next = backslash_idx + 1;
-    if next >= s.len() {
-        return s.len();
-    }
-    match s[next..].chars().next() {
-        Some(ch) => next + ch.len_utf8(),
-        None => s.len(),
-    }
-}
-
-/// Advances past a quoted string starting at `quote_idx`.
-#[inline]
-fn skip_quoted(s: &str, quote_idx: usize) -> usize {
-    let bytes = s.as_bytes();
-    let quote = bytes[quote_idx];
-    let mut i = quote_idx + 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i = skip_escape(s, i),
-            b if b == quote => return i + 1,
-            _ => i += 1,
-        }
-    }
-    bytes.len()
-}
-
-/// Advances past a `/* ... */` block comment starting at `start_idx`.
-#[inline]
-fn skip_block_comment(bytes: &[u8], start_idx: usize) -> usize {
-    let mut i = start_idx + 2;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-            return i + 2;
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
 /// Returns `true` if `value` has balanced parentheses outside strings and comments.
 fn has_balanced_parens(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -678,9 +628,9 @@ fn has_balanced_parens(value: &str) -> bool {
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => i = skip_escape(value, i),
-            b'"' | b'\'' => i = skip_quoted(value, i),
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
             b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(bytes, i);
+                i = skip_comment(bytes, i);
             }
             b'(' => {
                 depth += 1;
@@ -707,13 +657,12 @@ fn is_descriptor_declaration(source: &str, decl_start: u32) -> bool {
     let mut block_stack: Vec<usize> = Vec::new();
     let mut last_stmt_end = 0usize;
     let mut i = 0usize;
-
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => i = skip_escape(source, i).min(bytes.len()),
-            b'"' | b'\'' => i = skip_quoted(source, i).min(bytes.len()),
+            b'"' | b'\'' => i = skip_quoted(bytes, i).min(bytes.len()),
             b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(bytes, i).min(bytes.len());
+                i = skip_comment(bytes, i).min(bytes.len());
             }
             b'{' => {
                 block_stack.push(last_stmt_end);
@@ -732,7 +681,6 @@ fn is_descriptor_declaration(source: &str, decl_start: u32) -> bool {
             _ => i += 1,
         }
     }
-
     let Some(&header_start) = block_stack.last() else {
         return false;
     };
@@ -951,7 +899,6 @@ fn matches_registered_syntax(reg: &RegisteredProperty, value: &str) -> bool {
     if tokens.is_empty() {
         return false;
     }
-
     reg.alternatives.iter().any(|term| match term.multiplier {
         None => matches_syntax_term_kind(&term.kind, trimmed, &tokens),
         Some('+') => tokens
@@ -976,11 +923,9 @@ fn collect_stylesheet_custom_properties(source: &str) -> StylesheetCustomPropert
     let mut typed: HashMap<String, RegisteredProperty> = HashMap::new();
     let mut initial_values: HashMap<String, String> = HashMap::new();
     let mut declared_values: HashMap<String, Vec<String>> = HashMap::new();
-
     let bytes = source.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
-
     // 1. Scan `@property` blocks and regular blocks for custom property declarations.
     let mut in_property_at_rule: Option<Vec<String>> = None;
     let mut property_syntax: Option<(String, Vec<SyntaxTerm>)> = None;
@@ -988,13 +933,12 @@ fn collect_stylesheet_custom_properties(source: &str) -> StylesheetCustomPropert
     let mut block_depth = 0usize;
     let mut property_block_depth = 0usize;
     let mut stmt_start = 0usize;
-
     while i < len {
         match bytes[i] {
             b'\\' => i = skip_escape(source, i),
-            b'"' | b'\'' => i = skip_quoted(source, i),
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
             b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(bytes, i);
+                i = skip_comment(bytes, i);
             }
             b'{' => {
                 let header = source[stmt_start..i].trim();
@@ -1081,11 +1025,9 @@ fn collect_stylesheet_custom_properties(source: &str) -> StylesheetCustomPropert
             _ => i += 1,
         }
     }
-
     // Merge initial_values before declared_values in source order, then filter & reverse.
     let mut all_names: HashSet<String> = declared_values.keys().cloned().collect();
     all_names.extend(initial_values.keys().cloned());
-
     let mut substitutable: HashMap<String, Vec<String>> = HashMap::new();
     for name in all_names {
         let mut vals = Vec::new();
@@ -1107,7 +1049,6 @@ fn collect_stylesheet_custom_properties(source: &str) -> StylesheetCustomPropert
             substitutable.insert(name, vals);
         }
     }
-
     let mut represented_syntaxes: HashMap<String, String> = HashMap::new();
     for (name, reg) in &typed {
         if substitutable.get(name).is_some_and(|v| !v.is_empty()) {
@@ -1119,7 +1060,6 @@ fn collect_stylesheet_custom_properties(source: &str) -> StylesheetCustomPropert
             represented_syntaxes.insert(name.clone(), reg.syntax.clone());
         }
     }
-
     StylesheetCustomProperties {
         typed,
         substitutable,
@@ -1144,7 +1084,6 @@ fn process_statement(
     if let Some(stripped) = val.strip_suffix("!important") {
         val = stripped.trim();
     }
-
     if in_property_rule {
         if prop.eq_ignore_ascii_case("syntax") {
             if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
@@ -1186,13 +1125,12 @@ fn find_var_calls(value: &str) -> Vec<(usize, usize, String)> {
     let len = bytes.len();
     let mut calls = Vec::new();
     let mut i = 0;
-
     while i < len {
         match bytes[i] {
             b'\\' => i = skip_escape(value, i),
-            b'"' | b'\'' => i = skip_quoted(value, i),
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
             b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(bytes, i);
+                i = skip_comment(bytes, i);
             }
             b if b.is_ascii_alphabetic() || b == b'_' || b == b'-' => {
                 let start = i;
@@ -1203,37 +1141,20 @@ fn find_var_calls(value: &str) -> Vec<(usize, usize, String)> {
                 }
                 if i < len && bytes[i] == b'(' && value[start..i].eq_ignore_ascii_case("var") {
                     let open_paren = i;
-                    let mut depth = 1usize;
-                    i += 1;
-                    while i < len && depth > 0 {
-                        match bytes[i] {
-                            b'\\' => i = skip_escape(value, i),
-                            b'"' | b'\'' => i = skip_quoted(value, i),
-                            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                                i = skip_block_comment(bytes, i);
-                            }
-                            b'(' => {
-                                depth += 1;
-                                i += 1;
-                            }
-                            b')' => {
-                                depth -= 1;
-                                i += 1;
-                            }
-                            _ => i += 1,
-                        }
-                    }
-                    if depth == 0 {
-                        let inner = &value[open_paren + 1..i - 1];
+                    let close_paren = find_matching_paren_escaped(value, open_paren);
+                    if close_paren < len {
+                        let inner = &value[open_paren + 1..close_paren];
                         let first_arg = inner.split(',').next().unwrap_or("").trim();
-                        calls.push((start, i, first_arg.to_string()));
+                        calls.push((start, close_paren + 1, first_arg.to_string()));
+                        i = close_paren + 1;
+                    } else {
+                        i = len;
                     }
                 }
             }
             _ => i += 1,
         }
     }
-
     calls
 }
 
@@ -1310,7 +1231,6 @@ fn find_enclosing_function_range(
     );
     let mut stack: Vec<usize> = Vec::new();
     let mut outermost: Option<(usize, usize)> = None;
-
     for token in &tokens {
         match token.kind {
             ValueTokenKind::Function => {
@@ -1348,13 +1268,11 @@ fn find_string_mismatch(
         }
         return Some((0, value.len()));
     }
-
     let span = Span {
         start: 0,
         end: value.len() as u32,
     };
     let tokens = tokenize_value(value, span);
-
     // Check function-level mismatches (`calc(2 * 2)` on length, `rgb(1px 0 0)` on color).
     let color = COLOR_PROPERTIES.contains(&prop_lower);
     let length = known_length_property(prop_lower, "", &[]).is_some();
@@ -1403,21 +1321,17 @@ fn find_string_mismatch(
             i += 1;
         }
     }
-
     if let Some(m) = font_or_edge_mismatch(prop_lower, &tokens) {
         return Some((m.start as usize, m.end as usize));
     }
-
     if known_value(prop_lower, value, &tokens) != Some(false) {
         return None;
     }
-
     if let Some(bad) = tokens.iter().find(|token| {
         known_length_property(prop_lower, token.raw, std::slice::from_ref(token)) == Some(false)
     }) {
         return Some((bad.span.start as usize, bad.span.end as usize));
     }
-
     Some((0, value.len()))
 }
 
@@ -1543,13 +1457,6 @@ fn check_var_substitutions<'a>(
     first_mismatch
 }
 
-/// Returns `true` if `s` contains `needle` (ASCII case-insensitive).
-fn contains_ascii_case_insensitive(s: &str, needle: &[u8]) -> bool {
-    s.as_bytes()
-        .windows(needle.len())
-        .any(|w| w.eq_ignore_ascii_case(needle))
-}
-
 impl Rule for DeclarationPropertyValueNoUnknown {
     fn name(&self) -> &'static str {
         Self::NAME
@@ -1579,11 +1486,11 @@ impl Rule for DeclarationPropertyValueNoUnknown {
                         continue;
                     }
                     b'"' | b'\'' => {
-                        i = skip_quoted(src, i);
+                        i = skip_quoted(bytes, i);
                         continue;
                     }
                     b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                        i = skip_block_comment(bytes, i);
+                        i = skip_comment(bytes, i);
                         continue;
                     }
                     b'{' | b'}' | b';' => true,

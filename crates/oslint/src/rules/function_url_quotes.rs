@@ -16,13 +16,19 @@
 //!    - Quoted URLs in `"never"` mode whose contents cannot be tokenized as a
 //!      single valid unquoted `<url-token>` (e.g., unescaped spaces, quotes, or
 //!      parentheses, via `requiresQuotes`).
+
+use oxc_css_parser::{Span, ast::Stylesheet};
+
 use crate::{
     context::LintContext,
     fix::Fix,
     rules::Rule,
-    utils::{OptionMatcher, options_matches, parse_option_matchers},
+    utils::{
+        OptionMatcher, contains_ascii_case_insensitive, options_matches, parse_option_matchers,
+        skip_comment, skip_escape, skip_line_comment_bounded, skip_quoted,
+    },
 };
-use oxc_css_parser::{Span, ast::Stylesheet};
+
 crate::define_stx_lint! {
     /// Require or disallow quotes for urls.
     ///
@@ -41,6 +47,7 @@ crate::define_stx_lint! {
         pub except_empty: bool,
     }
 }
+
 /// Primary configuration mode for `function-url-quotes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UrlQuoteMode {
@@ -50,18 +57,21 @@ pub enum UrlQuoteMode {
     /// Never allow quotes around `url(...)` arguments unless syntactically required.
     Never,
 }
+
 /// Formats the diagnostic message when quotes are expected around a function argument.
 #[inline]
 #[must_use]
 fn expected_message(func_name: &str) -> String {
     format!("Expected quotes around \"{func_name}\" function argument")
 }
+
 /// Formats the diagnostic message when quotes are rejected around a function argument.
 #[inline]
 #[must_use]
 fn rejected_message(func_name: &str) -> String {
     format!("Expected no quotes around \"{func_name}\" function argument")
 }
+
 impl FunctionUrlQuotes {
     /// Constructs the rule from primary (`"always"` | `"never"`) and optional
     /// secondary (`except: ["empty"]`) configuration.
@@ -78,12 +88,12 @@ impl FunctionUrlQuotes {
         let except_empty = options_matches(&except_matchers, "empty");
         Self { mode, except_empty }
     }
+
     /// Scans a block or stylesheet slice for at-rule preludes and standard declarations.
     fn scan_block<'a>(&self, s: &'a str, base: u32, ctx: &mut LintContext<'a>) {
         let bytes = s.as_bytes();
         let len = bytes.len();
         let mut i = 0;
-
         while i < len {
             while i < len && (bytes[i].is_ascii_whitespace() || bytes[i] == b';') {
                 i += 1;
@@ -92,56 +102,23 @@ impl FunctionUrlQuotes {
                 break;
             }
             if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
+                i = skip_comment(bytes, i);
                 continue;
             }
             if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
+                i = skip_line_comment_bounded(bytes, i, len);
                 continue;
             }
-
             let stmt_start = i;
             let mut paren_depth = 0usize;
             let mut terminator = None;
-
             while i < len {
                 match bytes[i] {
-                    b'\\' => {
-                        i = skip_escape(s, i);
-                    }
-                    b'"' | b'\'' => {
-                        let quote = bytes[i];
-                        i += 1;
-                        while i < len {
-                            if bytes[i] == b'\\' {
-                                i = skip_escape(s, i);
-                            } else if bytes[i] == quote {
-                                i += 1;
-                                break;
-                            } else {
-                                i += 1;
-                            }
-                        }
-                    }
-                    b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                        i += 2;
-                        while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                            i += 1;
-                        }
-                        i = (i + 2).min(len);
-                    }
+                    b'\\' => i = skip_escape(s, i),
+                    b'"' | b'\'' => i = skip_quoted(bytes, i),
+                    b'/' if i + 1 < len && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
                     b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                        i += 2;
-                        while i < len && bytes[i] != b'\n' {
-                            i += 1;
-                        }
+                        i = skip_line_comment_bounded(bytes, i, len);
                     }
                     b'(' => {
                         paren_depth += 1;
@@ -155,15 +132,11 @@ impl FunctionUrlQuotes {
                         terminator = Some(bytes[i]);
                         break;
                     }
-                    _ => {
-                        i += 1;
-                    }
+                    _ => i += 1,
                 }
             }
-
             let head = &s[stmt_start..i];
             let head_base = base + stmt_start as u32;
-
             if head.starts_with('@') {
                 if let Some((offset, params)) = at_rule_params_slice(head)
                     && contains_ascii_case_insensitive(params, b"url(")
@@ -176,7 +149,6 @@ impl FunctionUrlQuotes {
             {
                 self.check_source(val, head_base + offset as u32, ctx);
             }
-
             if terminator == Some(b'{') {
                 let block_open = i;
                 i += 1;
@@ -184,35 +156,11 @@ impl FunctionUrlQuotes {
                 let mut brace_depth = 1usize;
                 while i < len {
                     match bytes[i] {
-                        b'\\' => {
-                            i = skip_escape(s, i);
-                        }
-                        b'"' | b'\'' => {
-                            let quote = bytes[i];
-                            i += 1;
-                            while i < len {
-                                if bytes[i] == b'\\' {
-                                    i = skip_escape(s, i);
-                                } else if bytes[i] == quote {
-                                    i += 1;
-                                    break;
-                                } else {
-                                    i += 1;
-                                }
-                            }
-                        }
-                        b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                            i += 2;
-                            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                                i += 1;
-                            }
-                            i = (i + 2).min(len);
-                        }
+                        b'\\' => i = skip_escape(s, i),
+                        b'"' | b'\'' => i = skip_quoted(bytes, i),
+                        b'/' if i + 1 < len && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
                         b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                            i += 2;
-                            while i < len && bytes[i] != b'\n' {
-                                i += 1;
-                            }
+                            i = skip_line_comment_bounded(bytes, i, len);
                         }
                         b'{' => {
                             brace_depth += 1;
@@ -230,9 +178,7 @@ impl FunctionUrlQuotes {
                             }
                             i += 1;
                         }
-                        _ => {
-                            i += 1;
-                        }
+                        _ => i += 1,
                     }
                 }
             } else if terminator == Some(b';') {
@@ -240,6 +186,7 @@ impl FunctionUrlQuotes {
             }
         }
     }
+
     /// Scans `source` (starting at byte offset `base` in the document) for `url(...)`
     /// calls and reports any quote violations.
     fn check_source<'a>(&self, source: &'a str, base: u32, ctx: &mut LintContext<'a>) {
@@ -330,16 +277,19 @@ impl FunctionUrlQuotes {
         }
     }
 }
+
 impl Rule for FunctionUrlQuotes {
     fn name(&self) -> &'static str {
         Self::NAME
     }
+
     fn check_stylesheet<'a>(&self, _ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
         if contains_ascii_case_insensitive(ctx.source, b"url(") {
             self.scan_block(ctx.source, 0, ctx);
         }
     }
 }
+
 /// Byte offsets of a `url(...)` call within a scanned slice.
 #[derive(Debug, Clone, Copy)]
 struct UrlCall {
@@ -350,6 +300,7 @@ struct UrlCall {
     /// Byte index of the matching `)`.
     arg_end: usize,
 }
+
 /// Finds all `url(...)` calls (matched case-insensitively) in `s`, skipping
 /// comments and string literals outside `url(...)`.
 #[must_use]
@@ -360,35 +311,11 @@ fn find_url_calls(s: &str) -> Vec<UrlCall> {
     let mut calls = Vec::new();
     while i < len {
         match bytes[i] {
-            b'\\' => {
-                i = skip_escape(s, i);
-            }
-            b'"' | b'\'' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(s, i);
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-            }
+            b'\\' => i = skip_escape(s, i),
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
             b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
+                i = skip_line_comment_bounded(bytes, i, len);
             }
             b if is_ident_char(b) => {
                 let ident_start = i;
@@ -414,23 +341,8 @@ fn find_url_calls(s: &str) -> Vec<UrlCall> {
                     let mut depth = 1usize;
                     while j < len {
                         match bytes[j] {
-                            b'\\' => {
-                                j = skip_escape(s, j);
-                            }
-                            b'"' | b'\'' => {
-                                let quote = bytes[j];
-                                j += 1;
-                                while j < len {
-                                    if bytes[j] == b'\\' {
-                                        j = skip_escape(s, j);
-                                    } else if bytes[j] == quote {
-                                        j += 1;
-                                        break;
-                                    } else {
-                                        j += 1;
-                                    }
-                                }
-                            }
+                            b'\\' => j = skip_escape(s, j),
+                            b'"' | b'\'' => j = skip_quoted(bytes, j),
                             b'(' => {
                                 depth += 1;
                                 j += 1;
@@ -448,42 +360,26 @@ fn find_url_calls(s: &str) -> Vec<UrlCall> {
                                 }
                                 j += 1;
                             }
-                            _ => {
-                                j += 1;
-                            }
+                            _ => j += 1,
                         }
                     }
                     i = j;
                 }
             }
-            _ => {
-                i += 1;
-            }
+            _ => i += 1,
         }
     }
     calls
 }
+
 /// Returns `true` if `trimmed` (starting with `'` or `"`) is a single closed
 /// string literal with no extra tokens after its closing quote.
 #[must_use]
 fn is_single_string_literal(trimmed: &str) -> bool {
     let bytes = trimmed.as_bytes();
-    if bytes.len() < 2 {
-        return false;
-    }
-    let quote = bytes[0];
-    let mut i = 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i = skip_escape(trimmed, i);
-        } else if bytes[i] == quote {
-            return i == bytes.len() - 1;
-        } else {
-            i += 1;
-        }
-    }
-    false
+    bytes.len() >= 2 && skip_quoted(bytes, 0) == bytes.len() && bytes[bytes.len() - 1] == bytes[0]
 }
+
 /// Returns `true` if `s` contains any unescaped ASCII whitespace character,
 /// matching Stylelint's `/(?:^|[^\\])\s/`.
 #[must_use]
@@ -501,6 +397,7 @@ fn has_unescaped_whitespace(s: &str) -> bool {
     }
     false
 }
+
 /// Returns `true` if `s` contains preprocessor or template interpolation
 /// (`#{...}`, `@{...}`, `${...}`, `$(...)`).
 #[inline]
@@ -508,6 +405,7 @@ fn has_unescaped_whitespace(s: &str) -> bool {
 fn has_interpolation(s: &str) -> bool {
     s.contains("#{") || s.contains("@{") || s.contains("${") || s.contains("$(")
 }
+
 /// Returns `true` if an unquoted URL argument starts with a Sass variable (`$`),
 /// Less variable (`@`), or CSS `var(` function.
 #[inline]
@@ -517,6 +415,7 @@ fn is_non_standard_unquoted_url(trimmed: &str) -> bool {
         || trimmed.starts_with('@')
         || (trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("var("))
 }
+
 /// Determines whether a quoted URL requires quotes to remain valid CSS when
 /// tokenized as `url(<content>)` according to CSS Syntax Level 3 (§ 4.3.4).
 #[must_use]
@@ -577,6 +476,7 @@ fn requires_quotes(quoted_url: &str) -> bool {
     }
     false
 }
+
 /// Extracts the prelude/params slice and its starting byte offset from a raw at-rule.
 #[must_use]
 fn at_rule_params_slice(raw: &str) -> Option<(usize, &str)> {
@@ -599,35 +499,11 @@ fn at_rule_params_slice(raw: &str) -> Option<(usize, &str)> {
     let mut paren_depth = 0usize;
     while i < len {
         match bytes[i] {
-            b'\\' => {
-                i = skip_escape(raw, i);
-            }
-            b'"' | b'\'' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < len {
-                    if bytes[i] == b'\\' {
-                        i = skip_escape(raw, i);
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-            }
+            b'\\' => i = skip_escape(raw, i),
+            b'"' | b'\'' => i = skip_quoted(bytes, i),
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
             b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
+                i = skip_line_comment_bounded(bytes, i, len);
             }
             b'(' => {
                 paren_depth += 1;
@@ -637,16 +513,13 @@ fn at_rule_params_slice(raw: &str) -> Option<(usize, &str)> {
                 paren_depth = paren_depth.saturating_sub(1);
                 i += 1;
             }
-            b'{' | b';' if paren_depth == 0 => {
-                break;
-            }
-            _ => {
-                i += 1;
-            }
+            b'{' | b';' if paren_depth == 0 => break,
+            _ => i += 1,
         }
     }
     Some((params_start, &raw[params_start..i]))
 }
+
 /// Extracts the value slice and its starting byte offset from a standard CSS declaration.
 #[must_use]
 fn declaration_value_slice(raw: &str) -> Option<(usize, &str)> {
@@ -660,23 +533,13 @@ fn declaration_value_slice(raw: &str) -> Option<(usize, &str)> {
     let mut colon_idx = None;
     while i < len {
         match bytes[i] {
-            b'\\' => {
-                i = skip_escape(raw, i);
-            }
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(len);
-            }
+            b'\\' => i = skip_escape(raw, i),
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
             b':' => {
                 colon_idx = Some(i);
                 break;
             }
-            _ => {
-                i += 1;
-            }
+            _ => i += 1,
         }
     }
     let colon = colon_idx?;
@@ -688,48 +551,31 @@ fn declaration_value_slice(raw: &str) -> Option<(usize, &str)> {
     let after_colon = raw[val_start..].trim_end().trim_end_matches(';');
     Some((val_start, after_colon))
 }
-#[inline]
-#[must_use]
-fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &[u8]) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle_lower.len())
-        .any(|w| w.eq_ignore_ascii_case(needle_lower))
-}
+
 #[inline]
 #[must_use]
 const fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'$' | b'@') || b >= 0x80
 }
+
 #[inline]
 #[must_use]
 const fn is_css_whitespace_byte(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
 }
+
 #[inline]
 #[must_use]
 const fn is_css_whitespace_char(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')
 }
+
 #[inline]
 #[must_use]
 const fn is_non_printable_byte(b: u8) -> bool {
     b <= 0x08 || b == 0x0b || (b >= 0x0e && b <= 0x1f) || b == 0x7f
 }
-/// Advances past a backslash escape sequence in a UTF-8 string.
-#[inline]
-#[must_use]
-fn skip_escape(s: &str, backslash_idx: usize) -> usize {
-    if backslash_idx + 1 >= s.len() {
-        return s.len();
-    }
-    backslash_idx
-        + 1
-        + s[backslash_idx + 1..]
-            .chars()
-            .next()
-            .map_or(1, char::len_utf8)
-}
+
 #[cfg(test)]
 mod tests {
     use super::{expected_message, rejected_message};
