@@ -41,6 +41,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Cache Cargo release build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: cargo-release-${{ runner.os }}-${{ github.workflow }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-release-${{ runner.os }}-${{ github.workflow }}-
+            cargo-release-${{ runner.os }}-
       - name: Install Valgrind
         shell: bash
         run: |
