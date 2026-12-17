@@ -42,7 +42,7 @@ jobs:
             printf '::error::Expected release tag v%s, got %s\n' "$version" "$GITHUB_REF_NAME"
             exit 1
           fi
-      - run: cargo fmt --check -p oslint-napi
+      - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets --all-features
       - run: cargo test --locked --workspace --all-targets --all-features
 
