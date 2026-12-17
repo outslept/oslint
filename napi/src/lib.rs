@@ -8,7 +8,7 @@ use oslint::{
     diagnostic::StylelintWarning,
     file_kind::syntax_from_name,
     format::{
-        Context, Deprecation, Entry as ReportEntry, Fixable, FixedRule, Formatter,
+        ColorChoice, Context, Deprecation, Entry as ReportEntry, Fixable, FixedRule, Formatter,
         InvalidOptionWarning as ReportInvalidOption, Item, ItemFix, ParseError as ReportParseError,
         RuleMetadata, Severity, Terminal, render,
     },
@@ -291,7 +291,7 @@ fn format_results(
     let rule_metadata = rule_metadata_of(outcomes);
     let process_cwd = std::env::current_dir().unwrap_or_else(|_| cwd.to_path_buf());
     let mut ctx = Context::new(cwd, &process_cwd, Terminal::detect(), &rule_metadata);
-    ctx.color = color;
+    ctx.color = color.map_or(ColorChoice::Auto, ColorChoice::from);
     render(formatter, &entries, &ctx)
 }
 
@@ -1003,7 +1003,10 @@ pub fn format_lint_report(
     let process_cwd = std::env::current_dir().map_err(invalid_arg)?;
     let cwd_path = cwd.as_deref().unwrap_or(&process_cwd);
     let mut ctx = Context::new(cwd_path, &process_cwd, Terminal::detect(), &rule_metadata);
-    ctx.color = return_value.get("color").and_then(Value::as_bool);
+    ctx.color = return_value
+        .get("color")
+        .and_then(Value::as_bool)
+        .map_or(ColorChoice::Auto, ColorChoice::from);
     Ok(render(formatter, &entries, &ctx))
 }
 

@@ -19,15 +19,15 @@ use oslint::{
     diagnostic::{EditInfo, StylelintWarning},
     file_kind::syntax_from_name,
     format::{
-        Context, Entry, Fixable, FixedRule, Formatter, Item, ItemFix, RuleMetadata, Severity,
-        Terminal, color_enabled, render,
+        ColorChoice, Context, Entry, Fixable, FixedRule, Formatter, Item, ItemFix, RuleMetadata,
+        Severity, Terminal, color_enabled, render,
     },
     project::{
         self, ConfigPool, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, ProjectError,
         SourceText, absolute,
     },
     runner::FixMode,
-    utils::text::strip_vt_control_characters,
+    utils::text::strip_terminal_sequences,
 };
 
 /// Process exit codes.
@@ -285,13 +285,13 @@ impl Cli {
         self.validate || !self.no_validate
     }
 
-    fn color_flag(&self) -> Option<bool> {
+    fn color_flag(&self) -> ColorChoice {
         if self.color {
-            Some(true)
+            ColorChoice::Always
         } else if self.no_color {
-            Some(false)
+            ColorChoice::Never
         } else {
-            None
+            ColorChoice::Auto
         }
     }
 
@@ -459,7 +459,7 @@ fn format_report(
     cwd: &Path,
     reports: &[FileReport],
     formatter: Formatter,
-    color: Option<bool>,
+    color: ColorChoice,
     terminal: &Terminal,
 ) -> String {
     let entries: Vec<Entry<'_>> = reports
@@ -712,7 +712,7 @@ fn write_output_file(path: &Path, report: &str) -> CliResult<()> {
     {
         fs::create_dir_all(parent).map_err(|error| CliError::io(parent, error))?;
     }
-    fs::write(path, strip_vt_control_characters(report).as_bytes())
+    fs::write(path, strip_terminal_sequences(report).as_bytes())
         .map_err(|error| CliError::io(path, error))
 }
 
@@ -851,9 +851,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cli, FileReport, FixMode, Fixable, Formatter, LoadedConfig, Path, StylelintWarning,
-        checked_formatter, format_report, fs, lint_source, max_warnings_exceeded_text,
-        write_output_file,
+        Cli, ColorChoice, FileReport, FixMode, Fixable, Formatter, LoadedConfig, Path,
+        StylelintWarning, checked_formatter, format_report, fs, lint_source,
+        max_warnings_exceeded_text, write_output_file,
     };
     use clap::Parser;
     use oslint::{LintPatch, format::Terminal};
@@ -983,7 +983,13 @@ mod tests {
         let cli = Cli::try_parse_from(["oslint"]).unwrap();
         let (report, _) = lint_source("a { color: #ffffff; }", None, &config, &cli);
         let cwd = std::env::current_dir().unwrap();
-        let text = format_report(&cwd, &[report], Formatter::Json, Some(false), &terminal());
+        let text = format_report(
+            &cwd,
+            &[report],
+            Formatter::Json,
+            ColorChoice::Never,
+            &terminal(),
+        );
         let parsed: Value = serde_json::from_str(&text).unwrap();
         let warnings = parsed[0]["warnings"].as_array().unwrap();
         let url_of = |rule: &str| {
@@ -1024,7 +1030,7 @@ mod tests {
             &cwd,
             &[report],
             Formatter::Verbose,
-            Some(false),
+            ColorChoice::Never,
             &terminal(),
         );
         assert!(
@@ -1064,7 +1070,7 @@ mod tests {
                 &cwd,
                 reports,
                 checked_formatter(&cli).unwrap(),
-                Some(false),
+                ColorChoice::Never,
                 &terminal(),
             )
         };
@@ -1106,7 +1112,7 @@ mod tests {
             ..FileReport::default()
         }];
         let report_as =
-            |formatter| format_report(&cwd, &reports, formatter, Some(false), &terminal());
+            |formatter| format_report(&cwd, &reports, formatter, ColorChoice::Never, &terminal());
         assert_eq!(report_as(Formatter::String), "");
         assert_eq!(
             report_as(Formatter::Verbose),
@@ -1167,7 +1173,7 @@ mod tests {
             cwd,
             &[report],
             checked_formatter(&cli).unwrap(),
-            Some(false),
+            ColorChoice::Never,
             &terminal(),
         );
         // `JSON.stringify` output: no trailing newline, no `ignored`/`autofixed` unless true.
@@ -1193,7 +1199,7 @@ mod tests {
             cwd,
             &[report],
             checked_formatter(&cli).unwrap(),
-            Some(false),
+            ColorChoice::Never,
             &terminal(),
         );
         let value: Value = serde_json::from_str(&output).unwrap();
@@ -1339,7 +1345,7 @@ mod tests {
     fn colour_and_validate_flags_parse() {
         assert!(Cli::try_parse_from(["oslint", "--color", "--no-color"]).is_err());
         let cli = Cli::try_parse_from(["oslint", "--no-color"]).unwrap();
-        assert_eq!(cli.color_flag(), Some(false));
+        assert_eq!(cli.color_flag(), ColorChoice::Never);
 
         let cli = Cli::try_parse_from(["oslint", "--no-validate", "--validate"]).unwrap();
         assert!(cli.validate());

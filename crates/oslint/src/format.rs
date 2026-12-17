@@ -5,7 +5,7 @@
 //! equivalence, so the quirks of the original are preserved and documented on the
 //! functions that carry them.
 //!
-//! Terminal probes follow Node's TTY and inspection behavior.
+//! Terminal probes follow Stylelint's TTY and environment behavior.
 //!
 //! # Documented deviations
 //!
@@ -27,8 +27,8 @@ use std::str::FromStr;
 
 use serde::Serialize;
 
-pub use self::presentation::Terminal;
-use self::presentation::{Ink, color_supported, hyperlink, paint, text_width, wrap_text};
+pub use self::presentation::{ColorChoice, Terminal};
+use self::presentation::{Ink, hyperlink, paint, text_width, use_color, wrap_text};
 
 /// Width assumed for a terminal whose reported width is unknown.
 pub const ASSUMED_COLUMNS: usize = 80;
@@ -295,15 +295,15 @@ impl RuleMetadata {
 pub struct Context<'a> {
     pub cwd: &'a Path,
     pub process_cwd: &'a Path,
-    pub color: Option<bool>,
+    pub color: ColorChoice,
     pub terminal: Terminal,
     pub rule_metadata: &'a HashMap<String, RuleMetadata>,
 }
 
 /// Whether colour is enabled for a terminal, honouring an explicit CLI choice.
 #[must_use]
-pub fn color_enabled(overridden: Option<bool>, terminal: &Terminal) -> bool {
-    color_supported(overridden, terminal.stdout_is_tty)
+pub fn color_enabled(choice: ColorChoice, terminal: &Terminal) -> bool {
+    use_color(choice, terminal.stdout_is_tty)
 }
 
 impl<'a> Context<'a> {
@@ -318,7 +318,7 @@ impl<'a> Context<'a> {
         Self {
             cwd,
             process_cwd,
-            color: None,
+            color: ColorChoice::Auto,
             terminal,
             rule_metadata,
         }
@@ -326,7 +326,7 @@ impl<'a> Context<'a> {
 
     fn style(&self) -> Style {
         Style {
-            color: color_supported(self.color, self.terminal.stdout_is_tty),
+            color: use_color(self.color, self.terminal.stdout_is_tty),
         }
     }
 }
@@ -357,7 +357,7 @@ impl<'a> Context<'a> {
 /// let context = Context {
 ///     cwd: Path::new("."),
 ///     process_cwd: Path::new("."),
-///     color: Some(false),
+///     color: ColorChoice::Never,
 ///     terminal: Terminal::default(),
 ///     rule_metadata: &metadata,
 /// };
@@ -580,9 +580,9 @@ fn string_report_prepared(
         }
     }
 
-    // `String.prototype.trim` removes the broken spacing the two banner
-    // formatters leave behind.
-    let trimmed = js_trim(&output);
+    // Trimming removes the broken spacing the two banner formatters leave
+    // behind.
+    let trimmed = trim_report(&output);
     if trimmed.is_empty() {
         return String::new();
     }
@@ -705,8 +705,8 @@ fn compact_report(entries: &[Entry<'_>]) -> String {
             writeln!(
                 output,
                 "{source}: line {}, col {}, {} - {}",
-                js_number(warning.line),
-                js_number(warning.column),
+                optional_number(warning.line),
+                optional_number(warning.column),
                 warning.severity.map_or("undefined", Severity::as_str),
                 warning.text,
             )
@@ -725,8 +725,8 @@ fn unix_report(entries: &[Entry<'_>]) -> String {
             counts.count(warning.severity.unwrap_or(Severity::Error));
             lines.push(format!(
                 "{source}:{}:{}: {} [{}]",
-                js_number(warning.line),
-                js_number(warning.column),
+                optional_number(warning.line),
+                optional_number(warning.column),
                 warning.text,
                 warning.severity.map_or("undefined", Severity::as_str),
             ));
@@ -777,8 +777,8 @@ fn tap_report(entries: &[Entry<'_>]) -> String {
                     "      severity: {}",
                     warning.severity.map_or("undefined", Severity::as_str),
                 ));
-                lines.push(format!("      line: {}", js_number(warning.line)));
-                lines.push(format!("      column: {}", js_number(warning.column)));
+                lines.push(format!("      line: {}", optional_number(warning.line)));
+                lines.push(format!("      column: {}", optional_number(warning.column)));
                 // `isNumber()` is exactly `Option::is_some` here: `0` and `NaN`
                 // cannot reach an `Option<usize>`.
                 if let Some(end_line) = warning.end_line {
@@ -1090,7 +1090,7 @@ fn format_row(row: &Row, widths: &Widths, message_width: usize, style: &Style) -
             let line = format!(
                 "{INDENT}{position_cell}{SEPARATOR}{symbol_cell}{SEPARATOR}{text_cell}{SEPARATOR}{rule_out}"
             );
-            js_trim_end(&line).to_owned()
+            trim_report_end(&line).to_owned()
         })
         .collect()
 }
@@ -1170,9 +1170,8 @@ fn align_left(text: &str, width: usize) -> String {
 /// so the odd column always goes to the *right*: in a column of odd width
 /// the symbol sits one column left of centre. `alignCenter` takes no `fill`.
 ///
-/// `plain` supplies the width and `styled` the characters to emit, which is
-/// what `getStringWidth` computes after stripping the escapes that
-/// `styleText` added.
+/// `plain` supplies the width and `styled` the characters to emit, so the
+/// width ignores any ANSI escapes in the styled form.
 #[must_use]
 fn align_center(plain: &str, styled: &str, width: usize) -> String {
     let padding = padding_width(plain, width);
@@ -1302,22 +1301,22 @@ fn fixed_rules<'a>(entries: &[Entry<'a>]) -> Vec<FixedRule<'a>> {
     rules
 }
 
-fn js_number(value: Option<usize>) -> String {
+fn optional_number(value: Option<usize>) -> String {
     value.map_or_else(|| "undefined".to_owned(), |value| value.to_string())
 }
 
-/// `String.prototype.trim` whitespace, which includes the byte order mark and
-/// excludes next-line.
-fn js_whitespace(character: char) -> bool {
+/// Whitespace trimmed from report fragments: Unicode whitespace plus the byte
+/// order mark, excluding next-line.
+fn is_report_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
-fn js_trim(text: &str) -> &str {
-    text.trim_matches(js_whitespace)
+fn trim_report(text: &str) -> &str {
+    text.trim_matches(is_report_whitespace)
 }
 
-fn js_trim_end(text: &str) -> &str {
-    text.trim_end_matches(js_whitespace)
+fn trim_report_end(text: &str) -> &str {
+    text.trim_end_matches(is_report_whitespace)
 }
 
 const fn plural(count: usize) -> &'static str {
@@ -1374,13 +1373,12 @@ fn normalize(path: &Path) -> PathBuf {
 mod presentation {
     use std::borrow::Cow;
     use std::env;
-    use std::sync::LazyLock;
 
-    use regex::Regex;
     use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
     use unicode_segmentation::UnicodeSegmentation;
 
-    use super::{ASSUMED_COLUMNS, js_trim_end};
+    use super::{ASSUMED_COLUMNS, trim_report_end};
+    use crate::utils::text::strip_terminal_sequences;
 
     /// The terminal facts the formatters branch on.
     ///
@@ -1391,7 +1389,7 @@ mod presentation {
         /// Whether standard output is a terminal, which gates hyperlinks, the
         /// message wrapping and colour auto-detection.
         pub stdout_is_tty: bool,
-        /// Terminal width in columns. `stringFormatter` never wraps narrower
+        /// Terminal width in columns. The string formatter never wraps narrower
         /// than [`ASSUMED_COLUMNS`], so a smaller value only lowers the ceiling.
         pub columns: usize,
         /// Whether OSC 8 hyperlinks may be emitted.
@@ -1421,18 +1419,36 @@ mod presentation {
         #[must_use]
         pub fn detect() -> Self {
             use std::io::IsTerminal;
+            let stdout_is_tty = std::io::stdout().is_terminal();
             Self {
-                stdout_is_tty: std::io::stdout().is_terminal(),
+                stdout_is_tty,
                 columns: terminal_size::terminal_size()
                     .map_or(ASSUMED_COLUMNS, |(width, _)| usize::from(width.0)),
-                hyperlinks: hyperlink_supported(),
+                hyperlinks: hyperlink_supported(stdout_is_tty),
                 unicode: unicode_supported(),
             }
         }
     }
 
-    /// The `styleText` format names the formatters use, as an enum rather than
-    /// the string the JavaScript passes.
+    /// Whether ANSI styling is forced on, forced off, or detected from the
+    /// environment.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum ColorChoice {
+        /// Style when standard output is a terminal that supports colour, or
+        /// when `FORCE_COLOR` is set.
+        #[default]
+        Auto,
+        Always,
+        Never,
+    }
+
+    impl From<bool> for ColorChoice {
+        fn from(enabled: bool) -> Self {
+            if enabled { Self::Always } else { Self::Never }
+        }
+    }
+
+    /// A foreground colour or text style used by the report formatters.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(super) enum Ink {
         Red,
@@ -1443,48 +1459,34 @@ mod presentation {
         Underline,
     }
 
-    /// Reads an environment variable the way Node does: UTF-8 with `U+FFFD`
-    /// substituted for invalid bytes, `None` for an absent variable.
+    /// Reads an environment variable with invalid UTF-8 replaced by `U+FFFD`;
+    /// `None` when the variable is absent.
     fn process_env(key: &str) -> Option<String> {
         env::var_os(key).map(|value| value.to_string_lossy().into_owned())
     }
 
-    /// Whether ANSI styling is emitted, mirroring the `StyleText` function that
-    /// `createStyleText(color)` returns.
+    /// Whether ANSI styling is emitted for a terminal.
     ///
-    /// `createStyleText` has exactly three branches, and each is modelled here:
-    ///
-    /// - `color === false` returns `(_format, text) => text`, so nothing is ever
-    ///   wrapped and the output stays byte-identical to plain text.
-    /// - `color === true` returns `styleText(format, text, { validateStream: false })`,
-    ///   which skips the support probe and forces styling on.
-    /// - `color === undefined` returns
-    ///   `styleText(format, text, { validateStream: true })`, whose
-    ///   `shouldColorize(process.stdout)` is
-    ///   `FORCE_COLOR !== undefined ? getColorDepth() > 2 : isTTY && getColorDepth() > 2`.
-    ///
-    /// `stdout_is_tty` is `process.stdout.isTTY`, injected through [`Terminal`].
-    /// [`colors_beyond_two`] mirrors Node's `internal/tty.getColorDepth`.
+    /// An explicit choice always wins. Auto-detection honours `FORCE_COLOR`
+    /// even when standard output is not a terminal, and otherwise requires a
+    /// terminal with colour support.
     #[must_use]
-    pub(super) fn color_supported(overridden: Option<bool>, stdout_is_tty: bool) -> bool {
-        color_supported_with(overridden, stdout_is_tty, &process_env)
+    pub(super) fn use_color(choice: ColorChoice, stdout_is_tty: bool) -> bool {
+        use_color_with(choice, stdout_is_tty, &process_env)
     }
 
-    /// [`color_supported`] with an injected environment, for the formatter test.
+    /// [`use_color`] with an injected environment, for the formatter test.
     #[must_use]
-    pub(super) fn color_supported_with(
-        overridden: Option<bool>,
+    pub(super) fn use_color_with(
+        choice: ColorChoice,
         stdout_is_tty: bool,
         get: &dyn Fn(&str) -> Option<String>,
     ) -> bool {
-        match overridden {
-            Some(color) => color,
-            None => {
-                if get("FORCE_COLOR").is_some() {
-                    colors_beyond_two(get)
-                } else {
-                    stdout_is_tty && colors_beyond_two(get)
-                }
+        match choice {
+            ColorChoice::Always => true,
+            ColorChoice::Never => false,
+            ColorChoice::Auto => {
+                (get("FORCE_COLOR").is_some() || stdout_is_tty) && supports_color_depth(get)
             }
         }
     }
@@ -1501,7 +1503,7 @@ mod presentation {
         "TRAVIS",
     ];
 
-    /// Lower-cased `TERM` values that Node maps to 16 or more colours.
+    /// Lower-cased `TERM` values that advertise more than two colours.
     const TERM_ENVS: &[&str] = &[
         "eterm",
         "cons25",
@@ -1522,27 +1524,16 @@ mod presentation {
         "xterm-kitty",
     ];
 
-    /// Node's `TERM_ENVS_REG_EXP`, folded into one alternation.
-    static TERM_REGEXES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"ansi|color|linux|direct|^con[0-9]*x[0-9]|^rxvt|^screen|^xterm|^vt100|^vt220")
-            .expect("the TERM pattern is valid")
-    });
-
-    /// `^(9\.(0*[1-9]\d*)\.|\d{2,}\.)` from Node's TeamCity probe.
-    static TEAMCITY_VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:9\.(?:0*[1-9][0-9]*)\.|[0-9]{2,}\.)")
-            .expect("the TeamCity pattern is valid")
-    });
-
-    /// `getColorDepth(env) > 2`, i.e. "at least 16 colours".
+    /// Whether the environment advertises more than two colours.
     ///
-    /// Node's depths are bit counts (2 colours = 1, 16 = 4, 256 = 8, 16m = 24),
-    /// so only the distinction "2 colours or not" is needed, which is why the
-    /// iTerm 256-versus-truecolor split is not modelled.
+    /// The probes run in a fixed order and the first decisive one wins:
+    /// `FORCE_COLOR`, the two-colour switches, Windows, `TMUX`, TeamCity, CI
+    /// providers, `TEAMCITY_VERSION`, known terminal programs, `COLORTERM` and
+    /// finally `TERM`.
     ///
     /// The environment is injected so the decision table can be tested without
     /// mutating the process environment.
-    fn colors_beyond_two(get: &dyn Fn(&str) -> Option<String>) -> bool {
+    fn supports_color_depth(get: &dyn Fn(&str) -> Option<String>) -> bool {
         let truthy = |key: &str| get(key).is_some_and(|value| !value.is_empty());
 
         if let Some(force) = get("FORCE_COLOR") {
@@ -1554,15 +1545,15 @@ mod presentation {
         {
             return false;
         }
-        // Node checks `os.release()` here; every Windows 10 build from 10586
-        // on reports more than 16 colours, so this assumes one.
+        // Every supported Windows 10+ console reports more than 16 colours, so
+        // the platform check is enough here.
         if cfg!(windows) {
             return true;
         }
         if truthy("TMUX") {
             return true;
         }
-        // `hasOwn(env, ...)`: a present but empty variable still counts.
+        // A present but empty variable still identifies the build environment.
         if get("TF_BUILD").is_some() && get("AGENT_NAME").is_some() {
             return true;
         }
@@ -1571,7 +1562,7 @@ mod presentation {
                 || get("CI_NAME").as_deref() == Some("codeship");
         }
         if let Some(version) = get("TEAMCITY_VERSION") {
-            return TEAMCITY_VERSION.is_match(&version);
+            return is_teamcity_version(&version);
         }
         if matches!(
             get("TERM_PROGRAM").as_deref(),
@@ -1587,14 +1578,67 @@ mod presentation {
                 return true;
             }
             let lowered = term.to_lowercase();
-            if TERM_ENVS.contains(&lowered.as_str()) || TERM_REGEXES.is_match(&lowered) {
+            if TERM_ENVS.contains(&lowered.as_str()) || term_supports_color(&lowered) {
                 return true;
             }
         }
         truthy("COLORTERM")
     }
 
-    /// The SGR open and close codes `node:util`'s `styleText` uses.
+    /// Whether a lower-cased `TERM` name matches a known colour-capable family.
+    fn term_supports_color(term: &str) -> bool {
+        if term.contains("ansi")
+            || term.contains("color")
+            || term.contains("linux")
+            || term.contains("direct")
+        {
+            return true;
+        }
+        if ["rxvt", "screen", "xterm", "vt100", "vt220"]
+            .iter()
+            .any(|prefix| term.starts_with(prefix))
+        {
+            return true;
+        }
+        let Some(rest) = term.strip_prefix("con") else {
+            return false;
+        };
+        let bytes = rest.as_bytes();
+        let digits = bytes
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        bytes.get(digits) == Some(&b'x')
+            && bytes
+                .get(digits + 1)
+                .is_some_and(|byte| byte.is_ascii_digit())
+    }
+
+    /// Whether a `TEAMCITY_VERSION` value is at least version 9.1 or a
+    /// two-digit major version.
+    fn is_teamcity_version(version: &str) -> bool {
+        if let Some(rest) = version.strip_prefix("9.") {
+            let bytes = rest.as_bytes();
+            let zeros = bytes.iter().take_while(|byte| **byte == b'0').count();
+            let rest = &bytes[zeros..];
+            if matches!(rest.first(), Some(b'1'..=b'9')) {
+                let mut index = 1;
+                while rest.get(index).is_some_and(|byte| byte.is_ascii_digit()) {
+                    index += 1;
+                }
+                if rest.get(index) == Some(&b'.') {
+                    return true;
+                }
+            }
+        }
+        let digits = version
+            .bytes()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        digits >= 2 && version.as_bytes().get(digits) == Some(&b'.')
+    }
+
+    /// The SGR open and close codes for an [`Ink`].
     const fn sgr(ink: Ink) -> (u8, u8) {
         match ink {
             Ink::Red => (31, 39),
@@ -1606,17 +1650,12 @@ mod presentation {
         }
     }
 
-    /// Wraps `text` in the SGR pair that `styleText(format, text)` emits.
+    /// Wraps `text` in the SGR open/close pair for `ink`.
     ///
-    /// `createStyleText` does not use `chalk`: it returns `node:util`'s
-    /// `styleText`, which wraps the text once and knows nothing about nesting,
-    /// so a nested call leaves the outer style closed instead of re-opening it.
-    /// Every branch here is therefore a plain one-shot wrap, and `paint` never
-    /// has to look inside `text` for escapes.
-    ///
-    /// The codes are literal rather than taken from a colour crate, so there is
-    /// nothing to disagree with `inspect.colors`: `39` closes the four colours,
-    /// `22` closes dim and `24` closes underline.
+    /// The wrap is one-shot and never looks inside `text`: a nested `paint`
+    /// leaves the inner close code in place rather than re-opening the outer
+    /// style. Codes are literal so output matches Stylelint byte for byte:
+    /// `39` closes the four colours, `22` closes dim and `24` closes underline.
     #[must_use]
     pub(super) fn paint(ink: Ink, text: &str, color: bool) -> String {
         if !color {
@@ -1628,10 +1667,9 @@ mod presentation {
 
     /// Inclusive ranges of the East Asian Wide and Fullwidth code points.
     ///
-    /// This is deliberately *not* the `East_Asian_Width` table, which is why
-    /// `unicode-width` disagreed with it: `U+3248..=U+324F` and `U+A4C7..=U+A95F`
-    /// are wide there but not here, and every Ambiguous code point - including
-    /// `U+2329`/`U+232A` - is one column here.
+    /// This is deliberately not the `East_Asian_Width` table: `U+3248..=U+324F`
+    /// and `U+A4C7..=U+A95F` are wide there but not here, and every Ambiguous
+    /// code point - including `U+2329`/`U+232A` - is one column here.
     const WIDE_RANGES: &[(u32, u32)] = &[
         (0x1100, 0x115F),   // Hangul Jamo
         (0x2329, 0x232A),   // Left- and right-pointing angle brackets
@@ -1653,28 +1691,23 @@ mod presentation {
 
     /// Terminal columns of `text`.
     ///
-    /// The shape of that function is preserved rather than simplified, because
-    /// its early returns decide the answer:
+    /// The fast paths matter for long reports:
     ///
-    /// 1. Printable ASCII is counted by length, and `\P{ASCII}`/`\p{Control}`
-    ///    together mean a tab or a `DEL` disqualifies the fast path even though
-    ///    both are ASCII.
-    /// 2. VT control sequences are stripped, and the fast path is retried: an
+    /// 1. Printable ASCII is counted by byte length, with controls such as tab
+    ///    and DEL disqualified so they take no column.
+    /// 2. VT control sequences are stripped, then the fast path is retried: an
     ///    all-escape string can become printable ASCII.
     /// 3. A single remaining code point is one grapheme cluster and skips
-    ///    segmentation, which is what `Intl.Segmenter` would cost. Grapheme
-    ///    clusters come from `unicode-segmentation`.
+    ///    segmentation; other text is segmented into clusters.
     #[must_use]
     pub(super) fn text_width(text: &str) -> usize {
         if is_printable_ascii(text) {
             return text.len();
         }
-        let visible = strip_vt_control_characters(text);
+        let visible = strip_terminal_sequences(text);
         if is_printable_ascii(&visible) {
             return visible.len();
         }
-        // A single code point is always one grapheme cluster, so it needs no
-        // segmenter.
         let mut code_points = visible.chars();
         if matches!((code_points.next(), code_points.next()), (Some(_), None)) {
             return grapheme_width(&visible);
@@ -1684,14 +1717,13 @@ mod presentation {
 
     /// Terminal columns of one grapheme cluster.
     ///
-    /// `getGraphemeWidth` checks the emoji pattern *after* locating the base but
-    /// *before* the wide ranges, so an emoji presentation wins over a narrow
-    /// base: `☺️` is two columns although `U+263A` is not wide.
+    /// Emoji presentation is checked before the wide ranges, so an emoji
+    /// presentation wins over a narrow base: `☺️` is two columns although
+    /// `U+263A` is not wide.
     fn grapheme_width(grapheme: &str) -> usize {
-        // `[...grapheme].find(isPrintableCharacter)`: the base is the first code
-        // point that is ignored by neither the terminal nor the renderer, not
-        // simply the first one. A cluster of nothing but ignorables takes no
-        // column at all.
+        // The base is the first code point that is ignored by neither the
+        // terminal nor the renderer. A cluster of only ignorables takes no
+        // column.
         let Some(base) = grapheme
             .chars()
             .find(|&character| !is_non_printable_character(character))
@@ -1704,14 +1736,13 @@ mod presentation {
         if is_wide_character(base) { 2 } else { 1 }
     }
 
-    /// Inclusive ranges of the `Default_Ignorable_Code_Point` property, copied
-    /// from `DerivedCoreProperties.txt`.
+    /// Inclusive ranges of the `Default_Ignorable_Code_Point` property.
     ///
-    /// `NON_PRINTABLE_CHARACTER_PATTERN` names this property alongside four
-    /// general categories, and it is not redundant with them: `U+200B` is a
-    /// space separator, `U+115F`/`U+3164`/`U+FFA0` are letters, and `U+2065`,
-    /// `U+FFF0..=U+FFF8` and the unassigned tail of the tags block are
-    /// unassigned, so the categories alone would give each of them a column.
+    /// The property is not redundant with the general categories below:
+    /// `U+200B` is a space separator, `U+115F`/`U+3164`/`U+FFA0` are letters,
+    /// and `U+2065`, `U+FFF0..=U+FFF8` and the unassigned tail of the tags
+    /// block are unassigned, so the categories alone would give each of them a
+    /// column.
     const DEFAULT_IGNORABLE_RANGES: &[(u32, u32)] = &[
         (0x00AD, 0x00AD),   // SOFT HYPHEN
         (0x034F, 0x034F),   // COMBINING GRAPHEME JOINER
@@ -1735,9 +1766,6 @@ mod presentation {
     ];
 
     /// Whether a code point carries the `Default_Ignorable_Code_Point` property.
-    ///
-    /// The ranges were generated from `\p{Default_Ignorable_Code_Point}` of
-    /// Node 26 (Unicode 17.0), the version used to record the formatter outputs.
     fn is_default_ignorable(character: char) -> bool {
         let code_point = character as u32;
         DEFAULT_IGNORABLE_RANGES
@@ -1747,12 +1775,8 @@ mod presentation {
 
     /// Whether a code point takes no column of its own.
     ///
-    /// `NON_PRINTABLE_CHARACTER_PATTERN` also lists `\p{Surrogate}`, which a Rust
-    /// `char` cannot hold, so it is not repeated here.
-    ///
-    /// `general_category()` returns a [`GeneralCategory`] with an `Unassigned`
-    /// variant, which matches none of the four categories in the JavaScript
-    /// pattern either.
+    /// Surrogates cannot occur in a Rust `char`, so the four general categories
+    /// plus default-ignorable cover every non-printable code point.
     fn is_non_printable_character(character: char) -> bool {
         is_default_ignorable(character)
             || matches!(
@@ -1764,13 +1788,13 @@ mod presentation {
             )
     }
 
-    /// `\p{Emoji_Presentation}`, backed by `icu_properties` compiled data.
+    /// The Unicode `Emoji_Presentation` property, backed by ICU compiled data.
     fn is_emoji_presentation(character: char) -> bool {
         icu_properties::CodePointSetData::new::<icu_properties::props::EmojiPresentation>()
             .contains(character)
     }
 
-    /// `\p{Extended_Pictographic}`. See [`is_emoji_presentation`].
+    /// The Unicode `Extended_Pictographic` property. See [`is_emoji_presentation`].
     fn is_extended_pictographic(character: char) -> bool {
         icu_properties::CodePointSetData::new::<icu_properties::props::ExtendedPictographic>()
             .contains(character)
@@ -1778,10 +1802,9 @@ mod presentation {
 
     /// Whether a grapheme cluster renders as an emoji.
     ///
-    /// `EMOJI_PATTERN` is
-    /// `/\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|\u20E3/u`: a
-    /// default emoji presentation anywhere in the cluster, a text-presentation
-    /// pictograph followed by VS16, or any keycap sequence.
+    /// A default emoji presentation anywhere in the cluster, a
+    /// text-presentation pictograph followed by VS16, or any keycap sequence is
+    /// two columns wide.
     fn is_emoji_grapheme(grapheme: &str) -> bool {
         let mut characters = grapheme.chars().peekable();
         while let Some(character) = characters.next() {
@@ -1802,30 +1825,8 @@ mod presentation {
             .any(|&(start, end)| (start..=end).contains(&code_point))
     }
 
-    /// The `ansi` pattern of Node's `stripVTControlCharacters`
-    /// (`internal/util/inspect`). `\d` is spelled `[0-9]` because it is ASCII
-    /// only in JavaScript and Unicode-aware in the `regex` crate.
-    static VT_CONTROL_SEQUENCE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"(?:\x1B\][\s\S]*?(?:\x07|\x1B\x5C|\x{9C}))",
-            r"|[\x1B\x{9B}][\[\]()#;?]*",
-            r"(?:[0-9]{1,4}(?:[;:][0-9]{0,4})*)?",
-            r"[0-9A-PR-TZcf-nq-uy=><~]",
-        ))
-        .expect("the VT control sequence pattern is valid")
-    });
-
-    /// Removes VT control sequences, mirroring `stripVTControlCharacters`.
-    fn strip_vt_control_characters(text: &str) -> Cow<'_, str> {
-        VT_CONTROL_SEQUENCE.replace_all(text, "")
-    }
-
-    /// Whether every code point of `text` is printable ASCII.
-    ///
-    /// `NON_PRINTABLE_ASCII_PATTERN` is `/[\P{ASCII}\p{Control}]/u`, so the fast
-    /// path is taken only when there is no non-ASCII code point *and* no control
-    /// character: a tab or a `DEL` disqualifies the text even though both are
-    /// ASCII.
+    /// Whether every code point of `text` is printable ASCII: no control
+    /// character (including tab and DEL) and no non-ASCII byte.
     fn is_printable_ascii(text: &str) -> bool {
         text.bytes()
             .all(|byte| byte.is_ascii_graphic() || byte == b' ')
@@ -1833,12 +1834,12 @@ mod presentation {
 
     /// Characters after which a word wider than the available width may break.
     ///
-    /// `BREAK_CHARACTERS` has no space: `wrap_text` splits on spaces first, and
-    /// a space can never appear inside the word `break_word` is given.
+    /// There is no space: `wrap_text` splits on spaces first, and a space can
+    /// never appear inside the word `break_word` is given.
     const BREAK_CHARACTERS: [char; 7] = ['\\', '/', '_', '.', ',', ';', '-'];
 
-    /// `BREAK_CHARACTERS.has(grapheme)`: the whole cluster must be the one
-    /// character, not merely start with it.
+    /// Whether a grapheme cluster is exactly one break character rather than
+    /// merely starting with one.
     fn is_break_character(grapheme: &str) -> bool {
         let mut chars = grapheme.chars();
         match (chars.next(), chars.next()) {
@@ -1873,11 +1874,11 @@ mod presentation {
         (&word[..cut], &word[cut..])
     }
 
-    /// Greedy word wrap to `width` terminal columns, mirroring `wrapText`.
+    /// Greedy word wrap to `width` terminal columns.
     ///
-    /// Consumed spaces are dropped; inner runs of spaces survive, because
-    /// `text.split(' ')` yields empty words that rejoin as `"  "`. A word wider
-    /// than `width` is hard-broken by [`break_word`].
+    /// Consumed spaces are dropped; inner runs of spaces survive because
+    /// splitting on `' '` yields empty words that rejoin as `"  "`. A word
+    /// wider than `width` is hard-broken by [`break_word`].
     #[must_use]
     pub(super) fn wrap_text(text: &str, width: usize) -> Vec<String> {
         if text_width(text) <= width {
@@ -1896,7 +1897,7 @@ mod presentation {
                 continue;
             }
             if !line.is_empty() {
-                lines.push(js_trim_end(&line).to_owned());
+                lines.push(trim_report_end(&line).to_owned());
             }
             line = word.to_owned();
             while text_width(&line) > width {
@@ -1906,16 +1907,15 @@ mod presentation {
             }
         }
         if !line.is_empty() {
-            lines.push(js_trim_end(&line).to_owned());
+            lines.push(trim_report_end(&line).to_owned());
         }
         lines
     }
 
-    /// Wraps `text` in an OSC 8 hyperlink, mirroring `terminalLink`.
+    /// Wraps `text` in an OSC 8 hyperlink when `enabled`.
     ///
-    /// The URL is inserted verbatim — no percent-encoding, no `file://`
-    /// construction — because `terminalLink` concatenates what it is given.
-    /// `linkFrom`/`fileLink` build the URL before calling in.
+    /// The URL is inserted verbatim: no percent-encoding and no `file://`
+    /// construction here, because callers build the URL themselves.
     #[must_use]
     pub(super) fn hyperlink<'a>(url: &str, text: &'a str, enabled: bool) -> Cow<'a, str> {
         if !enabled {
@@ -1926,62 +1926,41 @@ mod presentation {
 
     /// Whether `key` is set to `expected`.
     ///
-    /// `process.env.KEY === expected`: an absent variable is `undefined`, which
-    /// equals no string, so a missing key is `false`. A value that is not valid
-    /// UTF-8 cannot equal an ASCII literal either, so `env::var`'s rejection is
-    /// the right answer here.
+    /// An absent variable and a non-UTF-8 value both compare unequal to an
+    /// ASCII literal.
     fn env_eq(key: &str, expected: &str) -> bool {
         env::var(key).is_ok_and(|value| value == expected)
     }
 
+    /// Whether `key` is present in the environment, even with an empty value.
+    fn env_present(key: &str) -> bool {
+        env::var_os(key).is_some()
+    }
+
     /// Whether `key` is set to a non-empty value.
     ///
-    /// `Boolean(process.env.KEY)`: an absent variable *and* one exported as the
-    /// empty string are both falsy, while every other value is truthy whatever
-    /// it holds. A presence check would take `KEY=""` for a match.
-    ///
-    /// This is deliberately not the operator [`hyperlink_supported`] uses:
-    /// Hyperlink support tests `'WT_SESSION' in process.env`, which *is* a presence
-    /// check. The two helpers model two different JavaScript operators on the same
-    /// variable and must not be merged.
-    fn env_truthy(key: &str) -> bool {
+    /// Unlike [`env_present`], an empty value does not count.
+    fn env_nonempty(key: &str) -> bool {
         env::var_os(key).is_some_and(|value| !value.is_empty())
     }
 
-    /// Whether `key` starts with `prefix`.
-    ///
-    /// `process.env.KEY?.startsWith(prefix)`: the optional chain turns an absent
-    /// variable into `false` rather than an error.
-    ///
-    /// Node decodes an environment value as UTF-8 and substitutes `U+FFFD` for
-    /// invalid bytes, which `to_string_lossy` reproduces.
+    /// Whether `key` starts with `prefix`, ignoring invalid UTF-8 through
+    /// replacement characters.
     fn env_starts_with(key: &str, prefix: &str) -> bool {
         env::var_os(key).is_some_and(|value| value.to_string_lossy().starts_with(prefix))
     }
 
     /// Whether a hyperlink emits an OSC 8 sequence instead of the plain text.
     ///
-    /// `isHyperlinkSupported` refuses non-terminals and CI outright, then
-    /// special-cases Windows and rejects a `dumb` terminal everywhere else. An
-    /// unset `TERM` counts as support — `process.env.TERM !== 'dumb'` is
-    /// `undefined !== 'dumb'`, which is `true`.
-    ///
-    /// `cfg!` rather than `#[cfg]`: the non-Windows code path still has to
-    /// compile on Windows and vice versa, and gating with the attribute would
-    /// leave [`env_truthy`] unused on one platform and trip `dead_code`.
-    fn hyperlink_supported() -> bool {
-        use std::io::IsTerminal;
-        if !std::io::stdout().is_terminal() {
-            return false;
-        }
-        // `'CI' in process.env`: presence matters, the value does not. This is
-        // the operator [`env_truthy`] is deliberately *not*.
-        if env::var_os("CI").is_some() {
+    /// Non-terminals and CI never support hyperlinks. On Windows support
+    /// requires Windows Terminal; elsewhere only a `dumb` terminal is refused.
+    /// An unset `TERM` counts as support.
+    fn hyperlink_supported(stdout_is_tty: bool) -> bool {
+        if !stdout_is_tty || env_present("CI") {
             return false;
         }
         if cfg!(windows) {
-            // Presence again.
-            return env::var_os("WT_SESSION").is_some();
+            return env_present("WT_SESSION");
         }
         !env_eq("TERM", "dumb")
     }
@@ -1989,19 +1968,18 @@ mod presentation {
     /// Whether the terminal can draw the Unicode symbols.
     ///
     /// Outside Windows the answer is one negative probe: the Linux kernel
-    /// console cannot draw them, and every other terminal — including one with
-    /// `TERM` unset — is assumed to.
+    /// console cannot draw them, and every other terminal - including one with
+    /// `TERM` unset - is assumed to.
     ///
-    /// Windows checks nine environment probes in order. The first two are truthiness
-    /// checks, so a variable exported as the empty string does not count. The last one
-    /// is a prefix test.
+    /// Windows checks nine probes in order. The first two require a non-empty
+    /// value; the others compare exact values, and the last is a prefix test.
     fn unicode_supported() -> bool {
         if !cfg!(windows) {
             // Linux console (kernel).
             return !env_eq("TERM", "linux");
         }
-        env_truthy("WT_SESSION") // Windows Terminal
-            || env_truthy("TERMINUS_SUBLIME") // Terminus (<0.2.27)
+        env_nonempty("WT_SESSION") // Windows Terminal
+            || env_nonempty("TERMINUS_SUBLIME") // Terminus (<0.2.27)
             || env_eq("ConEmuTask", "{cmd::Cmder}") // ConEmu and cmder
             || env_eq("TERM_PROGRAM", "Terminus-Sublime")
             || env_eq("TERM_PROGRAM", "vscode")
@@ -2010,7 +1988,6 @@ mod presentation {
             || env_eq("TERMINAL_EMULATOR", "JetBrains-JediTerm")
             || env_starts_with("TERM", "rxvt-unicode") // fork of rxvt
     }
-
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -2064,9 +2041,9 @@ mod presentation {
         }
 
         #[test]
-        fn strip_vt_control_characters_removes_whole_sequences() {
-            assert_eq!(strip_vt_control_characters("\u{1B}[1;31mx\u{1B}[0m"), "x");
-            assert_eq!(strip_vt_control_characters("plain"), "plain");
+        fn strip_terminal_sequences_removes_whole_sequences() {
+            assert_eq!(strip_terminal_sequences("\u{1B}[1;31mx\u{1B}[0m"), "x");
+            assert_eq!(strip_terminal_sequences("plain"), "plain");
         }
 
         #[test]
@@ -2101,7 +2078,7 @@ mod presentation {
         }
 
         #[test]
-        fn paint_emits_style_text_sgr_codes() {
+        fn paint_emits_sgr_codes() {
             assert_eq!(paint(Ink::Red, "x", true), "\u{1b}[31mx\u{1b}[39m");
             assert_eq!(paint(Ink::Yellow, "x", true), "\u{1b}[33mx\u{1b}[39m");
             assert_eq!(paint(Ink::Green, "x", true), "\u{1b}[32mx\u{1b}[39m");
@@ -2115,74 +2092,74 @@ mod presentation {
             assert_eq!(
                 paint(Ink::Red, "x", false),
                 "x",
-                "`color: false` must emit no escape at all"
+                "disabled colour must emit no escape at all"
             );
         }
 
         #[test]
-        fn color_supported_honours_an_explicit_choice() {
-            // `createStyleText(false)` returns the identity function and
-            // `createStyleText(true)` passes `validateStream: false`, so both
-            // branches are decided by the argument alone, whatever the stream.
+        fn use_color_honours_an_explicit_choice() {
             assert!(
-                !color_supported(Some(false), true),
-                "`color: false` disables styling"
+                !use_color(ColorChoice::Never, true),
+                "an explicit off choice disables styling"
             );
             assert!(
-                color_supported(Some(true), false),
-                "`color: true` forces styling"
+                use_color(ColorChoice::Always, false),
+                "an explicit on choice forces styling"
             );
         }
 
         #[cfg(not(windows))]
         #[test]
-        fn colors_beyond_two_follows_node() {
+        fn color_support_follows_environment_probes() {
             // FORCE_COLOR wins over everything else.
             for value in ["", "1", "true", "2", "3"] {
-                assert!(colors_beyond_two(&env_of(&[("FORCE_COLOR", value)])));
+                assert!(supports_color_depth(&env_of(&[("FORCE_COLOR", value)])));
             }
             for value in ["0", "false", "4"] {
                 assert!(
-                    !colors_beyond_two(&env_of(&[("FORCE_COLOR", value), ("TERM", "xterm")])),
+                    !supports_color_depth(&env_of(&[("FORCE_COLOR", value), ("TERM", "xterm")])),
                     "FORCE_COLOR={value} turns colour off even for a capable TERM",
                 );
             }
             // The 2-colour switches.
-            assert!(!colors_beyond_two(&env_of(&[
+            assert!(!supports_color_depth(&env_of(&[
                 ("NO_COLOR", "1"),
                 ("TERM", "xterm-256color"),
             ])));
             assert!(
-                colors_beyond_two(&env_of(&[("NO_COLOR", ""), ("TERM", "xterm")])),
+                supports_color_depth(&env_of(&[("NO_COLOR", ""), ("TERM", "xterm")])),
                 "an empty NO_COLOR is ignored",
             );
-            assert!(!colors_beyond_two(&env_of(&[("TERM", "dumb")])));
+            assert!(!supports_color_depth(&env_of(&[("TERM", "dumb")])));
             // CI: presence of a provider, not its value; the CI key itself is
-            // also checked for presence by Node.
-            assert!(!colors_beyond_two(&env_of(&[("CI", "1")])));
-            assert!(!colors_beyond_two(&env_of(&[("CI", "")])));
-            assert!(colors_beyond_two(&env_of(&[
+            // also checked for presence.
+            assert!(!supports_color_depth(&env_of(&[("CI", "1")])));
+            assert!(!supports_color_depth(&env_of(&[("CI", "")])));
+            assert!(supports_color_depth(&env_of(&[
                 ("CI", ""),
                 ("GITHUB_ACTIONS", "")
             ])));
-            assert!(colors_beyond_two(&env_of(&[
+            assert!(supports_color_depth(&env_of(&[
                 ("CI", ""),
                 ("GITEA_ACTIONS", "")
             ])));
-            assert!(colors_beyond_two(&env_of(&[
+            assert!(supports_color_depth(&env_of(&[
                 ("TF_BUILD", ""),
                 ("AGENT_NAME", "")
             ])));
-            assert!(colors_beyond_two(&env_of(&[("TERM", "xterm-truecolor")])));
-            assert!(colors_beyond_two(&env_of(&[("TERM", "direct")])));
+            assert!(supports_color_depth(&env_of(&[(
+                "TERM",
+                "xterm-truecolor"
+            )])));
+            assert!(supports_color_depth(&env_of(&[("TERM", "direct")])));
             // Terminal identification.
-            assert!(colors_beyond_two(&env_of(&[("COLORTERM", "truecolor")])));
-            assert!(colors_beyond_two(&env_of(&[("TERM", "xterm-256color")])));
-            assert!(colors_beyond_two(&env_of(&[(
+            assert!(supports_color_depth(&env_of(&[("COLORTERM", "truecolor")])));
+            assert!(supports_color_depth(&env_of(&[("TERM", "xterm-256color")])));
+            assert!(supports_color_depth(&env_of(&[(
                 "TERM_PROGRAM",
                 "Apple_Terminal"
             )])));
-            assert!(!colors_beyond_two(&env_of(&[])));
+            assert!(!supports_color_depth(&env_of(&[])));
         }
 
         #[test]
@@ -2305,7 +2282,7 @@ mod tests {
         Context {
             cwd: Path::new("."),
             process_cwd: Path::new("."),
-            color: Some(false),
+            color: ColorChoice::Never,
             terminal,
             rule_metadata,
         }
@@ -3119,9 +3096,9 @@ mod tests {
     }
 
     #[test]
-    fn js_trim_excludes_next_line_and_includes_the_byte_order_mark() {
-        assert_eq!(js_trim("\u{feff}\n x \n"), "x");
-        assert_eq!(js_trim("\u{85}x\u{85}"), "\u{85}x\u{85}");
+    fn trim_report_excludes_next_line_and_includes_the_byte_order_mark() {
+        assert_eq!(trim_report("\u{feff}\n x \n"), "x");
+        assert_eq!(trim_report("\u{85}x\u{85}"), "\u{85}x\u{85}");
     }
 
     #[test]
@@ -3307,11 +3284,11 @@ mod tests {
                         .is_some_and(|term| term.starts_with("rxvt-unicode"))
             };
             let data = &prepared[case];
-            let color = presentation::color_supported_with(None, false, &lookup);
+            let color = presentation::use_color_with(ColorChoice::Auto, false, &lookup);
             let ctx = Context {
                 cwd,
                 process_cwd: Path::new("/"),
-                color: Some(color),
+                color: ColorChoice::from(color),
                 terminal: Terminal {
                     stdout_is_tty: false,
                     columns: ASSUMED_COLUMNS,
