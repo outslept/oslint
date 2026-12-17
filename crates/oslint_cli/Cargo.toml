@@ -23,4 +23,5 @@ path = "src/main.rs"
 clap = { workspace = true }
 oslint = { workspace = true }
 oslint_language_server = { workspace = true }
+oslint_report = { workspace = true }
 serde_json = { workspace = true }

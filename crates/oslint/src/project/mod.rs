@@ -16,8 +16,8 @@ pub mod runner;
 pub mod walk;
 
 pub use self::run::{
-    MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores, RunInput,
-    RunOutput, RunOverrides, RunRequest, run,
+    Formatter, MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores,
+    RunInput, RunOutput, RunOverrides, RunRequest, UnknownFormatter, run,
 };
 
 use self::{

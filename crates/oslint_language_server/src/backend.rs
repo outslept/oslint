@@ -1118,7 +1118,7 @@ impl LanguageServer for Backend {
                 }) else {
                     continue;
                 };
-                if let Some(edit_info) = &entry.edit_info {
+                if let Some(edit_info) = &entry.warning.fix {
                     let range = lint::range_from_utf16_offsets(
                         source,
                         edit_info.range[0],
@@ -1452,21 +1452,24 @@ fn add_fix_all_for_rule_actions(
     source: &str,
     units: u32,
 ) {
-    let mut by_rule: HashMap<&'static str, Vec<(u32, u32, TextEdit)>> = HashMap::new();
+    let mut by_rule: HashMap<&str, Vec<(u32, u32, TextEdit)>> = HashMap::new();
     for entry in &document.entries {
-        let Some(edit_info) = &entry.edit_info else {
+        let Some(edit_info) = &entry.warning.fix else {
             continue;
         };
         let range =
             lint::range_from_utf16_offsets(source, edit_info.range[0], edit_info.range[1], units);
-        by_rule.entry(entry.warning.rule).or_default().push((
-            edit_info.range[0],
-            edit_info.range[1],
-            TextEdit {
-                range,
-                new_text: edit_info.text.clone(),
-            },
-        ));
+        by_rule
+            .entry(entry.warning.rule.as_deref().unwrap_or_default())
+            .or_default()
+            .push((
+                edit_info.range[0],
+                edit_info.range[1],
+                TextEdit {
+                    range,
+                    new_text: edit_info.text.clone(),
+                },
+            ));
     }
     for (rule, mut edits) in by_rule {
         if edits.len() < 2 {

@@ -21,6 +21,7 @@ napi = { version = "3.16.3", features = ["napi6", "serde-json"] }
 napi-derive = "3.7.2"
 oslint = { workspace = true }
 oslint_cli = { workspace = true }
+oslint_report = { workspace = true }
 serde_json = { workspace = true }
 
 [build-dependencies]

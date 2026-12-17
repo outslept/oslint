@@ -18,12 +18,10 @@
 //! - The JavaScript location comparator is inconsistent for an `undefined`
 //!   column; this port orders totally. The two differ only on inputs Stylelint
 //!   never produces.
-use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
-use std::str::FromStr;
 
 use serde::Serialize;
 
@@ -39,251 +37,12 @@ const SEPARATOR: &str = "  ";
 // four cells of a row.
 const MARGIN_WIDTHS: usize = INDENT.len() + 1 + 3 * SEPARATOR.len();
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Formatter {
-    Compact,
-    Json,
-    String,
-    Tap,
-    Unix,
-    Verbose,
-}
+pub use oslint::{Formatter, UnknownFormatter};
 
-impl Formatter {
-    /// Resolves a `--formatter` value.
-    ///
-    /// Kept next to [`Formatter::invalid_option_message`] for discoverability;
-    /// it is a thin wrapper over the [`FromStr`] implementation.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        name.parse().ok()
-    }
-
-    /// The message reported when `--formatter` names nothing known. The CLI prints it
-    /// without Node's stack trace (D21).
-    #[must_use]
-    pub fn invalid_option_message() -> &'static str {
-        "You must use a valid formatter option: \"compact\", \"json\", \"string\", \"tap\", \"unix\", \"verbose\" or a function"
-    }
-}
-
-impl FromStr for Formatter {
-    type Err = UnknownFormatter;
-
-    fn from_str(name: &str) -> Result<Self, Self::Err> {
-        match name {
-            "compact" => Ok(Self::Compact),
-            "json" => Ok(Self::Json),
-            "string" => Ok(Self::String),
-            "tap" => Ok(Self::Tap),
-            "unix" => Ok(Self::Unix),
-            "verbose" => Ok(Self::Verbose),
-            _ => Err(UnknownFormatter),
-        }
-    }
-}
-
-/// The error returned when a formatter name is not one of the six built-ins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnknownFormatter;
-
-impl fmt::Display for UnknownFormatter {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(Formatter::invalid_option_message())
-    }
-}
-
-impl std::error::Error for UnknownFormatter {}
-
-/// A warning severity, matching Stylelint's `Severity` union.
-///
-/// The four variants cover the severity keys formatters recognize. Any other string
-/// is rejected at construction time instead of producing a report with an unknown
-/// severity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Severity {
-    Error,
-    Warning,
-    Info,
-    Success,
-}
-
-impl Severity {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Info => "info",
-            Self::Success => "success",
-        }
-    }
-
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "error" => Some(Self::Error),
-            "warning" => Some(Self::Warning),
-            "info" => Some(Self::Info),
-            "success" => Some(Self::Success),
-            _ => None,
-        }
-    }
-}
-
-impl fmt::Display for Severity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// The `fix` field of a Stylelint warning.
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct ItemFix<'a> {
-    pub range: [u32; 2],
-    pub text: &'a str,
-}
-
-/// One lint warning, mirroring `stylelint`'s `Warning`.
-///
-/// Absent optional fields are `None`; `JSON.stringify` omits `undefined`
-/// values, which is what `skip_serializing_if` reproduces.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Item<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub column: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end_line: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end_column: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fix: Option<ItemFix<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rule: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub severity: Option<Severity>,
-    pub text: Cow<'a, str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<&'a str>,
-}
-
-impl Default for Item<'_> {
-    fn default() -> Self {
-        Self {
-            line: None,
-            column: None,
-            end_line: None,
-            end_column: None,
-            fix: None,
-            rule: None,
-            severity: None,
-            text: Cow::Borrowed(""),
-            url: None,
-        }
-    }
-}
-
-/// One entry of `LintResult.parseErrors`.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ParseError<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub column: Option<usize>,
-    pub stylelint_type: &'a str,
-    pub text: &'a str,
-}
-
-/// One entry of `LintResult.deprecations`.
-#[derive(Clone, Debug, Serialize)]
-pub struct Deprecation<'a> {
-    pub text: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference: Option<&'a str>,
-}
-
-/// One entry of `LintResult.invalidOptionWarnings`.
-///
-/// The JSON shape is `{ "text": "…" }`, not a bare string: the report serializes each
-/// lint result as-is, so a plain `Vec<&str>` would drop a nesting level.
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct InvalidOptionWarning<'a> {
-    pub text: &'a str,
-}
-
-/// A rule that fixed at least one problem, as reported by `verboseFormatter`.
-#[derive(Clone, Copy, Debug)]
-pub struct FixedRule<'a> {
-    pub rule: &'a str,
-    pub count: usize,
-}
-
-/// One lint result, mirroring `stylelint`'s `LintResult`.
-#[derive(Clone, Debug, Default)]
-pub struct Entry<'a> {
-    pub source: Option<&'a str>,
-    pub errored: bool,
-    pub warnings: Vec<Item<'a>>,
-    pub parse_errors: Vec<ParseError<'a>>,
-    pub deprecations: Vec<Deprecation<'a>>,
-    pub invalid_option_warnings: Vec<InvalidOptionWarning<'a>>,
-    /// Flattened `_postcssResult.stylelint.fixersData`, preserving entry order.
-    pub fixed_rules: Vec<FixedRule<'a>>,
-    pub ignored: bool,
-    pub autofixed: bool,
-}
-
-/// How a rule can be fixed.
-///
-/// The string formatter accepts only `fixable === true` (strict), while the verbose
-/// formatter tests truthiness, so a rule whose metadata says `fixable: 900` counts as
-/// fixable in the verbose annotation and not in the `--fix` summary.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Fixable {
-    #[default]
-    No,
-    Yes,
-    TruthyOnly,
-}
-
-impl Fixable {
-    /// Strict `fixable === true` check.
-    #[must_use]
-    pub const fn is_strict(self) -> bool {
-        matches!(self, Self::Yes)
-    }
-
-    /// Truthy `fixable` check.
-    #[must_use]
-    pub const fn is_truthy(self) -> bool {
-        matches!(self, Self::Yes | Self::TruthyOnly)
-    }
-}
-
-/// `stylelint`'s `RuleMeta`, reduced to the fields the formatters read.
-#[derive(Clone, Debug)]
-pub struct RuleMetadata {
-    pub url: Option<String>,
-    pub deprecated: bool,
-    pub fixable: Fixable,
-}
-
-impl RuleMetadata {
-    /// Builds metadata for a built-in Stylelint rule.
-    #[must_use]
-    pub fn new(name: &str, fixable: Fixable) -> Self {
-        Self {
-            url: Some(format!("https://stylelint.io/user-guide/rules/{name}/")),
-            deprecated: false,
-            fixable,
-        }
-    }
-}
+use crate::result::{
+    Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, RuleMetadata,
+    Severity, Warning,
+};
 
 /// Everything the formatters read from their environment.
 ///
@@ -339,19 +98,19 @@ impl<'a> Context<'a> {
 /// use std::collections::HashMap;
 /// use std::path::Path;
 ///
-/// use oslint::format::{render, Context, Entry, Formatter, Item, Severity, Terminal};
+/// use oslint_report::format::{render, Context, LintResult, Formatter, Warning, Severity, Terminal};
 ///
-/// let entries = [Entry {
-///     source: Some("a.css"),
-///     warnings: vec![Item {
+/// let entries = [LintResult {
+///     source: Some("a.css".into()),
+///     warnings: vec![Warning {
 ///         line: Some(1),
 ///         column: Some(2),
-///         rule: Some("color-no-invalid-hex"),
+///         rule: Some("color-no-invalid-hex".into()),
 ///         severity: Some(Severity::Error),
-///         text: "Unexpected invalid hex color".into(),
-///         ..Item::default()
+///         text: "Unexpected invalid hex color".into().into(),
+///         ..Warning::default()
 ///     }],
-///     ..Entry::default()
+///     ..LintResult::default()
 /// }];
 /// let metadata = HashMap::new();
 /// let context = Context {
@@ -368,7 +127,7 @@ impl<'a> Context<'a> {
 /// );
 /// ```
 #[must_use]
-pub fn render(formatter: Formatter, entries: &[Entry<'_>], ctx: &Context<'_>) -> String {
+pub fn render(formatter: Formatter, entries: &[LintResult], ctx: &Context<'_>) -> String {
     match formatter {
         Formatter::Compact => compact_report(entries),
         Formatter::Json => json_report(entries),
@@ -389,7 +148,7 @@ pub fn render(formatter: Formatter, entries: &[Entry<'_>], ctx: &Context<'_>) ->
 /// Panics if `serde_json` cannot serialise a report. That cannot happen for
 /// this type: it holds no maps with non-string keys and no floats.
 #[must_use]
-pub fn json_report(entries: &[Entry<'_>]) -> String {
+pub fn json_report(entries: &[LintResult]) -> String {
     // `jsonFormatter` passes `omitPrivateProperties` as the `JSON.stringify`
     // replacer: `key.startsWith('_') ? undefined : value`. It runs on every key
     // at every depth, and `undefined` deletes the key from an object; inside an
@@ -406,7 +165,7 @@ pub fn json_report(entries: &[Entry<'_>]) -> String {
     let results: Vec<JsonResult<'_>> = entries
         .iter()
         .map(|entry| JsonResult {
-            source: entry.source,
+            source: entry.source.as_deref(),
             deprecations: &entry.deprecations,
             invalid_option_warnings: &entry.invalid_option_warnings,
             parse_errors: &entry.parse_errors,
@@ -424,11 +183,11 @@ pub fn json_report(entries: &[Entry<'_>]) -> String {
 struct JsonResult<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a str>,
-    deprecations: &'a [Deprecation<'a>],
-    invalid_option_warnings: &'a [InvalidOptionWarning<'a>],
-    parse_errors: &'a [ParseError<'a>],
+    deprecations: &'a [Deprecation],
+    invalid_option_warnings: &'a [InvalidOptionWarning],
+    parse_errors: &'a [ParseError],
     errored: bool,
-    warnings: &'a [Item<'a>],
+    warnings: &'a [Warning],
     #[serde(skip_serializing_if = "is_false")]
     ignored: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -441,7 +200,7 @@ fn is_false(value: &bool) -> bool {
 
 /// Renders the human-readable report used by the `string` formatter.
 #[must_use]
-pub fn string_report(entries: &[Entry<'_>], ctx: &Context<'_>) -> String {
+pub fn string_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
     let prepared = prepared_warnings(entries);
     string_report_prepared(entries, &prepared, ctx)
 }
@@ -453,7 +212,7 @@ pub fn string_report(entries: &[Entry<'_>], ctx: &Context<'_>) -> String {
 /// defaulted severities appear in the summary. Preparing every warning once
 /// gives the same order without the mutation.
 #[must_use]
-pub fn verbose_report(entries: &[Entry<'_>], ctx: &Context<'_>) -> String {
+pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
     let style = ctx.style();
     let prepared = prepared_warnings(entries);
     let mut output = string_report_prepared(entries, &prepared, ctx);
@@ -483,19 +242,19 @@ pub fn verbose_report(entries: &[Entry<'_>], ctx: &Context<'_>) -> String {
         } else {
             Ink::Yellow
         };
-        let mut source_text = file_link(entry.source, ctx);
+        let mut source_text = file_link(entry.source.as_deref(), ctx);
         if entry.ignored {
             source_text.push_str(" (ignored)");
         }
         output.push_str(&style.apply(ink, &format!("  {source_text}\n")));
     }
 
-    let all_warnings: Vec<&Item<'_>> = prepared.iter().flatten().collect();
+    let all_warnings: Vec<&Warning> = prepared.iter().flatten().collect();
     if all_warnings.is_empty() {
         output.push_str("\n0 problems found\n");
     } else {
         for severity in [Severity::Error, Severity::Warning] {
-            let problems: Vec<&Item<'_>> = all_warnings
+            let problems: Vec<&Warning> = all_warnings
                 .iter()
                 .copied()
                 .filter(|warning| warning.severity == Some(severity))
@@ -539,8 +298,8 @@ pub fn verbose_report(entries: &[Entry<'_>], ctx: &Context<'_>) -> String {
         let mut lines = String::from("\n");
         let mut total = 0;
         for fixed in &fixed {
-            let metadata = ctx.rule_metadata.get(fixed.rule);
-            let displayed = rule_link(Some(fixed.rule), metadata, ctx);
+            let metadata = ctx.rule_metadata.get(fixed.rule.as_str());
+            let displayed = rule_link(Some(fixed.rule.as_str()), metadata, ctx);
             lines.push_str(&style.dim(&format!("  {displayed}: {}\n", fixed.count)));
             total += fixed.count;
         }
@@ -555,8 +314,8 @@ pub fn verbose_report(entries: &[Entry<'_>], ctx: &Context<'_>) -> String {
 }
 
 fn string_report_prepared(
-    entries: &[Entry<'_>],
-    prepared: &[Vec<Item<'_>>],
+    entries: &[LintResult],
+    prepared: &[Vec<Warning>],
     ctx: &Context<'_>,
 ) -> String {
     let style = ctx.style();
@@ -566,12 +325,18 @@ fn string_report_prepared(
     let mut result_counts = SeverityCounts::default();
     let mut fixable_counts = SeverityCounts::default();
     for (entry, warnings) in entries.iter().zip(prepared) {
-        output.push_str(&formatter_block(entry.source, warnings, ctx, &style));
+        output.push_str(&formatter_block(
+            entry.source.as_deref(),
+            warnings,
+            ctx,
+            &style,
+        ));
         for warning in warnings {
             let severity = warning.severity.unwrap_or(Severity::Error);
             result_counts.count(severity);
             let fixable = warning
                 .rule
+                .as_deref()
                 .and_then(|rule| ctx.rule_metadata.get(rule))
                 .map_or(Fixable::No, |metadata| metadata.fixable);
             if fixable.is_strict() {
@@ -642,14 +407,14 @@ fn string_report_prepared(
     result
 }
 
-fn prepared_warnings<'a>(entries: &[Entry<'a>]) -> Vec<Vec<Item<'a>>> {
+fn prepared_warnings(entries: &[LintResult]) -> Vec<Vec<Warning>> {
     entries.iter().map(preprocess_warnings).collect()
 }
 
 /// Folds parse errors into warnings, defaults the severity and sorts by position,
 /// without mutating the input.
-fn preprocess_warnings<'a>(entry: &Entry<'a>) -> Vec<Item<'a>> {
-    let mut warnings: Vec<Item<'a>> = entry
+fn preprocess_warnings(entry: &LintResult) -> Vec<Warning> {
+    let mut warnings: Vec<Warning> = entry
         .warnings
         .iter()
         .map(|warning| {
@@ -667,16 +432,16 @@ fn preprocess_warnings<'a>(entry: &Entry<'a>) -> Vec<Item<'a>> {
     warnings
 }
 
-fn parse_error_to_warning<'a>(error: &ParseError<'a>) -> Item<'a> {
-    Item {
+fn parse_error_to_warning(error: &ParseError) -> Warning {
+    Warning {
         line: error.line,
         column: error.column,
         end_line: None,
         end_column: None,
         fix: None,
-        rule: Some(error.stylelint_type),
+        rule: Some(error.stylelint_type.clone()),
         severity: Some(Severity::Error),
-        text: Cow::Owned(format!("{} ({})", error.text, error.stylelint_type)),
+        text: format!("{} ({})", error.text, error.stylelint_type),
         url: None,
     }
 }
@@ -689,18 +454,18 @@ fn parse_error_to_warning<'a>(error: &ParseError<'a>) -> Item<'a> {
 /// arbitrary permutation. This ordering is total and agrees with the original
 /// on every input Stylelint can produce (a warning always has both a line and
 /// a column, or neither).
-fn by_location_order(a: &Item<'_>, b: &Item<'_>) -> Ordering {
-    fn key(item: &Item<'_>) -> (bool, usize, Option<usize>) {
+fn by_location_order(a: &Warning, b: &Warning) -> Ordering {
+    fn key(item: &Warning) -> (bool, usize, Option<usize>) {
         let line = item.line.filter(|line| *line != 0);
         (line.is_some(), line.unwrap_or(0), item.column)
     }
     key(a).cmp(&key(b))
 }
 
-fn compact_report(entries: &[Entry<'_>]) -> String {
+fn compact_report(entries: &[LintResult]) -> String {
     let mut output = String::new();
     for entry in entries {
-        let source = entry.source.unwrap_or("undefined");
+        let source = entry.source.as_deref().unwrap_or("undefined");
         for warning in preprocess_warnings(entry) {
             writeln!(
                 output,
@@ -716,11 +481,11 @@ fn compact_report(entries: &[Entry<'_>]) -> String {
     output
 }
 
-fn unix_report(entries: &[Entry<'_>]) -> String {
+fn unix_report(entries: &[LintResult]) -> String {
     let mut lines = Vec::new();
     let mut counts = SeverityCounts::default();
     for entry in entries {
-        let source = entry.source.unwrap_or("undefined");
+        let source = entry.source.as_deref().unwrap_or("undefined");
         for warning in preprocess_warnings(entry) {
             counts.count(warning.severity.unwrap_or(Severity::Error));
             lines.push(format!(
@@ -747,7 +512,7 @@ fn unix_report(entries: &[Entry<'_>]) -> String {
     )
 }
 
-fn tap_report(entries: &[Entry<'_>]) -> String {
+fn tap_report(entries: &[LintResult]) -> String {
     let mut lines = vec!["TAP version 14".to_owned(), format!("1..{}", entries.len())];
     for (index, entry) in entries.iter().enumerate() {
         let warnings = preprocess_warnings(entry);
@@ -757,7 +522,7 @@ fn tap_report(entries: &[Entry<'_>]) -> String {
         lines.push(format!(
             "{status}ok {} - {}{skip}",
             index + 1,
-            tap_escape(entry.source.unwrap_or("undefined")),
+            tap_escape(entry.source.as_deref().unwrap_or("undefined")),
         ));
         if !entry.errored {
             continue;
@@ -770,7 +535,7 @@ fn tap_report(entries: &[Entry<'_>]) -> String {
             for warning in group {
                 lines.push(format!(
                     "    - message: {}",
-                    serde_json::to_string(warning.text.as_ref())
+                    serde_json::to_string(warning.text.as_str())
                         .expect("a warning message is always serialisable"),
                 ));
                 lines.push(format!(
@@ -821,15 +586,15 @@ fn array_index(name: &str) -> Option<u32> {
 }
 
 /// Groups warnings by rule in the order `Object.entries` enumerates them.
-fn group_by_rule<'a, 'b>(warnings: &'b [Item<'a>]) -> Vec<(String, Vec<&'b Item<'a>>)> {
-    let mut groups: Vec<(String, Vec<&'b Item<'a>>)> = Vec::new();
+fn group_by_rule(warnings: &[Warning]) -> Vec<(String, Vec<&Warning>)> {
+    let mut groups: Vec<(String, Vec<&Warning>)> = Vec::new();
     for warning in warnings {
-        let rule = match warning.rule {
+        let rule = match warning.rule.as_deref() {
             Some(rule) if !rule.is_empty() => rule.to_owned(),
             // `rule || 'unknown'` folds both `undefined` and `''`.
             _ => "unknown".to_owned(),
         };
-        match groups.iter_mut().find(|(name, _)| *name == rule) {
+        match groups.iter_mut().find(|(name, _)| name == &rule) {
             Some((_, group)) => group.push(warning),
             None => groups.push((rule, vec![warning])),
         }
@@ -934,25 +699,25 @@ impl Style {
     }
 }
 
-fn invalid_options_formatter(entries: &[Entry<'_>], style: &Style) -> String {
+fn invalid_options_formatter(entries: &[LintResult], style: &Style) -> String {
     let mut seen: Vec<&str> = Vec::new();
     let mut output = String::from("\n");
     for entry in entries {
         for warning in &entry.invalid_option_warnings {
-            if seen.contains(&warning.text) {
+            if seen.contains(&warning.text.as_str()) {
                 continue;
             }
-            seen.push(warning.text);
+            seen.push(warning.text.as_str());
             output.push_str(&style.red("Invalid Option: "));
-            output.push_str(warning.text);
+            output.push_str(&warning.text);
             output.push('\n');
         }
     }
     output
 }
 
-fn deprecations_formatter(entries: &[Entry<'_>], style: &Style) -> String {
-    let deprecations: Vec<&Deprecation<'_>> = entries
+fn deprecations_formatter(entries: &[LintResult], style: &Style) -> String {
+    let deprecations: Vec<&Deprecation> = entries
         .iter()
         .flat_map(|entry| &entry.deprecations)
         .collect();
@@ -962,13 +727,17 @@ fn deprecations_formatter(entries: &[Entry<'_>], style: &Style) -> String {
     let mut seen: Vec<&str> = Vec::new();
     let mut lines = Vec::new();
     for deprecation in deprecations {
-        if seen.contains(&deprecation.text) {
+        if seen.contains(&deprecation.text.as_str()) {
             continue;
         }
-        seen.push(deprecation.text);
+        seen.push(deprecation.text.as_str());
         let mut line = format!(" {} {}", style.dim("-"), deprecation.text);
         // `if (reference)`: an empty string is falsy in JavaScript.
-        if let Some(reference) = deprecation.reference.filter(|value| !value.is_empty()) {
+        if let Some(reference) = deprecation
+            .reference
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
             line.push_str(&style.dim(&format!(" See: {}", style.underline(reference))));
         }
         lines.push(line);
@@ -985,7 +754,7 @@ fn deprecations_formatter(entries: &[Entry<'_>], style: &Style) -> String {
 
 fn formatter_block(
     source: Option<&str>,
-    warnings: &[Item<'_>],
+    warnings: &[Warning],
     ctx: &Context<'_>,
     style: &Style,
 ) -> String {
@@ -1018,7 +787,7 @@ fn formatter_block(
     output
 }
 
-fn create_row(warning: &Item<'_>, unicode: bool) -> Row {
+fn create_row(warning: &Warning, unicode: bool) -> Row {
     // `line ? line.toString() : ''`: `0` renders as an empty cell.
     let line = warning
         .line
@@ -1041,7 +810,7 @@ fn create_row(warning: &Item<'_>, unicode: bool) -> Row {
         symbol,
         ink,
         text: format_message_text(warning),
-        rule: warning.rule.unwrap_or("").to_owned(),
+        rule: warning.rule.as_deref().unwrap_or("").to_owned(),
     }
 }
 
@@ -1179,7 +948,7 @@ fn align_center(plain: &str, styled: &str, width: usize) -> String {
     format!("{}{styled}{}", " ".repeat(left), " ".repeat(padding - left))
 }
 
-fn format_message_text(warning: &Item<'_>) -> String {
+fn format_message_text(warning: &Warning) -> String {
     let mut text = String::with_capacity(warning.text.len());
     let mut previous_was_control = false;
     // `replace(/[\u0001-\u001A]+/g, ' ')` collapses each run of control
@@ -1200,7 +969,7 @@ fn format_message_text(warning: &Item<'_>) -> String {
     if text.ends_with('.') {
         text.pop();
     }
-    let rule = warning.rule.unwrap_or("undefined");
+    let rule = warning.rule.as_deref().unwrap_or("undefined");
     let suffix = format!(" ({rule})");
     if let Some(stripped) = text.strip_suffix(&suffix) {
         text.truncate(stripped.len());
@@ -1234,12 +1003,13 @@ fn format_symbol(severity: Severity, unicode: bool, style: &Style) -> String {
     style.apply(ink_for(severity), severity_symbol(severity, unicode))
 }
 
-fn rule_counts<'a>(problems: &[&Item<'a>]) -> Vec<(Option<&'a str>, usize)> {
+fn rule_counts<'a>(problems: &[&'a Warning]) -> Vec<(Option<&'a str>, usize)> {
     let mut counts: Vec<(Option<&'a str>, usize)> = Vec::new();
     for problem in problems {
-        match counts.iter().position(|(rule, _)| *rule == problem.rule) {
+        let rule = problem.rule.as_deref();
+        match counts.iter().position(|(existing, _)| *existing == rule) {
             Some(index) => counts[index].1 += 1,
-            None => counts.push((problem.rule, 1)),
+            None => counts.push((rule, 1)),
         }
     }
     counts
@@ -1283,8 +1053,8 @@ fn log_from(source: &str, ctx: &Context<'_>, style: &Style) -> String {
     .into_owned()
 }
 
-fn fixed_rules<'a>(entries: &[Entry<'a>]) -> Vec<FixedRule<'a>> {
-    let mut rules: Vec<FixedRule<'a>> = Vec::new();
+fn fixed_rules(entries: &[LintResult]) -> Vec<FixedRule> {
+    let mut rules: Vec<FixedRule> = Vec::new();
     for entry in entries {
         for fixed in &entry.fixed_rules {
             // `if (count)`: zero and undefined counts are dropped.
@@ -1294,7 +1064,7 @@ fn fixed_rules<'a>(entries: &[Entry<'a>]) -> Vec<FixedRule<'a>> {
             match rules.iter_mut().find(|rule| rule.rule == fixed.rule) {
                 // A later entry overwrites the count and keeps the position.
                 Some(existing) => existing.count = fixed.count,
-                None => rules.push(*fixed),
+                None => rules.push(fixed.clone()),
             }
         }
     }
@@ -1378,7 +1148,7 @@ mod presentation {
     use unicode_segmentation::UnicodeSegmentation;
 
     use super::{ASSUMED_COLUMNS, trim_report_end};
-    use crate::utils::text::strip_terminal_sequences;
+    use oslint::strip_terminal_sequences;
 
     /// The terminal facts the formatters branch on.
     ///
@@ -2249,29 +2019,29 @@ mod tests {
         }
     }
 
-    fn warning<'a>(
+    fn warning(
         line: Option<usize>,
         column: Option<usize>,
-        rule: &'a str,
+        rule: &str,
         severity: Severity,
-        text: &'a str,
-    ) -> Item<'a> {
-        Item {
+        text: &str,
+    ) -> Warning {
+        Warning {
             line,
             column,
-            rule: Some(rule),
+            rule: Some(rule.to_owned()),
             severity: Some(severity),
-            text: Cow::Borrowed(text),
-            ..Item::default()
+            text: text.to_owned(),
+            ..Warning::default()
         }
     }
 
-    fn entry<'a>(source: &'a str, warnings: Vec<Item<'a>>) -> Entry<'a> {
-        Entry {
-            source: Some(source),
+    fn entry(source: &str, warnings: Vec<Warning>) -> LintResult {
+        LintResult {
+            source: Some(source.to_owned()),
             errored: !warnings.is_empty(),
             warnings,
-            ..Entry::default()
+            ..LintResult::default()
         }
     }
 
@@ -2334,9 +2104,9 @@ mod tests {
     fn json_report_nests_invalid_option_warnings_in_an_object() {
         let mut entry = entry("a.css", Vec::new());
         entry.errored = false;
-        entry
-            .invalid_option_warnings
-            .push(InvalidOptionWarning { text: "oops" });
+        entry.invalid_option_warnings.push(InvalidOptionWarning {
+            text: "oops".into(),
+        });
         assert!(
             json_report(&[entry]).contains(r#""invalidOptionWarnings":[{"text":"oops"}]"#),
             "`LintResult.invalidOptionWarnings` holds `{{ text }}` objects, not strings",
@@ -2354,16 +2124,16 @@ mod tests {
 
     #[test]
     fn compact_report_folds_parse_errors_with_undefined_positions() {
-        let entry = Entry {
-            source: Some("a.css"),
+        let entry = LintResult {
+            source: Some("a.css".into()),
             errored: true,
             parse_errors: vec![ParseError {
                 line: None,
                 column: None,
-                stylelint_type: "CssSyntaxError",
-                text: "Unknown word",
+                stylelint_type: "CssSyntaxError".into(),
+                text: "Unknown word".into(),
             }],
-            ..Entry::default()
+            ..LintResult::default()
         };
         assert_eq!(
             compact_report(&[entry]),
@@ -2373,8 +2143,8 @@ mod tests {
 
     #[test]
     fn compact_report_sorts_parse_errors_before_later_warnings() {
-        let entry = Entry {
-            source: Some("a.css"),
+        let entry = LintResult {
+            source: Some("a.css".into()),
             errored: true,
             warnings: vec![warning(
                 Some(3),
@@ -2386,10 +2156,10 @@ mod tests {
             parse_errors: vec![ParseError {
                 line: Some(1),
                 column: Some(1),
-                stylelint_type: "parseError",
-                text: "Cannot parse selector",
+                stylelint_type: "parseError".into(),
+                text: "Cannot parse selector".into(),
             }],
-            ..Entry::default()
+            ..LintResult::default()
         };
         assert_eq!(
             compact_report(&[entry]),
@@ -2505,22 +2275,22 @@ mod tests {
 
     #[test]
     fn tap_report_writes_parse_errors_under_the_stylelint_type() {
-        let entry = Entry {
-            source: Some("a.css"),
+        let entry = LintResult {
+            source: Some("a.css".into()),
             errored: true,
-            warnings: vec![Item {
+            warnings: vec![Warning {
                 line: Some(2),
                 column: Some(1),
-                text: Cow::Borrowed("Unexpected foo"),
-                ..Item::default()
+                text: "Unexpected foo".into(),
+                ..Warning::default()
             }],
             parse_errors: vec![ParseError {
                 line: Some(1),
                 column: Some(1),
-                stylelint_type: "parseError",
-                text: "Cannot parse selector",
+                stylelint_type: "parseError".into(),
+                text: "Cannot parse selector".into(),
             }],
-            ..Entry::default()
+            ..LintResult::default()
         };
         assert_eq!(
             tap_report(&[entry]),
@@ -2622,11 +2392,11 @@ mod tests {
         let mut entry = entry("a.css", Vec::new());
         entry.errored = false;
         entry.invalid_option_warnings.push(InvalidOptionWarning {
-            text: "Unexpected option for baz",
+            text: "Unexpected option for baz".into(),
         });
         entry.deprecations.push(Deprecation {
-            text: "Deprecated foo.",
-            reference: Some("bar"),
+            text: "Deprecated foo.".into(),
+            reference: Some("bar".into()),
         });
         assert_eq!(
             string_report(&[entry], &ctx),
@@ -2825,19 +2595,19 @@ mod tests {
         let metadata = HashMap::new();
         let ctx = context(terminal(), &metadata);
         let report = verbose_report(
-            &[Entry {
-                source: Some("a.css"),
+            &[LintResult {
+                source: Some("a.css".into()),
                 fixed_rules: vec![
                     FixedRule {
-                        rule: "block-no-empty",
+                        rule: "block-no-empty".into(),
                         count: 0,
                     },
                     FixedRule {
-                        rule: "color-hex-length",
+                        rule: "color-hex-length".into(),
                         count: 1,
                     },
                 ],
-                ..Entry::default()
+                ..LintResult::default()
             }],
             &ctx,
         );
@@ -2885,21 +2655,21 @@ mod tests {
         let ctx = context(terminal(), &metadata);
         let report = verbose_report(
             &[
-                Entry {
-                    source: Some("a.css"),
+                LintResult {
+                    source: Some("a.css".into()),
                     fixed_rules: vec![FixedRule {
-                        rule: "color-hex-length",
+                        rule: "color-hex-length".into(),
                         count: 2,
                     }],
-                    ..Entry::default()
+                    ..LintResult::default()
                 },
-                Entry {
-                    source: Some("b.css"),
+                LintResult {
+                    source: Some("b.css".into()),
                     fixed_rules: vec![FixedRule {
-                        rule: "function-name-case",
+                        rule: "function-name-case".into(),
                         count: 1,
                     }],
-                    ..Entry::default()
+                    ..LintResult::default()
                 },
             ],
             &ctx,
@@ -2913,27 +2683,27 @@ mod tests {
     #[test]
     fn fixed_rules_keeps_the_first_position_and_the_last_count() {
         let entries = [
-            Entry {
-                source: Some("a.css"),
+            LintResult {
+                source: Some("a.css".into()),
                 fixed_rules: vec![
                     FixedRule {
-                        rule: "color-hex-length",
+                        rule: "color-hex-length".into(),
                         count: 1,
                     },
                     FixedRule {
-                        rule: "function-name-case",
+                        rule: "function-name-case".into(),
                         count: 1,
                     },
                 ],
-                ..Entry::default()
+                ..LintResult::default()
             },
-            Entry {
-                source: Some("b.css"),
+            LintResult {
+                source: Some("b.css".into()),
                 fixed_rules: vec![FixedRule {
-                    rule: "color-hex-length",
+                    rule: "color-hex-length".into(),
                     count: 5,
                 }],
-                ..Entry::default()
+                ..LintResult::default()
             },
         ];
         let rules = fixed_rules(&entries);
@@ -2947,7 +2717,7 @@ mod tests {
     fn group_by_rule_treats_an_empty_rule_as_unknown() {
         let mut anonymous = warning(None, None, "ignored", Severity::Error, "a");
         let mut named = warning(None, None, "bar", Severity::Error, "b");
-        anonymous.rule = Some("");
+        anonymous.rule = Some(String::new());
         named.rule = None;
         let warnings = [anonymous, named];
         let groups = group_by_rule(&warnings);
@@ -2997,7 +2767,7 @@ mod tests {
         );
         let texts: Vec<String> = preprocess_warnings(&entry)
             .into_iter()
-            .map(|warning| warning.text.into_owned())
+            .map(|warning| warning.text)
             .collect();
         assert_eq!(texts, ["no position", "first line", "second line"]);
     }
@@ -3013,7 +2783,7 @@ mod tests {
         );
         let texts: Vec<String> = preprocess_warnings(&entry)
             .into_iter()
-            .map(|warning| warning.text.into_owned())
+            .map(|warning| warning.text)
             .collect();
         assert_eq!(texts, ["line zero", "first line"]);
     }
@@ -3022,9 +2792,9 @@ mod tests {
     fn preprocess_defaults_a_missing_severity_to_error() {
         let entry = entry(
             "a.css",
-            vec![Item {
-                text: Cow::Borrowed("Anonymous error"),
-                ..Item::default()
+            vec![Warning {
+                text: "Anonymous error".into(),
+                ..Warning::default()
             }],
         );
         let warnings = preprocess_warnings(&entry);
@@ -3081,16 +2851,16 @@ mod tests {
 
     #[test]
     fn format_message_text_collapses_control_characters_and_suffixes() {
-        let item = Item {
-            rule: Some("bar"),
-            text: Cow::Borrowed("Unexpected\u{1}\u{1}foo (bar)."),
-            ..Item::default()
+        let item = Warning {
+            rule: Some("bar".into()),
+            text: "Unexpected\u{1}\u{1}foo (bar).".into(),
+            ..Warning::default()
         };
         assert_eq!(format_message_text(&item), "Unexpected foo");
-        let dotted = Item {
-            rule: Some("bar"),
-            text: Cow::Borrowed("Unexpected foo."),
-            ..Item::default()
+        let dotted = Warning {
+            rule: Some("bar".into()),
+            text: "Unexpected foo.".into(),
+            ..Warning::default()
         };
         assert_eq!(format_message_text(&dotted), "Unexpected foo");
     }
@@ -3159,8 +2929,8 @@ mod tests {
         const FORMATTERS: &str =
             include_str!("../../../tasks/conformance/snapshots/formatters.snap");
 
-        struct Prepared<'a> {
-            entries: Vec<Entry<'a>>,
+        struct Prepared {
+            entries: Vec<LintResult>,
             metadata: HashMap<String, RuleMetadata>,
         }
 
@@ -3172,7 +2942,7 @@ mod tests {
             format!("{:?}", text.chars().take(400).collect::<String>())
         }
 
-        fn prepare(case: &Value) -> Prepared<'_> {
+        fn prepare(case: &Value) -> Prepared {
             let mut prepared = Prepared {
                 entries: Vec::new(),
                 metadata: HashMap::new(),
@@ -3182,18 +2952,18 @@ mod tests {
                     .as_array()
                     .expect("warnings")
                     .iter()
-                    .map(|warning| Item {
+                    .map(|warning| Warning {
                         line: Some(number(warning, "line")),
                         column: Some(number(warning, "column")),
                         end_line: Some(number(warning, "endLine")),
                         end_column: Some(number(warning, "endColumn")),
-                        rule: Some(warning["rule"].as_str().expect("rule")),
+                        rule: Some(warning["rule"].as_str().expect("rule").to_owned()),
                         severity: Severity::from_name(
                             warning["severity"].as_str().expect("severity"),
                         ),
-                        text: Cow::Borrowed(warning["text"].as_str().expect("text")),
+                        text: warning["text"].as_str().expect("text").to_owned(),
                         fix: None,
-                        url: warning["url"].as_str(),
+                        url: warning["url"].as_str().map(str::to_owned),
                     })
                     .collect();
                 let deprecations = result["deprecations"]
@@ -3201,8 +2971,8 @@ mod tests {
                     .expect("deprecations")
                     .iter()
                     .map(|deprecation| Deprecation {
-                        text: deprecation["text"].as_str().expect("text"),
-                        reference: deprecation["reference"].as_str(),
+                        text: deprecation["text"].as_str().expect("text").to_owned(),
+                        reference: deprecation["reference"].as_str().map(str::to_owned),
                     })
                     .collect();
                 let invalid_option_warnings = result["invalidOptionWarnings"]
@@ -3210,18 +2980,18 @@ mod tests {
                     .expect("invalidOptionWarnings")
                     .iter()
                     .map(|warning| InvalidOptionWarning {
-                        text: warning["text"].as_str().expect("text"),
+                        text: warning["text"].as_str().expect("text").to_owned(),
                     })
                     .collect();
-                prepared.entries.push(Entry {
-                    source: result["source"].as_str(),
+                prepared.entries.push(LintResult {
+                    source: result["source"].as_str().map(str::to_owned),
                     errored: result["errored"].as_bool().expect("errored"),
                     warnings,
                     deprecations,
                     invalid_option_warnings,
                     ignored: result["ignored"].as_bool().unwrap_or(false),
                     autofixed: result["autofixed"].as_bool().unwrap_or(false),
-                    ..Entry::default()
+                    ..LintResult::default()
                 });
             }
             for (name, meta) in case["ruleMetadata"].as_object().expect("ruleMetadata") {
@@ -3244,7 +3014,7 @@ mod tests {
         let outputs = recorded["outputs"].as_array().expect("outputs");
         assert_eq!(outputs.len(), cases.len() * variants.len() * 6);
 
-        let prepared: HashMap<&str, Prepared<'_>> = cases
+        let prepared: HashMap<&str, Prepared> = cases
             .iter()
             .map(|case| (case["name"].as_str().expect("case name"), prepare(case)))
             .collect();

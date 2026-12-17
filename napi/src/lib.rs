@@ -4,17 +4,15 @@ use napi::{
 };
 use napi_derive::napi;
 use oslint::{
-    ConfigPool, LintFlags, LintSettings, Linted, LoadedConfig, RunCache, RunConfig, RunIgnores,
-    RunInput, RunOutput, RunOverrides, RunRequest, RunRule, Syntax, absolute, custom_url,
-    diagnostic::StylelintWarning,
-    file_kind::syntax_from_name,
-    format::{
-        ColorChoice, Context, Deprecation, Entry as ReportEntry, Fixable, FixedRule, Formatter,
-        InvalidOptionWarning as ReportInvalidOption, Item, ItemFix, ParseError as ReportParseError,
-        RuleMetadata, Severity, Terminal, render,
-    },
-    run,
+    ConfigPool, LintFlags, LintSettings, LoadedConfig, RunCache, RunConfig, RunIgnores, RunInput,
+    RunOutput, RunOverrides, RunRequest, Syntax, absolute, file_kind::syntax_from_name, run,
     runner::FixMode,
+};
+use oslint_report::{
+    ColorChoice, Deprecation, Fixable, FixedRule, Formatter,
+    InvalidOptionWarning as ReportInvalidOption, LintResult as ReportLintResult,
+    ParseError as ReportParseError, Report, RuleMetadata, Severity, Terminal,
+    Warning as ReportWarning, WarningFix,
 };
 use serde_json::{Map, Value};
 use std::{
@@ -184,15 +182,6 @@ pub struct LinterResult {
     pub rule_metadata: HashMap<String, RuleMeta>,
 }
 
-/// The result for one file: the napi object plus the raw warnings for the formatters.
-struct FileOutcome {
-    result: LintResult,
-    raw: Vec<StylelintWarning>,
-    /// The rules that ran, for `ruleMetadata`.
-    rules: Vec<RunRule>,
-    fixed_rules: Vec<(String, usize)>,
-}
-
 fn invalid_arg(error: impl Display) -> Error {
     Error::new(Status::InvalidArg, error.to_string())
 }
@@ -214,182 +203,63 @@ fn fix_from_bool(on: bool) -> Option<FixMode> {
     on.then_some(FixMode::default())
 }
 
-// ---------------------------------------------------------------- formatters
-
-/// Every formatter lives in the shared `format` module. `json` also gets the invalid option
-/// warnings of each result, which only the bindings know.
-fn format_results(
-    formatter: Formatter,
-    cwd: &Path,
-    outcomes: &[FileOutcome],
-    color: Option<bool>,
-) -> String {
-    let entries: Vec<ReportEntry<'_>> = outcomes
-        .iter()
-        .map(|outcome| {
-            let warnings = outcome
-                .raw
-                .iter()
-                .zip(&outcome.result.warnings)
-                .map(|(raw, warning)| Item {
-                    line: Some(raw.line),
-                    column: Some(raw.column),
-                    end_line: Some(raw.end_line),
-                    end_column: Some(raw.end_column),
-                    fix: warning.fix.as_ref().map(|fix| ItemFix {
-                        range: [fix.range[0], fix.range[1]],
-                        text: &fix.text,
-                    }),
-                    rule: Some(raw.rule),
-                    severity: Severity::from_name(raw.severity),
-                    text: std::borrow::Cow::Borrowed(&raw.text),
-                    url: warning.url.as_deref(),
-                })
-                .collect();
-            let deprecations = outcome
-                .result
-                .deprecations
-                .iter()
-                .map(|deprecation| Deprecation {
-                    text: deprecation.text.as_str(),
-                    reference: deprecation.reference.as_deref(),
-                })
-                .collect();
-            let invalid_option_warnings = outcome
-                .result
-                .invalid_option_warnings
-                .iter()
-                .map(|warning| ReportInvalidOption {
-                    text: warning.text.as_str(),
-                })
-                .collect();
-            let fixed_rules = outcome
-                .fixed_rules
-                .iter()
-                .map(|(rule, count)| FixedRule {
-                    rule: rule.as_str(),
-                    count: *count,
-                })
-                .collect();
-            ReportEntry {
-                source: outcome.result.source.as_deref(),
-                errored: outcome.result.errored,
-                warnings,
-                parse_errors: Vec::new(),
-                deprecations,
-                invalid_option_warnings,
-                fixed_rules,
-                ignored: outcome.result.ignored.unwrap_or(false),
-                autofixed: outcome.result.autofixed.unwrap_or(false),
-            }
-        })
-        .collect();
-    let rule_metadata = rule_metadata_of(outcomes);
-    let process_cwd = std::env::current_dir().unwrap_or_else(|_| cwd.to_path_buf());
-    let mut ctx = Context::new(cwd, &process_cwd, Terminal::detect(), &rule_metadata);
-    ctx.color = color.map_or(ColorChoice::Auto, ColorChoice::from);
-    render(formatter, &entries, &ctx)
-}
-
 // ------------------------------------------------------------------- linting
 
-fn ignored_outcome(label: String) -> FileOutcome {
-    FileOutcome {
-        result: LintResult {
-            source: Some(label),
-            deprecations: Vec::new(),
-            invalid_option_warnings: Vec::new(),
-            parse_errors: Vec::new(),
-            errored: false,
-            warnings: Vec::new(),
-            ignored: Some(true),
-            autofixed: None,
-        },
-        raw: Vec::new(),
-        rules: Vec::new(),
-        fixed_rules: Vec::new(),
-    }
-}
-
-/// Converts a lint result into the API shape.
-fn file_outcome(label: String, linted: Linted, config_warnings: Vec<String>) -> FileOutcome {
-    let Linted {
-        warnings: raw,
-        edit_infos,
-        fixed: _,
-        autofixed,
-        fixed_rules,
-        rules,
-        cached,
-    } = linted;
-    // When edit info is not computed the iterator is empty and every `next()` is `None`.
-    let mut infos = edit_infos.into_iter();
-    let warnings: Vec<Warning> = raw
-        .iter()
-        .map(|w| {
-            let fix = infos.next().flatten().map(|info| EditInfo {
-                range: info.range.to_vec(),
-                text: info.text,
-            });
-            Warning {
-                line: w.line as u32,
-                column: w.column as u32,
-                end_line: Some(w.end_line as u32),
-                end_column: Some(w.end_column as u32),
-                fix,
-                rule: w.rule.to_owned(),
-                severity: w.severity.to_owned(),
-                text: w.text.clone(),
-                url: custom_url(&rules, w.rule).map(str::to_owned),
-                stylelint_type: None,
-            }
-        })
-        .collect();
-    let invalid_option_warnings: Vec<InvalidOptionWarning> = config_warnings
+fn napi_result(result: ReportLintResult) -> LintResult {
+    let warnings = result
+        .warnings
         .into_iter()
-        .map(|text| InvalidOptionWarning { text })
+        .map(|warning| Warning {
+            line: u32::try_from(warning.line.unwrap_or(0)).unwrap_or(u32::MAX),
+            column: u32::try_from(warning.column.unwrap_or(0)).unwrap_or(u32::MAX),
+            end_line: warning
+                .end_line
+                .map(|value| u32::try_from(value).unwrap_or(u32::MAX)),
+            end_column: warning
+                .end_column
+                .map(|value| u32::try_from(value).unwrap_or(u32::MAX)),
+            fix: warning.fix.map(|fix| EditInfo {
+                range: fix.range.to_vec(),
+                text: fix.text,
+            }),
+            rule: warning.rule.unwrap_or_default(),
+            severity: warning
+                .severity
+                .map_or_else(String::new, |severity| severity.as_str().to_owned()),
+            text: warning.text,
+            url: warning.url,
+            stylelint_type: None,
+        })
         .collect();
-    // An invalid option warning makes the result errored.
-    let errored =
-        !invalid_option_warnings.is_empty() || warnings.iter().any(|w| w.severity == "error");
-    FileOutcome {
-        result: LintResult {
-            source: Some(label),
-            deprecations: Vec::new(),
-            invalid_option_warnings,
-            parse_errors: Vec::new(),
-            errored,
-            warnings,
-            // Stylelint's empty result for a cached file is marked `ignored: true`.
-            ignored: cached.then_some(true),
-            // Like Stylelint, report autofixed only when the code was rewritten.
-            autofixed: autofixed.then_some(true),
-        },
-        raw,
-        rules,
-        fixed_rules,
+    let deprecations = result
+        .deprecations
+        .into_iter()
+        .map(|deprecation| DeprecationWarning {
+            text: deprecation.text,
+            reference: deprecation.reference,
+        })
+        .collect();
+    let invalid_option_warnings = result
+        .invalid_option_warnings
+        .into_iter()
+        .map(|warning| InvalidOptionWarning { text: warning.text })
+        .collect();
+    LintResult {
+        source: result.source,
+        deprecations,
+        invalid_option_warnings,
+        // Parse errors are carried as warnings by the engine, as before; the
+        // Stylelint-shaped parseErrors list stays empty.
+        parse_errors: Vec::new(),
+        errored: result.errored,
+        warnings,
+        ignored: result.ignored.then_some(true),
+        autofixed: result.autofixed.then_some(true),
     }
 }
 
-/// What Stylelint reports as `ruleMetadata`: the rules that ran.
-fn rule_metadata_of(outcomes: &[FileOutcome]) -> HashMap<String, RuleMetadata> {
-    outcomes
-        .iter()
-        .flat_map(|outcome| &outcome.rules)
-        .map(|rule| {
-            let fixable = if rule.fixable {
-                Fixable::Yes
-            } else {
-                Fixable::No
-            };
-            (rule.name.clone(), RuleMetadata::new(&rule.name, fixable))
-        })
-        .collect()
-}
-
-/// `LinterResult.ruleMetadata`: `fixable` and `deprecated` are only present when true.
-fn collect_rule_metadata(outcomes: &[FileOutcome]) -> HashMap<String, RuleMeta> {
-    rule_metadata_of(outcomes)
+fn napi_rule_metadata(metadata: HashMap<String, RuleMetadata>) -> HashMap<String, RuleMeta> {
+    metadata
         .into_iter()
         .map(|(name, meta)| {
             (
@@ -543,30 +413,27 @@ fn run_lint(options: LinterOptions) -> Result<LinterResult> {
         max_warnings_exceeded,
         ..
     } = output;
-    let outcomes: Vec<FileOutcome> = files
-        .into_iter()
-        .map(|file| match file.linted {
-            Some(linted) => file_outcome(file.source, linted, file.invalid_option_warnings),
-            None => ignored_outcome(file.source),
-        })
-        .collect();
-
-    let rule_metadata = collect_rule_metadata(&outcomes);
-
+    let report = Report::from_run_files(files);
     let max_warnings_exceeded = max_warnings_exceeded.map(|max| MaxWarningsExceeded {
         max_warnings: u32::try_from(max.max_warnings).unwrap_or(u32::MAX),
         found_warnings: u32::try_from(max.found_warnings).unwrap_or(u32::MAX),
     });
     // `errored` ignores `maxWarningsExceeded`.
-    let errored = outcomes.iter().any(|o| o.result.errored);
-    let report = format_results(formatter, &cwd, &outcomes, color);
-    let results = outcomes.into_iter().map(|o| o.result).collect();
+    let errored = report.errored();
+    let report_text = report.render(
+        formatter,
+        &cwd,
+        Terminal::detect(),
+        color.map_or(ColorChoice::Auto, ColorChoice::from),
+    );
+    let results = report.results.into_iter().map(napi_result).collect();
+    let rule_metadata = napi_rule_metadata(report.rule_metadata);
 
     Ok(LinterResult {
         cwd: cwd.display().to_string(),
         results,
         errored,
-        report,
+        report: report_text,
         code: fixed_code,
         max_warnings_exceeded,
         reported_disables: Vec::new(),
@@ -654,18 +521,6 @@ fn json_number(value: &Value, key: &str) -> Option<usize> {
     value.get(key).and_then(Value::as_u64).map(|n| n as usize)
 }
 
-struct ParsedResult<'a> {
-    source: Option<&'a str>,
-    deprecations: Vec<Deprecation<'a>>,
-    invalid_option_warnings: Vec<ReportInvalidOption<'a>>,
-    parse_errors: Vec<ReportParseError<'a>>,
-    errored: bool,
-    warnings: Vec<Item<'a>>,
-    fixed_rules: Vec<FixedRule<'a>>,
-    ignored: bool,
-    autofixed: bool,
-}
-
 /// Formats the Stylelint-compatible result objects from JavaScript. The Node wrapper
 /// exposes this through `formatters.<name>` promises.
 #[napi(js_name = "format", catch_unwind)]
@@ -691,32 +546,37 @@ pub fn format_lint_report(
                     .map(|warning| {
                         let fix = warning.get("fix").and_then(|fix| {
                             let range = fix.get("range")?.as_array()?;
-                            Some(ItemFix {
+                            Some(WarningFix {
                                 range: [
                                     u32::try_from(range.first()?.as_u64()?).ok()?,
                                     u32::try_from(range.get(1)?.as_u64()?).ok()?,
                                 ],
-                                text: fix.get("text")?.as_str()?,
+                                text: fix.get("text")?.as_str()?.to_owned(),
                             })
                         });
-                        Item {
+                        ReportWarning {
                             line: json_number(warning, "line"),
                             column: json_number(warning, "column"),
                             end_line: json_number(warning, "endLine"),
                             end_column: json_number(warning, "endColumn"),
                             fix,
-                            rule: warning.get("rule").and_then(Value::as_str),
+                            rule: warning
+                                .get("rule")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
                             severity: warning
                                 .get("severity")
                                 .and_then(Value::as_str)
                                 .and_then(Severity::from_name),
-                            text: std::borrow::Cow::Borrowed(
-                                warning
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default(),
-                            ),
-                            url: warning.get("url").and_then(Value::as_str),
+                            text: warning
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned(),
+                            url: warning
+                                .get("url")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
                         }
                     })
                     .collect()
@@ -730,8 +590,11 @@ pub fn format_lint_report(
                     .iter()
                     .filter_map(|item| {
                         Some(Deprecation {
-                            text: item.get("text")?.as_str()?,
-                            reference: item.get("reference").and_then(Value::as_str),
+                            text: item.get("text")?.as_str()?.to_owned(),
+                            reference: item
+                                .get("reference")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
                         })
                     })
                     .collect()
@@ -745,7 +608,7 @@ pub fn format_lint_report(
                     .iter()
                     .filter_map(|item| {
                         Some(ReportInvalidOption {
-                            text: item.get("text")?.as_str()?,
+                            text: item.get("text")?.as_str()?.to_owned(),
                         })
                     })
                     .collect()
@@ -761,8 +624,8 @@ pub fn format_lint_report(
                         Some(ReportParseError {
                             line: json_number(item, "line"),
                             column: json_number(item, "column"),
-                            stylelint_type: item.get("stylelintType")?.as_str()?,
-                            text: item.get("text")?.as_str()?,
+                            stylelint_type: item.get("stylelintType")?.as_str()?.to_owned(),
+                            text: item.get("text")?.as_str()?.to_owned(),
                         })
                     })
                     .collect()
@@ -777,13 +640,19 @@ pub fn format_lint_report(
                 data.iter()
                     .filter_map(|(rule, count)| {
                         let count = usize::try_from(count.as_u64()?).ok()?;
-                        (count != 0).then_some(FixedRule { rule, count })
+                        (count != 0).then_some(FixedRule {
+                            rule: rule.clone(),
+                            count,
+                        })
                     })
                     .collect()
             })
             .unwrap_or_default();
-        parsed.push(ParsedResult {
-            source: result.get("source").and_then(Value::as_str),
+        parsed.push(ReportLintResult {
+            source: result
+                .get("source")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             deprecations,
             invalid_option_warnings,
             parse_errors,
@@ -831,20 +700,6 @@ pub fn format_lint_report(
                 .collect()
         })
         .unwrap_or_default();
-    let entries: Vec<ReportEntry<'_>> = parsed
-        .into_iter()
-        .map(|result| ReportEntry {
-            source: result.source,
-            errored: result.errored,
-            warnings: result.warnings,
-            parse_errors: result.parse_errors,
-            deprecations: result.deprecations,
-            invalid_option_warnings: result.invalid_option_warnings,
-            fixed_rules: result.fixed_rules,
-            ignored: result.ignored,
-            autofixed: result.autofixed,
-        })
-        .collect();
     let cwd = return_value
         .get("cwd")
         .and_then(Value::as_str)
@@ -852,12 +707,15 @@ pub fn format_lint_report(
         .map(PathBuf::from);
     let process_cwd = std::env::current_dir().map_err(invalid_arg)?;
     let cwd_path = cwd.as_deref().unwrap_or(&process_cwd);
-    let mut ctx = Context::new(cwd_path, &process_cwd, Terminal::detect(), &rule_metadata);
-    ctx.color = return_value
+    let color = return_value
         .get("color")
         .and_then(Value::as_bool)
         .map_or(ColorChoice::Auto, ColorChoice::from);
-    Ok(render(formatter, &entries, &ctx))
+    let report = Report {
+        results: parsed,
+        rule_metadata,
+    };
+    Ok(report.render(formatter, cwd_path, Terminal::detect(), color))
 }
 
 #[napi(catch_unwind, ts_return_type = "Promise<LinterResult>")]

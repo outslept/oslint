@@ -17,6 +17,7 @@ doctest = false
 [dependencies]
 memchr = { workspace = true }
 oslint = { workspace = true }
+oslint_report = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

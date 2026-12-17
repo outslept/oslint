@@ -13,6 +13,7 @@ license = "MIT"
 oslint = { path = "crates/oslint", version = "0.1.0" }
 oslint_cli = { path = "crates/oslint_cli", version = "0.1.0" }
 oslint_language_server = { path = "crates/oslint_language_server", version = "0.1.0" }
+oslint_report = { path = "crates/oslint_report", version = "0.1.0" }
 clap = { version = "4.6.8", features = ["derive"] }
 criterion2 = { version = "3.2.0", default-features = false } # Benchmarking
 globset = "0.4.21"

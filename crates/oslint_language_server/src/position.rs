@@ -7,7 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use memchr::memchr;
-use oslint::diagnostic::{LineIndex, StylelintWarning};
+use oslint::diagnostic::LineIndex;
+use oslint_report::Warning;
 use tower_lsp_server::gen_lsp_types::{Position, Range, TextDocumentContentChangeEvent, Uri};
 
 /// Converts a file URI to a local path.
@@ -107,11 +108,21 @@ pub(crate) fn position_from_utf16_offset(source: &str, index: &LineIndex, target
 pub(crate) fn range_of_warning(
     source: &str,
     index: &LineIndex,
-    warning: &StylelintWarning,
+    warning: &Warning,
     bom_units: u32,
 ) -> Range {
-    let mut start = position_from_line_col(source, index, warning.line, warning.column);
-    let mut end = position_from_line_col(source, index, warning.end_line, warning.end_column);
+    let mut start = position_from_line_col(
+        source,
+        index,
+        warning.line.unwrap_or(1),
+        warning.column.unwrap_or(1),
+    );
+    let mut end = position_from_line_col(
+        source,
+        index,
+        warning.end_line.unwrap_or(1),
+        warning.end_column.unwrap_or(1),
+    );
     if bom_units != 0 {
         if start.line == 0 {
             start.character += bom_units;
@@ -276,15 +287,13 @@ mod tests {
     fn bom_shifts_first_line_warning_ranges_only() {
         let source = "a {}\nb {}";
         let index = LineIndex::new(source);
-        let warning = StylelintWarning {
-            line: 1,
-            column: 1,
-            end_line: 2,
-            end_column: 2,
-            rule: "block-no-empty",
-            severity: "error",
-            text: String::new(),
-            fix: None,
+        let warning = Warning {
+            line: Some(1),
+            column: Some(1),
+            end_line: Some(2),
+            end_column: Some(2),
+            rule: Some("block-no-empty".into()),
+            ..Warning::default()
         };
         let range = range_of_warning(source, &index, &warning, 1);
         assert_eq!(range.start, Position::new(0, 1));

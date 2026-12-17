@@ -1,9 +1,8 @@
 //! OSlint lints and fixes CSS, SCSS, Sass, and Less stylesheets.
 //!
-//! See [`mod@format`] for report rendering and [`rules`] for rule metadata traits.
+//! See [`rules`] for rule metadata traits.
 
 mod config;
-pub mod format;
 mod lint;
 mod project;
 pub mod rules;
@@ -16,10 +15,10 @@ pub use oxc_css_parser::Syntax;
 pub use project::file_kind;
 pub use project::runner;
 pub use project::{
-    ConfigPool, FileCache, Ignores, LintFlags, LintSettings, Linted, LoadedConfig,
+    ConfigPool, FileCache, Formatter, Ignores, LintFlags, LintSettings, Linted, LoadedConfig,
     MaxWarningsExceeded, ProjectError, RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores,
-    RunInput, RunOutput, RunOverrides, RunRequest, RunRule, SourceText, absolute, custom_url,
-    lint_file, lint_files, lint_files_cached, lint_source, run,
+    RunInput, RunOutput, RunOverrides, RunRequest, RunRule, SourceText, UnknownFormatter, absolute,
+    custom_url, lint_file, lint_files, lint_files_cached, lint_source, run,
 };
 pub use utils::text::strip_terminal_sequences;
 
@@ -132,15 +131,7 @@ mod tests {
 
     #[test]
     fn top_level_src_entries_match_layers() {
-        const TOP_LEVEL: &[&str] = &[
-            "config",
-            "format.rs",
-            "lib.rs",
-            "lint",
-            "project",
-            "rules",
-            "utils",
-        ];
+        const TOP_LEVEL: &[&str] = &["config", "lib.rs", "lint", "project", "rules", "utils"];
         let mut entries: Vec<_> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())

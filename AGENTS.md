@@ -3,7 +3,8 @@
 `oslint` is a **drop-in replacement for Stylelint**: same CLI, same config files, same rule
 names, options, messages, positions, fixes and exit codes, implemented in Rust for speed.
 It parses with `oxc_css_parser` (an AST, no compilation of preprocessor syntax) and runs rules
-over that AST. The workspace has `crates/oslint` (the linter library), `crates/oslint_cli`
+over that AST. The workspace has `crates/oslint` (the linter library), `crates/oslint_report`
+(the canonical result model and Stylelint-compatible formatters), `crates/oslint_cli`
 (the `oslint` binary and CLI: argument parsing, reporting, exit codes, `--lsp`),
 `crates/oslint_language_server` (the Stylelint-compatible LSP library built on
 `tower-lsp-server`), and `tasks/*` (conformance and benchmark tooling).
@@ -101,20 +102,26 @@ utils   lint::diagnostic              leaves: no crate-internal dependencies upw
 
 Workspace crates above the core library:
 
-- `crates/oslint_language_server` — library with no `main.rs`; depends on `oslint` and owns
+- `crates/oslint_report` — the canonical owned result model (`Report`, `LintResult`,
+  `Warning`, ...) and the six Stylelint-compatible formatters; depends on `oslint` for
+  engine results and terminal text helpers. The CLI, Node API and LSP depend on it; core
+  does not depend on it.
+- `crates/oslint_language_server` — library with no `main.rs`; depends on `oslint` and
+  `oslint_report` and owns
   the Stylelint-compatible LSP surface (settings under `stylelint`, diagnostics, code
   actions, completions, formatting, commands).
 - `crates/oslint_cli` - the `oslint` binary and CLI app crate (`src/lib.rs` plus a thin
-  `src/main.rs`, with flat `error`, `lsp`, `output` and `report` modules); owns argument
-  parsing, printing issues, exit codes and `--lsp`; depends on `oslint` and
+  `src/main.rs`, with flat `error`, `lsp` and `output` modules); owns argument
+  parsing, printing issues, exit codes and `--lsp`; depends on `oslint`, `oslint_report` and
   `oslint_language_server`.
 - `crates/oslint` — the linter library only. The root of `crates/oslint/src` stays flat and
-  small: `lib.rs`, `format.rs` and the module directories `config`, `lint`, `project`, `rules`,
-  `utils`. Internal modules are private; the public surface is re-exported from `lib.rs`
-  (`format`, `diagnostic`, `file_kind`, `runner` and rule-authoring traits remain module
-  paths). `diagnostic` (with `LineIndex` and `Issue`) is part of `lint`; `LintPatch` lives
-  with `LintOptions` in `lint/options.rs`. `file_kind`, `runner`, `pass`, `fix`, `walk` live
-  under `project`.
+  small: `lib.rs` and the module directories `config`, `lint`, `project`, `rules`, `utils`.
+  Internal modules are private; the public surface is re-exported from `lib.rs`
+  (`diagnostic`, `file_kind`, `runner` and rule-authoring traits remain module paths;
+  `Formatter` is the run-level formatter selector re-exported for `oslint_report`). `diagnostic`
+  (with `LineIndex` and `Issue`) is part of `lint`; `LintPatch` lives with `LintOptions` in
+  `lint/options.rs`. `file_kind`, `runner`, `pass`, `fix`, `walk` and `run` live under
+  `project`.
 - The CLI prints issues and picks exit codes. Nothing in `oslint` prints or exits.
 - `fs` / `env` access in the core library only in `project::{mod, walk}` and `config/load.rs`;
   the CLI crate may use them in its `lib`/`main` modules. Everything else takes text and values.
@@ -254,8 +261,9 @@ The formatters are compared with the real ones. `tasks/conformance/scripts/forma
 runs the formatters of the pinned Stylelint checkout on Node for fixed cases, each in its own
 process with a minimal environment and a host or simulated platform, and writes
 `tasks/conformance/snapshots/formatters.snap`. The test
-`the_formatters_match_the_output_of_stylelint_for_every_case` in `format.rs` renders every
-case with the Rust formatters and compares the text byte for byte. It needs no `npm ci`: the
+`the_formatters_match_the_output_of_stylelint_for_every_case` in
+`crates/oslint_report/src/format.rs` renders every case with the Rust formatters and compares
+the text byte for byte. It needs no `npm ci`: the
 formatters import only `node:` modules.
 
 - Regenerate from the repository root after cloning the pinned Stylelint suite:

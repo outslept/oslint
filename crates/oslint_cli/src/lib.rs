@@ -1,14 +1,13 @@
 //! Command line application and library entry point for `oslint`.
 //!
 //! `main.rs` only delegates to [`run`]; argument parsing, exit codes and the
-//! lint workflow live here, with reporting, output and LSP dispatch in flat
+//! lint workflow live here, with output writing and LSP dispatch in flat
 //! submodules. The lint run itself (configs, ignores, linting, fixes) lives in
-//! the `oslint` library.
+//! the `oslint` library, and report rendering lives in `oslint_report`.
 
 mod error;
 mod lsp;
 mod output;
-mod report;
 
 use std::{
     ffi::OsString,
@@ -19,13 +18,11 @@ use std::{
 use clap::{CommandFactory, Parser, ValueEnum};
 
 use oslint::{
-    ConfigPool, LintFlags, LintPatch, LintSettings, Linted, RunCache, RunConfig, RunConfigIssue,
-    RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, RunRule, SourceText, absolute,
-    diagnostic::{EditInfo, StylelintWarning},
-    file_kind::syntax_from_name,
-    format::{ColorChoice, Formatter, Terminal, color_enabled},
-    runner::FixMode,
+    ConfigPool, LintFlags, LintPatch, LintSettings, RunCache, RunConfig, RunConfigIssue,
+    RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, SourceText, absolute,
+    file_kind::syntax_from_name, runner::FixMode,
 };
+use oslint_report::{ColorChoice, Formatter, Report, Terminal, color_enabled};
 
 use self::{
     error::{CliError, CliResult},
@@ -33,7 +30,6 @@ use self::{
     output::{
         LINE_ENDING, has_output, max_warnings_exceeded_text, write_output_file, write_stdout,
     },
-    report::format_report,
 };
 
 /// Process exit codes.
@@ -305,21 +301,6 @@ enum CacheChoice {
     Disabled,
 }
 
-#[derive(Default)]
-struct FileReport {
-    source: String,
-    errored: bool,
-    warnings: Vec<StylelintWarning>,
-    ignored: bool,
-    autofixed: bool,
-    /// Parallel to `warnings`; empty unless `--compute-edit-info` is active.
-    edit_infos: Vec<Option<EditInfo>>,
-    /// The rules that ran, for `ruleMetadata`.
-    rules: Vec<RunRule>,
-    /// Applied fixes per rule, for the verbose formatter.
-    fixed_rules: Vec<(String, usize)>,
-}
-
 /// CLI flags that beat the config file (CLI > override > config > default).
 /// A flag that is absent leaves the config's value alone.
 fn cli_patch(cli: &Cli) -> LintPatch {
@@ -374,56 +355,21 @@ fn report_config_issues(
     }
 }
 
-fn report_from(source: String, linted: Linted) -> FileReport {
-    let Linted {
-        warnings,
-        edit_infos,
-        fixed: _,
-        autofixed,
-        fixed_rules,
-        rules,
-        cached,
-    } = linted;
-    FileReport {
-        source,
-        errored: warnings.iter().any(|warning| warning.severity == "error"),
-        warnings,
-        ignored: cached,
-        autofixed,
-        edit_infos,
-        rules,
-        fixed_rules,
-    }
-}
-
-#[cfg(test)]
-fn lint_source(
-    source: &str,
-    path: Option<&Path>,
-    config: &oslint::LoadedConfig,
-    cli: &Cli,
-) -> (FileReport, Option<String>) {
-    let label = path.map_or_else(|| "<input css 1>".into(), |path| path.display().to_string());
-    let linted = oslint::lint_source(source, path, config, lint_settings(cli));
-    let fixed = linted.fixed.clone();
-    (report_from(label, linted), fixed)
-}
-
 /// Prints the report and picks the exit code.
 fn finish(
     cli: &Cli,
     cwd: &Path,
-    reports: &[FileReport],
+    report: &Report,
     code_printed: bool,
     formatter: Formatter,
     max_warnings: Option<usize>,
 ) -> CliResult<Exit> {
-    let warnings: usize = reports.iter().map(|report| report.warnings.len()).sum();
+    let warnings = report.warning_count();
 
     // Stylelint decides on colour, links and wrapping from `process.stdout`, although the
     // report itself goes to stderr.
     let terminal = Terminal::detect();
-    let text = format_report(cwd, reports, formatter, cli.color_flag(), &terminal);
+    let text = report.render(formatter, cwd, terminal, cli.color_flag());
 
     io::stderr()
         .lock()
@@ -436,7 +382,7 @@ fn finish(
         write_output_file(path, &text)?;
     }
 
-    if reports.iter().any(|report| report.errored) {
+    if report.errored() {
         Ok(Exit::Lint)
     } else if let Some(max) = max_warnings
         && warnings > max
@@ -580,24 +526,14 @@ fn lint(cli: Cli) -> CliResult<Exit> {
         // The `code` of Stylelint counts only when it is not empty.
         code_printed = !fixed.is_empty();
     }
-    let mut reports = Vec::with_capacity(files.len());
-    for file in files {
-        match file.linted {
-            Some(linted) => reports.push(report_from(file.source, linted)),
-            None => reports.push(FileReport {
-                source: file.source,
-                ignored: true,
-                ..FileReport::default()
-            }),
-        }
-    }
+    let report = Report::from_run_files_without_config_issues(files);
     // Stylelint's CLI only prints the notice and exits 2 when `--max-warnings` was
     // passed; a `maxWarnings` in the config still fills `maxWarningsExceeded` in the
     // Node API result, but the CLI ignores it.
     finish(
         &cli,
         &cwd,
-        &reports,
+        &report,
         code_printed,
         formatter,
         cli.max_warnings,

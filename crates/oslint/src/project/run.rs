@@ -14,10 +14,64 @@ use super::{
     ConfigPool, FileCache, Ignores, LintSettings, Linted, LoadedConfig, ProjectError, absolute,
     lint_files_cached, lint_source,
 };
-use crate::{diagnostic::Issue, format::Formatter, lint::LintPatch};
+use crate::{diagnostic::Issue, lint::LintPatch};
 
 const DEFAULT_CACHE_STRATEGY: &str = "metadata";
 const DEFAULT_CODE_LABEL: &str = "<input css 1>";
+
+/// The built-in report formatter selected by a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Formatter {
+    Compact,
+    Json,
+    String,
+    Tap,
+    Unix,
+    Verbose,
+}
+
+impl Formatter {
+    /// Resolves a `--formatter` value.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "compact" => Some(Self::Compact),
+            "json" => Some(Self::Json),
+            "string" => Some(Self::String),
+            "tap" => Some(Self::Tap),
+            "unix" => Some(Self::Unix),
+            "verbose" => Some(Self::Verbose),
+            _ => None,
+        }
+    }
+
+    /// The message reported when `--formatter` names nothing known. The CLI prints it
+    /// without Node's stack trace (D21).
+    #[must_use]
+    pub fn invalid_option_message() -> &'static str {
+        "You must use a valid formatter option: \"compact\", \"json\", \"string\", \"tap\", \"unix\", \"verbose\" or a function"
+    }
+}
+
+impl std::str::FromStr for Formatter {
+    type Err = UnknownFormatter;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::from_name(name).ok_or(UnknownFormatter)
+    }
+}
+
+/// The error returned when a formatter name is not one of the six built-ins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnknownFormatter;
+
+impl std::fmt::Display for UnknownFormatter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(Formatter::invalid_option_message())
+    }
+}
+
+impl std::error::Error for UnknownFormatter {}
 
 /// What a run lints.
 #[derive(Debug)]
@@ -414,7 +468,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{format::Formatter, lint::LintPatch, project::runner::FixMode};
+    use crate::{lint::LintPatch, project::runner::FixMode};
 
     struct TempDir(PathBuf);
 

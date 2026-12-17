@@ -860,7 +860,6 @@ name = "oslint"
 version = "0.1.0"
 dependencies = [
  "globset",
- "icu_properties",
  "ignore",
  "memchr",
  "oxc-css-parser",
@@ -870,9 +869,6 @@ dependencies = [
  "regress",
  "serde",
  "serde_json",
- "terminal_size",
- "unicode-properties",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -907,6 +903,7 @@ dependencies = [
  "napi-derive",
  "oslint",
  "oslint_cli",
+ "oslint_report",
  "serde_json",
 ]
 
@@ -917,6 +914,7 @@ dependencies = [
  "clap",
  "oslint",
  "oslint_language_server",
+ "oslint_report",
  "serde_json",
 ]
 
@@ -926,10 +924,24 @@ version = "0.1.0"
 dependencies = [
  "memchr",
  "oslint",
+ "oslint_report",
  "serde",
  "serde_json",
  "tokio",
  "tower-lsp-server",
+]
+
+[[package]]
+name = "oslint_report"
+version = "0.1.0"
+dependencies = [
+ "icu_properties",
+ "oslint",
+ "serde",
+ "serde_json",
+ "terminal_size",
+ "unicode-properties",
+ "unicode-segmentation",
 ]
 
 [[package]]

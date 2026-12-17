@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 
 use oslint::{
     ConfigPool, Ignores, LintFlags, LintPatch, LintSettings, LoadedConfig, SourceText, Syntax,
-    custom_url,
-    diagnostic::{EditInfo, LineIndex, StylelintWarning},
+    diagnostic::LineIndex,
     file_kind::{FileKind, syntax_from_name},
     lint_source,
     runner::FixMode,
 };
+use oslint_report::{Report, Severity, Warning};
 use serde_json::Value;
 use tower_lsp_server::gen_lsp_types::{
     Code, CodeDescription, Diagnostic, DiagnosticSeverity, Message, Range, Uri,
@@ -45,9 +45,8 @@ impl Notice {
 
 #[derive(Clone)]
 pub(crate) struct WarningEntry {
-    pub warning: StylelintWarning,
+    pub warning: Warning,
     pub diagnostic: Diagnostic,
-    pub edit_info: Option<EditInfo>,
 }
 
 #[derive(Clone)]
@@ -359,7 +358,7 @@ pub(crate) fn lint_text(
     } else {
         language_syntax
     };
-    let mut linted = lint_source(
+    let linted = lint_source(
         source,
         path,
         config,
@@ -385,34 +384,33 @@ pub(crate) fn lint_text(
 
     let index = LineIndex::new(source);
     let bom_units = u32::from(has_bom);
-    let edit_infos = std::mem::take(&mut linted.edit_infos);
-    let rules = linted.rules;
-    for (position, warning) in linted.warnings.into_iter().enumerate() {
-        let original = if warning.severity == "warning" {
+    let report = Report::from_linted(linted);
+    let rule_metadata = report.rule_metadata;
+    let Some(result) = report.results.into_iter().next() else {
+        return output;
+    };
+    for warning in result.warnings {
+        let rule = warning.rule.clone().unwrap_or_default();
+        let original = if warning.severity == Some(Severity::Warning) {
             DiagnosticSeverity::Warning
         } else {
             DiagnosticSeverity::Error
         };
-        let Some(severity) = settings.customize_severity(warning.rule, original) else {
+        let Some(severity) = settings.customize_severity(&rule, original) else {
             continue;
         };
         let range = range_of_warning(source, &index, &warning, bom_units);
-        let url = custom_url(&rules, warning.rule)
-            .map(str::to_owned)
-            .or_else(|| {
-                rules
-                    .iter()
-                    .any(|rule| rule.name == warning.rule)
-                    .then(|| format!("https://stylelint.io/user-guide/rules/{}/", warning.rule))
-            });
+        let url = warning
+            .url
+            .clone()
+            .or_else(|| rule_metadata.get(&rule).and_then(|meta| meta.url.clone()));
         let code_description = url
             .and_then(|url| url.parse::<Uri>().ok())
             .map(CodeDescription::new);
-        let edit_info = edit_infos.get(position).cloned().flatten();
         let diagnostic = Diagnostic {
             range,
             severity: Some(severity),
-            code: Some(Code::String(warning.rule.to_owned())),
+            code: Some(Code::String(rule)),
             code_description,
             source: Some("Stylelint".to_owned()),
             message: Message::String(warning.text.clone()),
@@ -423,7 +421,6 @@ pub(crate) fn lint_text(
         output.entries.push(WarningEntry {
             warning,
             diagnostic: diagnostic.clone(),
-            edit_info,
         });
         output.diagnostics.push(diagnostic);
     }
