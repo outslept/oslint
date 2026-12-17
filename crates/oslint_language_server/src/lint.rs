@@ -199,13 +199,17 @@ impl CachedWorkspace {
             .filter(|value| !value.is_null())
             .cloned();
         let inline_config = match &inline_value {
-            Some(value) => match LoadedConfig::from_json(value.clone(), folder, patch.clone()) {
-                Ok(config) => InlineConfig::Ready(Box::new(config)),
-                Err(error) => {
-                    notices.push(Notice::from_error(&error));
-                    InlineConfig::Failed
+            Some(value) => {
+                match LoadedConfig::from_json_with_cwd(value.clone(), folder, folder, patch.clone())
+                {
+                    Ok(config) => InlineConfig::Ready(Box::new(config)),
+                    Err(error) => {
+                        let error = ProjectError::from(error);
+                        notices.push(Notice::from_error(&error));
+                        InlineConfig::Failed
+                    }
                 }
-            },
+            }
             None => InlineConfig::Absent,
         };
         let ignore_paths = match settings
@@ -262,7 +266,7 @@ impl CachedWorkspace {
         match self.pool.maybe_config_index(directory, subject) {
             Ok(Some(index)) => Ok(ConfigSource::Pool(index)),
             Ok(None) => Err(ConfigError::Report(ProjectError::no_config(subject))),
-            Err(error) => Err(ConfigError::Report(error)),
+            Err(error) => Err(ConfigError::Report(ProjectError::from(error))),
         }
     }
 

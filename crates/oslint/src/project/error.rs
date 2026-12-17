@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::run::Formatter;
-use crate::config::ConfigError;
+use crate::config::{ConfigError, ResolveError};
 
 /// The coarse domain of a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +103,23 @@ impl fmt::Display for ConfigFailure {
                 write!(f, "No configuration provided for {}", subject.display())
             }
         }
+    }
+}
+
+impl From<ResolveError> for ConfigFailure {
+    fn from(error: ResolveError) -> Self {
+        match error {
+            ResolveError::Load { path, error } => Self::Load { path, error },
+            ResolveError::Inline(error) => Self::Inline(error),
+            ResolveError::IgnoreFiles(message) => Self::IgnoreFiles(message),
+            ResolveError::NoConfig { subject } => Self::NoConfig { subject },
+        }
+    }
+}
+
+impl From<ResolveError> for ProjectError {
+    fn from(error: ResolveError) -> Self {
+        Self::Config(error.into())
     }
 }
 

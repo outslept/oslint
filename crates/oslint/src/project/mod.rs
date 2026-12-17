@@ -30,19 +30,17 @@ use self::{
     walk::{Gitignore, WalkError, default_ignored, ignore_matcher, ignored_by, resolve_files},
 };
 use std::{
-    collections::HashMap,
     fs, io,
     path::{Component, Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
 use rayon::prelude::*;
-use serde_json::Value;
 
 use crate::{
     Syntax,
-    config::{Config, ConfigStore},
-    diagnostic::{EditInfo, Issue, StylelintWarning},
+    config::LoadedConfig,
+    diagnostic::{EditInfo, StylelintWarning},
     lint::{DisableReportSetting, LintPatch},
 };
 
@@ -180,233 +178,6 @@ impl LintFlags {
     }
 }
 
-/// A config store together with the ignore matcher built from its `ignoreFiles`.
-pub struct LoadedConfig {
-    store: ConfigStore,
-    ignores: Gitignore,
-    issues: Vec<Issue>,
-    path: Option<PathBuf>,
-}
-
-impl LoadedConfig {
-    /// Stable key of the effective configuration for `path`, used by the file cache.
-    #[must_use]
-    pub fn cache_key(&self, path: &Path) -> String {
-        self.store.resolve(Some(path)).cache_key().to_owned()
-    }
-
-    /// The configuration of this loaded config (for global options and `--print-config`).
-    #[must_use]
-    pub fn config(&self) -> &Config {
-        self.store.config()
-    }
-
-    /// The standard preset.
-    ///
-    /// Config discovery never falls back to this: a run without a config is an error,
-    /// as in Stylelint. It exists for callers that opt in explicitly.
-    pub fn standard(patch: LintPatch) -> Self {
-        Self {
-            store: ConfigStore::new(Config::standard(), patch),
-            ignores: Gitignore::empty(),
-            issues: Vec::new(),
-            path: None,
-        }
-    }
-
-    pub fn from_file(path: &Path, patch: LintPatch) -> Result<Self, ProjectError> {
-        Self::from_file_with_basedir(path, None, patch)
-    }
-
-    pub fn from_file_with_basedir(
-        path: &Path,
-        basedir: Option<&Path>,
-        patch: LintPatch,
-    ) -> Result<Self, ProjectError> {
-        let (config, issues) = Config::from_file_with_basedir(path, basedir).map_err(|error| {
-            ProjectError::Config(ConfigFailure::Load {
-                path: path.to_path_buf(),
-                error,
-            })
-        })?;
-        Self::from_config(config, Some(path.to_path_buf()), issues, patch)
-    }
-
-    /// An inline config object. `base_dir` anchors `ignoreFiles` and `overrides[].files`.
-    pub fn from_json(
-        value: Value,
-        base_dir: &Path,
-        patch: LintPatch,
-    ) -> Result<Self, ProjectError> {
-        let (config, issues) = Config::from_json(value, base_dir)
-            .map_err(|error| ProjectError::Config(ConfigFailure::Inline(error)))?;
-        Self::from_config(config, None, issues, patch)
-    }
-
-    pub(crate) fn from_config(
-        config: Config,
-        path: Option<PathBuf>,
-        issues: Vec<Issue>,
-        patch: LintPatch,
-    ) -> Result<Self, ProjectError> {
-        let ignores = ignore_matcher(config.base_dir(), &[], config.ignore_files())
-            .map_err(|message| ProjectError::Config(ConfigFailure::IgnoreFiles(message)))?;
-        Ok(Self {
-            store: ConfigStore::new(config, patch),
-            ignores,
-            issues,
-            path,
-        })
-    }
-
-    /// The file this config was read from; `None` for the preset and inline configs.
-    pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
-    /// Problems found while loading. The caller decides which of them are fatal.
-    pub fn issues(&self) -> &[Issue] {
-        &self.issues
-    }
-
-    /// Every rule the config enables, in the base rules or in any override.
-    pub fn rule_names(&self) -> impl Iterator<Item = &str> {
-        self.store.config().rule_names()
-    }
-
-    /// Whether the config's own `ignoreFiles` exclude `path`.
-    pub fn is_ignored(&self, path: &Path) -> bool {
-        ignored_by(&self.ignores, path)
-    }
-}
-
-/// Config file selection: an explicit file wins, then the nearest config above the
-/// file's directory, then the one found from the working directory.
-///
-/// Only paths are resolved here; parsing happens once per path in [`ConfigPool`].
-struct ConfigLookup {
-    explicit: Option<PathBuf>,
-    fallback: Option<PathBuf>,
-    /// Directory -> config path. Filled for a whole chain of directories at once.
-    cache: HashMap<PathBuf, Option<PathBuf>>,
-}
-
-impl ConfigLookup {
-    fn new(explicit: Option<&Path>, cwd: &Path) -> Self {
-        let explicit = explicit.map(|path| walk::absolute(cwd, path));
-        let fallback = if explicit.is_some() {
-            None
-        } else {
-            Config::find(cwd)
-        };
-        Self {
-            explicit,
-            fallback,
-            cache: HashMap::new(),
-        }
-    }
-
-    fn find(&mut self, directory: &Path) -> Option<PathBuf> {
-        if let Some(path) = &self.explicit {
-            return Some(path.clone());
-        }
-        if let Some(hit) = self.cache.get(directory) {
-            return hit.clone();
-        }
-        let (found, stop) = match Config::find(directory) {
-            Some(path) => {
-                let stop = path.parent().map(Path::to_path_buf);
-                (Some(path), stop)
-            }
-            None => (self.fallback.clone(), None),
-        };
-        // No config sits between `directory` and the config's own directory, so every
-        // directory in that chain resolves to the same file.
-        for dir in directory.ancestors() {
-            self.cache.insert(dir.to_path_buf(), found.clone());
-            if stop.as_deref() == Some(dir) {
-                break;
-            }
-        }
-        found
-    }
-}
-
-/// Every distinct config of a run, loaded once and addressed by index.
-pub struct ConfigPool {
-    lookup: ConfigLookup,
-    patch: LintPatch,
-    config_basedir: Option<PathBuf>,
-    configs: Vec<LoadedConfig>,
-    index_of: HashMap<PathBuf, usize>,
-}
-
-impl ConfigPool {
-    pub fn new(explicit: Option<&Path>, cwd: &Path, patch: LintPatch) -> Self {
-        Self::with_config_basedir(explicit, cwd, patch, None)
-    }
-
-    pub fn with_config_basedir(
-        explicit: Option<&Path>,
-        cwd: &Path,
-        patch: LintPatch,
-        config_basedir: Option<&Path>,
-    ) -> Self {
-        Self {
-            lookup: ConfigLookup::new(explicit, cwd),
-            patch,
-            config_basedir: config_basedir.map(Path::to_path_buf),
-            configs: Vec::new(),
-            index_of: HashMap::new(),
-        }
-    }
-
-    /// The index of the config that applies to files in `directory`, loading it on first use.
-    ///
-    /// `subject` is the file being linted (or the working directory for anonymous
-    /// stdin). It is only used to name the culprit in the error.
-    ///
-    /// # Errors
-    ///
-    /// A [`ProjectError::Config`] error when no config file applies, or when the one
-    /// that does cannot be loaded.
-    pub fn config_index(
-        &mut self,
-        directory: &Path,
-        subject: &Path,
-    ) -> Result<usize, ProjectError> {
-        self.maybe_config_index(directory, subject)?
-            .ok_or_else(|| ProjectError::no_config(subject))
-    }
-
-    /// Like [`Self::config_index`], but returns `None` when no config is found.
-    pub fn maybe_config_index(
-        &mut self,
-        directory: &Path,
-        _subject: &Path,
-    ) -> Result<Option<usize>, ProjectError> {
-        let Some(path) = self.lookup.find(directory) else {
-            return Ok(None);
-        };
-        if let Some(&index) = self.index_of.get(&path) {
-            return Ok(Some(index));
-        }
-        let loaded = LoadedConfig::from_file_with_basedir(
-            &path,
-            self.config_basedir.as_deref(),
-            self.patch.clone(),
-        )?;
-        self.configs.push(loaded);
-        let index = self.configs.len() - 1;
-        self.index_of.insert(path, index);
-        Ok(Some(index))
-    }
-
-    pub fn configs(&self) -> &[LoadedConfig] {
-        &self.configs
-    }
-}
-
 /// Run-wide ignores: `.stylelintignore` (or the given files), extra patterns and `node_modules`.
 pub struct Ignores {
     matcher: Gitignore,
@@ -540,7 +311,7 @@ pub fn lint_source(
     settings: LintSettings,
 ) -> Linted {
     let kind = path.and_then(FileKind::from_path).unwrap_or(FileKind::Css);
-    let resolved = config.store.resolve(path);
+    let resolved = config.resolve(path);
     let quiet = settings.quiet || resolved.options.quiet;
     let fix = settings
         .fix
@@ -966,7 +737,9 @@ fn sha256(input: &[u8]) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    use crate::config::{Config, ConfigPool};
 
     const SOURCE: &str = "a { color: #ffffff; }";
 
@@ -1275,7 +1048,10 @@ mod tests {
         let dir = TempDir::new("no-config");
         let file = dir.0.join("a.css");
         let mut pool = ConfigPool::new(None, &dir.0, LintPatch::default());
-        let error = pool.config_index(&dir.0, &file).unwrap_err();
+        let error = pool
+            .config_index(&dir.0, &file)
+            .map_err(ProjectError::from)
+            .unwrap_err();
         assert!(matches!(error, ProjectError::Config(_)));
         assert_eq!(
             error.to_string(),
@@ -1308,7 +1084,10 @@ mod tests {
             &dir.0,
             LintPatch::default(),
         );
-        let error = pool.config_index(&dir.0, &dir.0.join("a.css")).unwrap_err();
+        let error = pool
+            .config_index(&dir.0, &dir.0.join("a.css"))
+            .map_err(ProjectError::from)
+            .unwrap_err();
         assert!(matches!(error, ProjectError::Config(_)));
     }
 
@@ -1450,28 +1229,6 @@ mod tests {
             Some(true)
         );
         assert!(patch.report_invalid_scope_disables.is_none());
-    }
-
-    #[test]
-    fn a_lookup_resolves_a_whole_chain_of_directories_at_once() {
-        let dir = TempDir::new("lookup");
-        let nested = dir.0.join("a").join("b");
-        fs::create_dir_all(&nested).unwrap();
-        let config = dir.write(".stylelintrc.json", b"{}");
-
-        let mut lookup = ConfigLookup::new(None, &dir.0);
-        assert_eq!(lookup.find(&nested), Some(config.clone()));
-        assert!(lookup.cache.contains_key(&dir.0.join("a")));
-        assert!(lookup.cache.contains_key(&dir.0));
-        assert_eq!(lookup.find(&dir.0.join("a")), Some(config));
-    }
-
-    #[test]
-    fn an_explicit_config_beats_discovery() {
-        let cwd = std::env::current_dir().unwrap();
-        let mut lookup = ConfigLookup::new(Some(Path::new("custom.json")), &cwd);
-        assert_eq!(lookup.find(&cwd), Some(cwd.join("custom.json")));
-        assert_eq!(lookup.find(&cwd.join("src")), Some(cwd.join("custom.json")));
     }
 
     #[test]

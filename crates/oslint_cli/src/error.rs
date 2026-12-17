@@ -2,7 +2,7 @@
 
 use std::{fmt, io, path::Path};
 
-use oslint::{ErrorKind, ProjectError};
+use oslint::{ErrorKind, ProjectError, ResolveError};
 
 use super::{EXIT_CONFIG, EXIT_FAILURE, EXIT_USAGE};
 
@@ -53,6 +53,12 @@ impl From<ProjectError> for CliError {
             kind: error.kind(),
             message: error.to_string(),
         }
+    }
+}
+
+impl From<ResolveError> for CliError {
+    fn from(error: ResolveError) -> Self {
+        Self::config(error)
     }
 }
 

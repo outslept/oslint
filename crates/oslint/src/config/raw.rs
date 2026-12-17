@@ -15,9 +15,9 @@ use std::{
 use serde_json::{Map, Value};
 
 use super::{
-    model::{Config, ConfigOverride},
+    extend::{RawNode, RawOverride},
+    model::{Config, ConfigFragment, ConfigNode, ConfigOverride},
     overrides::{MAX_OVERRIDES, compile},
-    presets,
 };
 use crate::{
     diagnostic::{Issue, Severity},
@@ -51,78 +51,268 @@ const STYLELINT_UNSUPPORTED_KEYS: &[&str] = &[
     "processors",
 ];
 
-pub(super) fn build(mut table: Table, base_dir: PathBuf) -> (Config, Vec<Issue>) {
-    let print = table.clone();
-    let fingerprint = serde_json::to_string(&Value::Object(table.clone())).unwrap_or_default();
+pub(super) fn build_node(raw: RawNode, base_dir: PathBuf) -> (Config, Vec<Issue>) {
+    let fingerprint = serde_json::to_string(&raw.to_value()).unwrap_or_default();
+    let print = base_print(&raw);
+    let validate = effective_validate(&raw);
     let mut scope = Scope::default();
-    let default_severity = scope.severity(&mut table, "defaultSeverity");
-    let validate_value = scope.bool(&mut table, "validate");
-    let validate = validate_value.unwrap_or(true);
+    let mut node = parse_node(raw, &base_dir, validate, &mut scope);
+    let mut budget = MAX_OVERRIDES;
+    let mut dropped = false;
+    trim_overrides(&mut node, &mut budget, &mut dropped);
+    if dropped {
+        scope.error(
+            "overrides",
+            format!("at most {MAX_OVERRIDES} overrides are supported"),
+        );
+    }
+    let mut slots = 0;
+    assign_slots(&mut node, &mut slots);
+    let base = base_values(&node);
 
     let mut rules = RuleSettings::new();
     let mut null_rules = BTreeSet::new();
-    if let Some(names) = scope.string_list(&mut table, "extends") {
-        for name in names {
-            scope.extend(&name, &mut rules);
-        }
-    }
-    if let Some(value) = table.remove("rules") {
-        for (name, setting) in scope.rules(value, validate) {
-            match setting {
-                Some(setting) => {
-                    rules.insert(name, setting);
-                }
-                None => {
-                    rules.remove(&name);
-                    null_rules.insert(name);
-                }
+    for (name, setting) in base.fragment.rules {
+        match setting {
+            Some(setting) => {
+                rules.insert(name, setting);
+            }
+            None => {
+                rules.remove(&name);
+                null_rules.insert(name);
             }
         }
     }
-
-    let ignore_files = scope
-        .string_list(&mut table, "ignoreFiles")
-        .unwrap_or_default();
-    let language_options = scope.language_options(&mut table).unwrap_or_default();
-    let reference_files = scope
-        .reference_files(&mut table, &base_dir)
-        .unwrap_or_default();
-
     let mut lint = LintOptions::default();
-    scope.lint_patch(&mut table).apply(&mut lint);
+    base.fragment.lint.apply(&mut lint);
 
-    let formatter = scope.string(&mut table, "formatter");
-    let max_warnings = scope.non_negative_integer(&mut table, "maxWarnings");
-    let allow_empty_input = scope.bool(&mut table, "allowEmptyInput");
-    let cache = scope.bool(&mut table, "cache");
-
-    let overrides = match table.remove("overrides") {
-        Some(value) => scope.overrides(value, &base_dir, validate),
-        None => Vec::new(),
-    };
-    let plugins = table.remove("plugins");
-    scope.plugins(plugins);
-    scope.unknown_root_keys(table);
-
+    let overrides = node.overrides.clone();
     let config = Config {
         rules,
         null_rules,
-        ignore_files,
+        ignore_files: base.ignore_files.unwrap_or_default(),
         overrides,
         base_dir,
-        language_options,
+        language_options: base.fragment.language_options.unwrap_or_default(),
         lint,
-        reference_files,
-        default_severity,
-        formatter,
-        max_warnings,
-        allow_empty_input,
-        cache,
-        validate: validate_value,
+        reference_files: base.fragment.reference_files.unwrap_or_default(),
+        default_severity: base.fragment.default_severity,
+        formatter: base.formatter,
+        max_warnings: base.max_warnings,
+        allow_empty_input: base.allow_empty_input,
+        cache: base.cache,
+        validate: base.validate,
         fingerprint,
         print,
+        node,
     };
     (config, scope.issues)
+}
+
+fn effective_validate(node: &RawNode) -> bool {
+    fn value(node: &RawNode) -> Option<bool> {
+        let mut inherited = None;
+        for child in &node.extends {
+            if let Some(child_value) = value(child) {
+                inherited = Some(child_value);
+            }
+        }
+        if let Some(raw) = node.own.get("validate") {
+            return Some(raw.as_bool().unwrap_or(true));
+        }
+        inherited
+    }
+    value(node).unwrap_or(true)
+}
+
+fn parse_node(raw: RawNode, base_dir: &Path, validate: bool, scope: &mut Scope) -> ConfigNode {
+    let RawNode {
+        own,
+        extends,
+        overrides,
+        overrides_shape_error,
+    } = raw;
+    let mut node = scope.node_fields(own, base_dir, validate);
+    if overrides_shape_error.is_some() {
+        scope.error("overrides", "must be an array");
+    }
+    node.extends = extends
+        .into_iter()
+        .map(|child| parse_node(child, base_dir, validate, scope))
+        .collect();
+    let mut items = overrides;
+    if items.len() > MAX_OVERRIDES {
+        scope.error(
+            "overrides",
+            format!("at most {MAX_OVERRIDES} overrides are supported"),
+        );
+        items.truncate(MAX_OVERRIDES);
+    }
+    for (index, item) in items.into_iter().enumerate() {
+        let prefix = format!("overrides[{index}]");
+        let entry = match item {
+            RawOverride::Invalid(value) => scope.nested(prefix, |scope| {
+                scope.override_entry(value, base_dir, validate, Vec::new())
+            }),
+            RawOverride::Entry { own, extends } => {
+                let extends = extends
+                    .into_iter()
+                    .map(|child| parse_node(child, base_dir, validate, scope))
+                    .collect();
+                let value = Value::Object(own);
+                scope.nested(prefix, |scope| {
+                    scope.override_entry(value, base_dir, validate, extends)
+                })
+            }
+        };
+        if let Some(entry) = entry {
+            node.overrides.push(entry);
+        }
+    }
+    node
+}
+
+fn trim_overrides(node: &mut ConfigNode, budget: &mut usize, dropped: &mut bool) {
+    let entries = std::mem::take(&mut node.overrides);
+    for mut entry in entries {
+        if *budget == 0 {
+            *dropped = true;
+            continue;
+        }
+        *budget -= 1;
+        for child in &mut entry.extends {
+            trim_overrides(child, budget, dropped);
+        }
+        node.overrides.push(entry);
+    }
+    for child in &mut node.extends {
+        trim_overrides(child, budget, dropped);
+    }
+}
+
+fn assign_slots(node: &mut ConfigNode, next: &mut usize) {
+    for entry in &mut node.overrides {
+        entry.slot = *next;
+        *next += 1;
+        for child in &mut entry.extends {
+            assign_slots(child, next);
+        }
+    }
+    for child in &mut node.extends {
+        assign_slots(child, next);
+    }
+}
+
+#[derive(Default)]
+struct BaseValues {
+    fragment: ConfigFragment,
+    ignore_files: Option<Vec<String>>,
+    formatter: Option<String>,
+    max_warnings: Option<usize>,
+    allow_empty_input: Option<bool>,
+    cache: Option<bool>,
+    validate: Option<bool>,
+}
+
+impl BaseValues {
+    fn overlay_node(&mut self, node: &ConfigNode) {
+        self.fragment.overlay(&node.own);
+        if node.ignore_files.is_some() {
+            self.ignore_files.clone_from(&node.ignore_files);
+        }
+        if node.formatter.is_some() {
+            self.formatter.clone_from(&node.formatter);
+        }
+        if node.max_warnings.is_some() {
+            self.max_warnings = node.max_warnings;
+        }
+        if node.allow_empty_input.is_some() {
+            self.allow_empty_input = node.allow_empty_input;
+        }
+        if node.cache.is_some() {
+            self.cache = node.cache;
+        }
+        if node.validate.is_some() {
+            self.validate = node.validate;
+        }
+    }
+
+    fn overlay_values(&mut self, higher: &BaseValues) {
+        self.fragment.overlay(&higher.fragment);
+        if higher.ignore_files.is_some() {
+            self.ignore_files.clone_from(&higher.ignore_files);
+        }
+        if higher.formatter.is_some() {
+            self.formatter.clone_from(&higher.formatter);
+        }
+        if higher.max_warnings.is_some() {
+            self.max_warnings = higher.max_warnings;
+        }
+        if higher.allow_empty_input.is_some() {
+            self.allow_empty_input = higher.allow_empty_input;
+        }
+        if higher.cache.is_some() {
+            self.cache = higher.cache;
+        }
+        if higher.validate.is_some() {
+            self.validate = higher.validate;
+        }
+    }
+}
+
+fn base_values(node: &ConfigNode) -> BaseValues {
+    let mut merged = BaseValues::default();
+    for child in &node.extends {
+        merged.overlay_values(&base_values(child));
+    }
+    merged.overlay_node(node);
+    merged
+}
+
+fn base_print(node: &RawNode) -> Table {
+    let mut merged = Table::new();
+    for child in &node.extends {
+        merge_print(&mut merged, &base_print(child));
+    }
+    merge_print(&mut merged, &node.own);
+    merged
+}
+
+fn merge_print(lower: &mut Table, higher: &Table) {
+    for (key, value) in higher {
+        match key.as_str() {
+            "rules" => match (lower.get_mut(key), value) {
+                (Some(Value::Object(rules)), Value::Object(higher_rules)) => {
+                    for (name, setting) in higher_rules {
+                        rules.insert(name.clone(), setting.clone());
+                    }
+                }
+                _ => {
+                    lower.insert(key.clone(), value.clone());
+                }
+            },
+            "plugins" | "processors" => {
+                let mut combined = match lower.remove(key) {
+                    Some(Value::Array(items)) => items,
+                    Some(other) => vec![other],
+                    None => Vec::new(),
+                };
+                let higher_items: Vec<Value> = match value {
+                    Value::Array(items) => items.clone(),
+                    other => vec![other.clone()],
+                };
+                for item in higher_items {
+                    if !combined.contains(&item) {
+                        combined.push(item);
+                    }
+                }
+                lower.insert(key.clone(), Value::Array(combined));
+            }
+            _ => {
+                lower.insert(key.clone(), value.clone());
+            }
+        }
+    }
 }
 
 fn severity_of(value: &Value) -> Option<Severity> {
@@ -255,22 +445,6 @@ impl Scope {
 
     // ---- compound keys ----------------------------------------------------------------
 
-    fn extend(&mut self, name: &str, rules: &mut RuleSettings) {
-        let Some(found) = presets::lookup(name) else {
-            self.error(
-                "extends",
-                format!(
-                    "Unsupported extends {name:?}: only the built-in recommended and standard \
-                     presets are available"
-                ),
-            );
-            return;
-        };
-        let mut local = Vec::new();
-        presets::apply(found.preset, rules, &mut local);
-        self.append(local);
-    }
-
     fn rules(&mut self, value: Value, validate: bool) -> BTreeMap<String, Option<RuleSetting>> {
         let Value::Object(map) = value else {
             self.error("rules", "must be an object");
@@ -377,27 +551,41 @@ impl Scope {
         })
     }
 
-    fn overrides(&mut self, value: Value, base_dir: &Path, validate: bool) -> Vec<ConfigOverride> {
-        let Value::Array(mut items) = value else {
-            self.error("overrides", "must be an array");
-            return Vec::new();
+    fn node_fields(&mut self, mut table: Table, base_dir: &Path, validate: bool) -> ConfigNode {
+        let default_severity = self.severity(&mut table, "defaultSeverity");
+        let validate_value = self.bool(&mut table, "validate");
+        let rules = match table.remove("rules") {
+            Some(value) => self.rules(value, validate),
+            None => BTreeMap::new(),
         };
-        if items.len() > MAX_OVERRIDES {
-            self.error(
-                "overrides",
-                format!("at most {MAX_OVERRIDES} overrides are supported"),
-            );
-            items.truncate(MAX_OVERRIDES);
+        let ignore_files = self.string_list(&mut table, "ignoreFiles");
+        let language_options = self.language_options(&mut table);
+        let reference_files = self.reference_files(&mut table, base_dir);
+        let lint = self.lint_patch(&mut table);
+        let formatter = self.string(&mut table, "formatter");
+        let max_warnings = self.non_negative_integer(&mut table, "maxWarnings");
+        let allow_empty_input = self.bool(&mut table, "allowEmptyInput");
+        let cache = self.bool(&mut table, "cache");
+        let plugins = table.remove("plugins");
+        self.plugins(plugins);
+        self.unknown_root_keys(table);
+        ConfigNode {
+            own: ConfigFragment {
+                rules,
+                language_options,
+                reference_files,
+                lint,
+                default_severity,
+            },
+            ignore_files,
+            formatter,
+            max_warnings,
+            allow_empty_input,
+            cache,
+            validate: validate_value,
+            extends: Vec::new(),
+            overrides: Vec::new(),
         }
-        let mut out = Vec::with_capacity(items.len());
-        for (index, item) in items.into_iter().enumerate() {
-            let prefix = self.path(&format!("overrides[{index}]"));
-            let entry = self.nested(prefix, |scope| {
-                scope.override_entry(item, base_dir, validate)
-            });
-            out.extend(entry);
-        }
-        out
     }
 
     fn override_entry(
@@ -405,6 +593,7 @@ impl Scope {
         item: Value,
         base_dir: &Path,
         validate: bool,
+        extends: Vec<ConfigNode>,
     ) -> Option<ConfigOverride> {
         let Value::Object(mut table) = item else {
             self.error("", "must be an object");
@@ -476,11 +665,13 @@ impl Scope {
 
         Some(ConfigOverride {
             matcher: matcher?,
+            slot: 0,
             rules,
             language_options,
             reference_files,
             lint,
             default_severity: own_severity,
+            extends,
             print,
         })
     }
@@ -564,10 +755,8 @@ mod tests {
     // ---- helpers ----------------------------------------------------------------------
 
     fn parse_at(base: &Path, value: Value) -> (Config, Vec<Issue>) {
-        let Value::Object(table) = value else {
-            panic!("test config must be an object")
-        };
-        build(table, base.to_path_buf())
+        crate::config::Config::from_json(value, base)
+            .expect("test config must load without a fatal error")
     }
 
     fn parse(value: Value) -> (Config, Vec<Issue>) {
@@ -700,19 +889,16 @@ mod tests {
     }
 
     #[test]
-    fn unknown_extends_and_root_keys_are_errors() {
-        let (_, issues) = parse(json!({ "extends": "nope", "bogus": 1 }));
-        let errors = errors(&issues);
-        assert!(has(&errors, "extends: Unsupported extends \"nope\""));
-        assert!(has(&errors, "bogus: Unknown config property"));
+    fn unknown_root_keys_are_errors() {
+        let (_, issues) = parse(json!({ "bogus": 1 }));
+        assert!(has(&errors(&issues), "bogus: Unknown config property"));
     }
 
     #[test]
-    fn a_bad_extends_does_not_stop_the_rest_of_the_config() {
-        let (config, issues) =
-            parse(json!({ "extends": "nope", "rules": { "block-no-empty": true } }));
-        assert!(has(&errors(&issues), "Unsupported extends"));
-        assert!(config.rules.contains_key("block-no-empty"));
+    fn a_missing_extended_package_is_a_fatal_load_error() {
+        let error = Config::from_json(json!({ "extends": "nope" }), &current_dir())
+            .expect_err("missing package must fail");
+        assert!(error.to_string().contains("Could not find \"nope\""));
     }
 
     #[test]
@@ -1089,10 +1275,6 @@ mod tests {
         ));
         assert!(has(
             &errors,
-            "overrides[3].extends: is not supported inside overrides"
-        ));
-        assert!(has(
-            &errors,
             "overrides[3].bogus: Unknown override property"
         ));
     }
@@ -1428,7 +1610,11 @@ mod tests {
 
         let mut panicked = Vec::new();
         let mut attempt = |label: String, config: Value| {
-            if catch_unwind(AssertUnwindSafe(|| parse(config))).is_err() {
+            if catch_unwind(AssertUnwindSafe(|| {
+                let _ = Config::from_json(config, &current_dir());
+            }))
+            .is_err()
+            {
                 panicked.push(label);
             }
         };

@@ -11,10 +11,14 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{
-    ConfigPool, FileCache, Ignores, LintError, LintSettings, Linted, LoadedConfig, ProjectError,
-    UsageError, absolute, lint_files_cached, lint_source,
+    FileCache, Ignores, LintError, LintSettings, Linted, ProjectError, UsageError, absolute,
+    lint_files_cached, lint_source,
 };
-use crate::{diagnostic::Issue, lint::LintPatch};
+use crate::{
+    config::{ConfigPool, LoadedConfig},
+    diagnostic::Issue,
+    lint::LintPatch,
+};
 
 const DEFAULT_CACHE_STRATEGY: &str = "metadata";
 const DEFAULT_CODE_LABEL: &str = "<input css 1>";
@@ -277,7 +281,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                 return Err(ProjectError::Usage(UsageError::ConfigNotObject));
             }
             let base = basedir.map_or_else(|| cwd.clone(), |dir| absolute(&cwd, &dir));
-            let loaded = LoadedConfig::from_json(value, &base, patch.clone())?;
+            let loaded = LoadedConfig::from_json_with_cwd(value, &base, &cwd, patch.clone())?;
             (Some(loaded), None, None)
         }
         RunConfig::File { path, basedir } => (None, path, basedir.map(|dir| absolute(&cwd, &dir))),

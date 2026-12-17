@@ -8,18 +8,20 @@ mod project;
 pub mod rules;
 mod utils;
 
-pub use config::{Config, ConfigError, ConfigStore, ResolvedConfig};
+pub use config::{
+    Config, ConfigError, ConfigPool, ConfigStore, LoadedConfig, ResolveError, ResolvedConfig,
+};
 pub use lint::diagnostic;
 pub use lint::{DisableReportSetting, LintPatch};
 pub use oxc_css_parser::Syntax;
 pub use project::file_kind;
 pub use project::runner;
 pub use project::{
-    CacheError, ConfigFailure, ConfigPool, ErrorKind, FileCache, Formatter, Ignores, IoError,
-    LintError, LintFlags, LintSettings, Linted, LoadedConfig, MaxWarningsExceeded, ProjectError,
-    RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores, RunInput, RunOutput, RunOverrides,
-    RunRequest, RunRule, SourceText, UnknownFormatter, UsageError, absolute, custom_url, lint_file,
-    lint_files, lint_files_cached, lint_source, run,
+    CacheError, ConfigFailure, ErrorKind, FileCache, Formatter, Ignores, IoError, LintError,
+    LintFlags, LintSettings, Linted, MaxWarningsExceeded, ProjectError, RunCache, RunConfig,
+    RunConfigIssue, RunFile, RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, RunRule,
+    SourceText, UnknownFormatter, UsageError, absolute, custom_url, lint_file, lint_files,
+    lint_files_cached, lint_source, run,
 };
 pub use utils::text::strip_terminal_sequences;
 

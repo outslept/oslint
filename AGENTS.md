@@ -46,7 +46,7 @@ Keep this table current. Every row has a test whose name says what differs.
 
 | Id | Deviation | Reason | Status |
 | --- | --- | --- | --- |
-| D1 | `.stylelintrc*` and `stylelint.config.*` in JS/TS are unsupported ("use JSON or YAML"); JSON, YAML (`.stylelintrc`, `.yaml`, `.yml`) and `$import` configs are read | no JS runtime in the binary | permanent for JS/TS; pinned by `js_config_files_differ_from_stylelint_they_are_unsupported` and system tests `005`, `006` and `007` |
+| D1 | `.stylelintrc*`, `stylelint.config.*` and `extends` targets in JS/TS are unsupported ("use JSON or YAML"); JSON, YAML (`.stylelintrc`, `.yaml`, `.yml`), relative and `node_modules` JSON/YAML `extends`, inline `extends` objects and `$import` configs are read | no JS runtime in the binary | permanent for JS/TS; pinned by `js_config_files_differ_from_stylelint_they_are_unsupported`, `js_extends_differ_from_stylelint_they_are_unsupported` and system tests `005`, `006` and `007` |
 | D2 | JS plugins, `customSyntax` paths/modules, `processors`, JS `formatter` modules, and the JS plugin-authoring exports (`rules`, `createPlugin`, `utils`, `reference`) are not supported; the built-in plugins `stylelint-order`, `stylelint-scss` and `stylelint-less` (including their path/index forms) are accepted in `plugins` and their rules are built in, while other plugin entries warn; built-in formatter and syntax names and formatter functions passed to the Node wrapper are; Stylelint-only config keys produce a warning `Issue` | no JS runtime | permanent; must stay a warning, never a silent drop; pinned by `js_custom_syntax_modules_differ_from_stylelint_they_are_not_supported` |
 | D4 | `--fix=lax` cannot repair files with syntax errors (no `postcss-safe-parser`) | parser | gap |
 | D5 | Less mixin calls with trailing selector parts, interpolated property names, Less maps, Sass nested-property parents and bare `@content` are treated as standard syntax; Stylelint treats them as non-standard (verify) | scanner heuristic | gap; align and flip the pinning tests |
@@ -92,9 +92,9 @@ utils   lint::diagnostic              leaves: no crate-internal dependencies upw
  rules       CssRule trait, RuleEnum, setting/validate, RuleSet, ~230 rule files,
              tester (cfg(test) harness in rules::tester)
    |
- config      load, raw, model, overrides, store, presets
+ config      load, extend, raw, model, overrides, store, resolver, presets
    |
- project     mod (config pool, ignores, cache, SourceText),
+ project     mod (ignores, cache, SourceText),
              pass (parse + lint pass), execute, fix,
              runner (per-file pipeline, embedded sections),
              run (shared lint-run service), walk, file_kind
@@ -126,7 +126,8 @@ Workspace crates above the core library:
 - Domain errors are typed in `project/error.rs`: `ProjectError::kind()` returns
   `Usage`, `Config`, `Io` or `Lint`; the CLI maps the kind to its exit code, NAPI to its
   node error status, and LSP notices keep the kind. Never recover a category from message
-  text.
+  text. The config resolver returns its own `config::ResolveError`; `ProjectError` maps it
+  into `ConfigFailure` so `config` does not name `project`.
 - `fs` / `env` access in the core library only in `project::{mod, walk}` and `config/load.rs`;
   the CLI crate may use them in its `lib`/`main` modules. Everything else takes text and values.
 - `lint` is the rule-facing API and has no `crate::rules|project|config` imports.
@@ -213,19 +214,22 @@ Helpers shared between files are `pub(super)`; do not widen further.
 
 ## Config
 
-- Loading: `Config::from_file`, `Config::from_file_with_basedir`, `Config::find(start)`,
-  `Config::standard()` (the default when no config is found). JSON, YAML and
-  `package.json` `$import` are read; JS/TS configs are D1. Presets are JSON under
-  `config/presets/`.
+- Loading: `config::resolver::{LoadedConfig, ConfigPool}` discovers, loads and caches configs;
+  `Config::from_file`, `Config::from_file_with_basedir`, `Config::find(start)` and
+  `Config::standard()` (the default when no config is found) sit below. JSON, YAML,
+  `package.json` and `$import` are read; JS/TS configs and `extends` targets are D1.
+  `extends` resolves built-in presets, relative JSON/YAML files, JSON/YAML packages under
+  `node_modules` (from the config directory, then `cwd`), inline objects and arrays
+  recursively, including `overrides[].extends`. Presets are JSON under `config/presets/`.
 - Goal: accept every config Stylelint accepts. Current config gaps are D1 (JS/TS only), D7,
   D8, D9, D17 and D18; do not add oslint-only keys.
-- Overrides are limited to `MAX_OVERRIDES` (64); `files` made only of `!` globs is an error;
-  `extends` inside an override is an error (verify these three against Stylelint before
-  treating them as final).
+- Overrides are limited to `MAX_OVERRIDES` (64) across the resolved config tree; `files` made
+  only of `!` globs is an error. `extends` inside an override follows Stylelint's merge
+  order (root and override own fields beat all extended configs; later extends win).
 - `ConfigStore::resolve(path)` returns a cached `Arc<ResolvedConfig>`; the compiled `RuleSet`
   is built lazily once per resolved config.
 - `Config::from_json_str` is `#[cfg(test)]` and panics on error-level issues; production code
-  goes through `raw::build` and returns the issues.
+  goes through `extend::resolve_root` and `raw::build_node`, and returns the issues.
 
 ## Testing
 

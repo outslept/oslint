@@ -86,7 +86,7 @@ pub(super) fn current_dir() -> PathBuf {
 }
 
 /// Makes `path` absolute (against the working directory) and resolves `.`/`..` segments.
-fn absolute(path: &Path) -> PathBuf {
+pub(super) fn absolute(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     normalize(&absolute).into_owned()
 }
@@ -131,7 +131,7 @@ pub(super) fn normalize(path: &Path) -> Cow<'_, Path> {
     }
 }
 
-fn parent_of(path: &Path) -> PathBuf {
+pub(super) fn parent_of(path: &Path) -> PathBuf {
     path.parent().map_or_else(current_dir, Path::to_path_buf)
 }
 
@@ -153,6 +153,152 @@ fn parse_error(path: &Path, message: impl Into<String>) -> ConfigError {
         path: path.to_path_buf(),
         message: message.into(),
     }
+}
+
+fn is_path_lookup(lookup: &str) -> bool {
+    lookup.starts_with("./") || lookup.starts_with("../") || Path::new(lookup).is_absolute()
+}
+
+fn append_extension(path: &Path, extension: &str) -> PathBuf {
+    let mut text = path.as_os_str().to_os_string();
+    text.push(".");
+    text.push(extension);
+    PathBuf::from(text)
+}
+
+fn resolve_existing_target(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        return Some(absolute(path));
+    }
+    for extension in ["json", "yaml", "yml"] {
+        let candidate = append_extension(path, extension);
+        if candidate.is_file() {
+            return Some(absolute(&candidate));
+        }
+    }
+    None
+}
+
+fn exports_target(value: &Value) -> Option<&str> {
+    match value {
+        Value::String(target) => Some(target),
+        Value::Object(map) => {
+            if let Some(dot) = map.get(".") {
+                return exports_target(dot);
+            }
+            for key in ["import", "default", "node", "require"] {
+                if let Some(target) = map.get(key).and_then(exports_target) {
+                    return Some(target);
+                }
+            }
+            map.values().find_map(exports_target)
+        }
+        _ => None,
+    }
+}
+
+fn package_manifest(package_dir: &Path) -> Option<Value> {
+    let text = fs::read_to_string(package_dir.join(PACKAGE_JSON)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn resolve_package_target(package_dir: &Path, subpath: Option<&str>) -> Option<PathBuf> {
+    let manifest = package_manifest(package_dir);
+    if let Some(subpath) = subpath.filter(|subpath| !subpath.is_empty()) {
+        if let Some(exports) = manifest
+            .as_ref()
+            .and_then(|manifest| manifest.get("exports"))
+        {
+            let key = format!("./{subpath}");
+            if let Some(target) = exports.get(key).and_then(exports_target)
+                && let Some(path) = resolve_existing_target(&package_dir.join(target))
+            {
+                return Some(path);
+            }
+        }
+        return resolve_existing_target(&package_dir.join(subpath));
+    }
+
+    if let Some(manifest) = &manifest {
+        if let Some(target) = manifest.get("exports").and_then(exports_target)
+            && let Some(path) = resolve_existing_target(&package_dir.join(target))
+        {
+            return Some(path);
+        }
+        if let Some(target) = manifest.get("main").and_then(Value::as_str)
+            && let Some(path) = resolve_existing_target(&package_dir.join(target))
+        {
+            return Some(path);
+        }
+    }
+    for name in [
+        "index.json",
+        "index.yaml",
+        "index.yml",
+        "index.js",
+        "index.cjs",
+        "index.mjs",
+    ] {
+        let candidate = package_dir.join(name);
+        if candidate.is_file() {
+            return Some(absolute(&candidate));
+        }
+    }
+    if manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("stylelint"))
+        .is_some_and(|value| !value.is_null())
+    {
+        return Some(absolute(&package_dir.join(PACKAGE_JSON)));
+    }
+    None
+}
+
+fn resolve_package(lookup: &str, config_dir: &Path, cwd: &Path) -> Option<PathBuf> {
+    let normalized = lookup.replace('\\', "/");
+    let (package, subpath) = if let Some(rest) = normalized.strip_prefix('@') {
+        let mut parts = rest.splitn(3, '/');
+        let scope = parts.next()?;
+        let name = parts.next()?;
+        (format!("@{scope}/{name}"), parts.next())
+    } else {
+        let mut parts = normalized.splitn(2, '/');
+        let name = parts.next()?;
+        (name.to_owned(), parts.next())
+    };
+
+    for start in [config_dir, cwd] {
+        for directory in start.ancestors() {
+            let package_dir = directory.join("node_modules").join(&package);
+            if package_dir.is_dir()
+                && let Some(path) = resolve_package_target(&package_dir, subpath)
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Resolves an `extends` lookup against `config_dir`, falling back to `cwd` for
+/// package modules. Path-like values resolve to a JSON/YAML file; bare names resolve
+/// through `node_modules` using `exports`, `main`, or an index JSON/YAML file.
+pub(super) fn resolve_extend_target(
+    lookup: &str,
+    config_dir: &Path,
+    cwd: &Path,
+) -> Result<PathBuf, ConfigError> {
+    let path = if is_path_lookup(lookup) {
+        // Stylelint resolves path-like lookups through Node's module resolver, which
+        // requires the filename and extension to be present.
+        let joined = config_dir.join(lookup);
+        joined.is_file().then(|| absolute(&joined))
+    } else {
+        resolve_package(lookup, config_dir, cwd)
+    };
+    path.ok_or_else(|| ConfigError::NotFound {
+        lookup: lookup.to_owned(),
+    })
 }
 
 fn decode_utf16(bytes: &[u8], big_endian: bool) -> String {
@@ -347,7 +493,10 @@ fn resolve_imports(
 /// Reads and parses one config file, applying package extraction and `$import`.
 /// `Ok(None)` means an empty file, `null`, or a package file without a non-null
 /// `stylelint` value.
-fn load_value(path: &Path, stack: &mut Vec<PathBuf>) -> Result<Option<Value>, ConfigError> {
+pub(super) fn load_value(
+    path: &Path,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Option<Value>, ConfigError> {
     let bytes = fs::read(path).map_err(|source| io_error(path, source))?;
     let text = decode_text(path, bytes)?;
     if text.trim().is_empty() {
@@ -425,6 +574,14 @@ impl Config {
         path: &Path,
         basedir: Option<&Path>,
     ) -> Result<(Config, Vec<Issue>), ConfigError> {
+        Self::from_file_with_context(path, basedir, &current_dir())
+    }
+
+    pub(crate) fn from_file_with_context(
+        path: &Path,
+        basedir: Option<&Path>,
+        cwd: &Path,
+    ) -> Result<(Config, Vec<Issue>), ConfigError> {
         let path = absolute(path);
         if matches!(format_of(&path), Format::Unsupported) {
             return Err(ConfigError::Unsupported { path });
@@ -441,7 +598,13 @@ impl Config {
             return Err(ConfigError::NotAnObject { path });
         };
         let base_dir = basedir.map_or_else(|| parent_of(&path), Path::to_path_buf);
-        Ok(raw::build(table, base_dir))
+        let mut extend_stack = vec![path];
+        let (node, extend_issues) =
+            super::extend::resolve_root(table, &base_dir, cwd, &mut extend_stack)?;
+        let (config, raw_issues) = raw::build_node(node, base_dir);
+        let mut issues = extend_issues;
+        issues.extend(raw_issues);
+        Ok((config, issues))
     }
 
     /// The configuration used when no config file exists: the `oslint:standard` preset.
@@ -502,12 +665,29 @@ impl Config {
     /// # Errors
     ///
     /// [`ConfigError::InlineNotAnObject`] if `value` is not an object.
+    #[cfg(test)]
     pub(crate) fn from_json(
         value: Value,
         base_dir: &Path,
     ) -> Result<(Config, Vec<Issue>), ConfigError> {
+        Self::from_json_with_cwd(value, base_dir, &current_dir())
+    }
+
+    pub(crate) fn from_json_with_cwd(
+        value: Value,
+        base_dir: &Path,
+        cwd: &Path,
+    ) -> Result<(Config, Vec<Issue>), ConfigError> {
         match value {
-            Value::Object(table) => Ok(raw::build(table, base_dir.to_path_buf())),
+            Value::Object(table) => {
+                let mut stack = Vec::new();
+                let (node, extend_issues) =
+                    super::extend::resolve_root(table, base_dir, cwd, &mut stack)?;
+                let (config, raw_issues) = raw::build_node(node, base_dir.to_path_buf());
+                let mut issues = extend_issues;
+                issues.extend(raw_issues);
+                Ok((config, issues))
+            }
             _ => Err(ConfigError::InlineNotAnObject),
         }
     }
@@ -1204,6 +1384,313 @@ mod tests {
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(config.base_dir(), base);
         assert_eq!(config.reference_files, [base.join("tokens.scss")]);
+    }
+
+    #[test]
+    fn relative_extends_resolve_recursively_and_later_extends_win() {
+        let dir = TempDir::new("extends-relative");
+        dir.write(
+            "nested/base.json",
+            r#"{ "rules": {
+                "block-no-empty": true,
+                "length-zero-no-unit": true,
+                "color-named": "always-where-possible",
+                "number-max-precision": 2
+            } }"#,
+        );
+        dir.write(
+            "middle.json",
+            r#"{ "extends": "./nested/base.json",
+                 "rules": { "number-max-precision": 3 } }"#,
+        );
+        dir.write(
+            "last.json",
+            r#"{ "rules": {
+                "block-no-empty": null,
+                "number-max-precision": 4
+            } }"#,
+        );
+        let path = dir.write(
+            ".stylelintrc.json",
+            r#"{ "extends": ["./middle.json", "./last.json"],
+                 "rules": { "color-named": "never" } }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(!config.rules.contains_key("block-no-empty"));
+        assert!(config.null_rules.contains("block-no-empty"));
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert_eq!(
+            config.rules["number-max-precision"].primary,
+            serde_json::json!(4)
+        );
+        assert_eq!(
+            config.rules["color-named"].primary,
+            serde_json::json!("never")
+        );
+    }
+
+    #[test]
+    fn extends_are_relative_to_config_basedir_and_rebase_ignore_files() {
+        let dir = TempDir::new("extends-basedir");
+        dir.write(
+            "shared/base.json",
+            r#"{ "ignoreFiles": "vendor/**",
+                 "rules": { "block-no-empty": true } }"#,
+        );
+        let path = dir.write(
+            "configs/.stylelintrc.json",
+            r#"{ "extends": "../shared/base.json" }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("block-no-empty"));
+        assert_eq!(config.ignore_files, ["../shared/vendor/**"]);
+
+        let other = dir.write(
+            "other/.stylelintrc.json",
+            r#"{ "extends": "./base-in-shared.json" }"#,
+        );
+        dir.write(
+            "shared/base-in-shared.json",
+            r#"{ "rules": { "length-zero-no-unit": true } }"#,
+        );
+        let (config, issues) =
+            Config::from_file_with_basedir(&other, Some(&dir.0.join("shared"))).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert_eq!(config.base_dir(), dir.0.join("shared"));
+    }
+
+    #[test]
+    fn extends_accepts_an_inline_object() {
+        let dir = TempDir::new("extends-inline-object");
+        let value = serde_json::json!({
+            "extends": { "rules": { "block-no-empty": true } }
+        });
+        let (config, issues) = Config::from_json(value, &dir.0).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("block-no-empty"));
+    }
+
+    #[test]
+    fn extends_resolves_json_and_yaml_packages_from_node_modules_ancestors() {
+        let dir = TempDir::new("extends-packages");
+        dir.write(
+            "node_modules/stylelint-config-json/package.json",
+            r#"{ "name": "stylelint-config-json", "main": "index.json" }"#,
+        );
+        dir.write(
+            "node_modules/stylelint-config-json/index.json",
+            r#"{ "rules": { "block-no-empty": true } }"#,
+        );
+        dir.write(
+            "node_modules/stylelint-config-yaml/package.json",
+            r#"{ "name": "stylelint-config-yaml", "stylelint": { "rules": { "length-zero-no-unit": true } } }"#,
+        );
+        dir.write(
+            "node_modules/@scope/stylelint-config/package.json",
+            r#"{ "name": "@scope/stylelint-config", "exports": "./index.json" }"#,
+        );
+        dir.write(
+            "node_modules/@scope/stylelint-config/index.json",
+            r#"{ "rules": { "color-named": "never" } }"#,
+        );
+        let path = dir.write(
+            "project/configs/.stylelintrc.json",
+            r#"{ "extends": [
+                "stylelint-config-json",
+                "stylelint-config-yaml",
+                "@scope/stylelint-config"
+            ] }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("block-no-empty"));
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert!(config.rules.contains_key("color-named"));
+    }
+
+    #[test]
+    fn missing_package_extends_error_matches_stylelint() {
+        let dir = TempDir::new("extends-missing-package");
+        let path = dir.write(
+            ".stylelintrc.json",
+            r#"{ "extends": "stylelint-config-missing" }"#,
+        );
+        let error = load_error(&path);
+        assert!(matches!(error, ConfigError::NotFound { .. }));
+        assert_eq!(
+            error.to_string(),
+            "Could not find \"stylelint-config-missing\". Do you need to install the package, use the \"configBasedir\" option or add the filename and extension to the path?"
+        );
+    }
+
+    #[test]
+    fn validate_false_in_an_extended_config_skips_rule_validation() {
+        let dir = TempDir::new("extends-validate");
+        dir.write(
+            "base.json",
+            r#"{ "validate": false, "rules": { "no-such-rule": true } }"#,
+        );
+        let path = dir.write(".stylelintrc.json", r#"{ "extends": "./base.json" }"#);
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("no-such-rule"));
+        assert_eq!(config.validate, Some(false));
+    }
+
+    #[test]
+    fn js_extends_differ_from_stylelint_they_are_unsupported() {
+        // D1: Stylelint loads JS/TS configs through its module resolver; oslint reads
+        // JSON/YAML only and reports the unsupported format instead of executing code.
+        let dir = TempDir::new("extends-js");
+        dir.write("base.js", "module.exports = { rules: {} };");
+        let path = dir.write(".stylelintrc.json", r#"{ "extends": "./base.js" }"#);
+        assert!(matches!(load_error(&path), ConfigError::Unsupported { .. }));
+
+        dir.write(
+            "node_modules/stylelint-config-js/package.json",
+            r#"{ "name": "stylelint-config-js", "main": "index.js" }"#,
+        );
+        dir.write(
+            "node_modules/stylelint-config-js/index.js",
+            "module.exports = { rules: {} };",
+        );
+        let path = dir.write(
+            "package.json.config.json",
+            r#"{ "extends": "stylelint-config-js" }"#,
+        );
+        assert!(matches!(load_error(&path), ConfigError::Unsupported { .. }));
+    }
+
+    #[test]
+    fn path_extends_requires_the_filename_and_extension() {
+        let dir = TempDir::new("extends-extension");
+        dir.write("base.json", r#"{ "rules": { "block-no-empty": true } }"#);
+        let path = dir.write(".stylelintrc.json", r#"{ "extends": "./base" }"#);
+        assert!(matches!(load_error(&path), ConfigError::NotFound { .. }));
+    }
+
+    #[test]
+    fn circular_extends_is_an_error() {
+        let dir = TempDir::new("extends-cycle");
+        dir.write("b.json", r#"{ "extends": "./a.json" }"#);
+        let path = dir.write("a.json", r#"{ "extends": "./b.json" }"#);
+        let error = load_error(&path);
+        assert!(matches!(error, ConfigError::CircularExtends { .. }));
+    }
+
+    fn primary(config: &Config, path: &Path, rule: &str) -> Value {
+        let printed = config.print_value(path);
+        printed["rules"][rule].clone()
+    }
+
+    #[test]
+    fn matching_override_extends_apply_after_root_extends() {
+        let dir = TempDir::new("extends-override-priority");
+        dir.write(
+            "precision-4.json",
+            r#"{ "rules": { "number-max-precision": 4 } }"#,
+        );
+        dir.write(
+            "precision-8.json",
+            r#"{ "rules": { "number-max-precision": 8 } }"#,
+        );
+        let base = dir.0.clone();
+        let file = base.join("style.css");
+
+        let from_override = serde_json::json!({
+            "extends": [base.join("precision-4.json")],
+            "overrides": [{ "files": ["*.css"], "extends": [base.join("precision-8.json")] }]
+        });
+        let (config, issues) = Config::from_json(from_override, &base).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(
+            primary(&config, &file, "number-max-precision"),
+            serde_json::json!([8])
+        );
+
+        let own_rule_wins = serde_json::json!({
+            "extends": [base.join("precision-4.json")],
+            "rules": { "number-max-precision": 1 },
+            "overrides": [{ "files": ["*.css"], "extends": [base.join("precision-8.json")] }]
+        });
+        let (config, _) = Config::from_json(own_rule_wins, &base).expect("loads");
+        assert_eq!(
+            primary(&config, &file, "number-max-precision"),
+            serde_json::json!([1])
+        );
+
+        let override_rule_wins = serde_json::json!({
+            "extends": [base.join("precision-4.json")],
+            "rules": { "number-max-precision": 1 },
+            "overrides": [{
+                "files": ["*.css"],
+                "extends": [base.join("precision-8.json")],
+                "rules": { "number-max-precision": 2 }
+            }]
+        });
+        let (config, _) = Config::from_json(override_rule_wins, &base).expect("loads");
+        assert_eq!(
+            primary(&config, &file, "number-max-precision"),
+            serde_json::json!([2])
+        );
+    }
+
+    #[test]
+    fn override_extends_can_reference_a_config_with_its_own_overrides() {
+        let dir = TempDir::new("extends-override-nested");
+        dir.write(
+            "simple-rule.json",
+            r#"{ "rules": { "color-named": "always-where-possible" } }"#,
+        );
+        dir.write(
+            "extending-simple-rule.json",
+            r#"{ "extends": "./simple-rule.json",
+                 "rules": { "block-no-empty": true },
+                 "overrides": [{ "files": ["*.css"], "rules": { "color-named": "never" } }] }"#,
+        );
+        let path = dir.write(
+            "extends-in-overrides.json",
+            r#"{ "rules": {},
+                 "overrides": [{
+                     "files": ["*.css"],
+                     "extends": "./extending-simple-rule.json"
+                 }] }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        let file = dir.0.join("style.css");
+        assert_eq!(
+            primary(&config, &file, "block-no-empty"),
+            serde_json::json!([true])
+        );
+        assert_eq!(
+            primary(&config, &file, "color-named"),
+            serde_json::json!(["never"])
+        );
+    }
+
+    #[test]
+    fn root_own_rules_beat_overrides_from_extended_configs() {
+        let dir = TempDir::new("extends-child-override");
+        dir.write(
+            "base.json",
+            r#"{ "rules": { "length-zero-no-unit": true },
+                 "overrides": [{ "files": ["*.css"], "rules": { "block-no-empty": null } }] }"#,
+        );
+        let path = dir.write(
+            ".stylelintrc.json",
+            r#"{ "extends": "./base.json",
+                 "rules": { "block-no-empty": true } }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(
+            primary(&config, &dir.0.join("style.css"), "block-no-empty"),
+            serde_json::json!([true])
+        );
     }
 
     #[test]

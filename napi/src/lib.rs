@@ -505,7 +505,8 @@ pub fn resolve_config_json(
     let patch = oslint::LintPatch::default();
     let value = if let Some(config) = inline {
         let base = config_basedir.clone().unwrap_or_else(|| cwd.clone());
-        let loaded = LoadedConfig::from_json(config, &base, patch).map_err(napi_error)?;
+        let loaded = LoadedConfig::from_json_with_cwd(config, &base, &cwd, patch)
+            .map_err(|error| napi_error(error.into()))?;
         loaded.config().print_value(&file)
     } else {
         let mut pool = ConfigPool::with_config_basedir(
@@ -517,7 +518,7 @@ pub fn resolve_config_json(
         let directory = file.parent().map_or_else(|| cwd.clone(), Path::to_path_buf);
         let Some(index) = pool
             .maybe_config_index(&directory, &file)
-            .map_err(napi_error)?
+            .map_err(|error| napi_error(error.into()))?
         else {
             return Ok(None);
         };

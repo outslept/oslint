@@ -120,6 +120,17 @@ fn file(preset: Preset) -> &'static PresetFile {
     }
 }
 
+/// The raw JSON shape of a built-in preset, for the `extends` resolver.
+pub(super) fn value(preset: Preset) -> Value {
+    let file = file(preset);
+    let mut map = Map::new();
+    if let Some(extends) = &file.extends {
+        map.insert("extends".into(), Value::String(extends.clone()));
+    }
+    map.insert("rules".into(), Value::Object(file.rules.clone()));
+    Value::Object(map)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

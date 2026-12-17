@@ -86,12 +86,7 @@ impl ConfigStore {
     /// A store that resolves relative file paths against `cwd`. Performs no I/O.
     #[must_use]
     pub fn with_cwd(config: Config, cli: LintPatch, cwd: PathBuf) -> Self {
-        let matchers = config
-            .overrides
-            .iter()
-            .map(|entry| entry.matcher.clone())
-            .collect();
-        let selector = OverrideSelector::new(cwd, matchers);
+        let selector = OverrideSelector::new(cwd, config.override_matchers());
         Self {
             config,
             cli,
@@ -130,39 +125,42 @@ impl ConfigStore {
 
     fn build(&self, mask: u64) -> ResolvedConfig {
         let config = &self.config;
-        let mut rules = config.rules.clone();
-        let mut null_rules = config.null_rules.clone();
-        let mut reference_files = config.reference_files.clone();
-        let mut options = config.lint.clone();
-        options.language.clone_from(&config.language_options);
-        let mut default_severity = config.default_severity;
-
-        for (index, entry) in config.overrides.iter().enumerate() {
-            if (mask >> index) & 1 == 0 {
-                continue;
-            }
-            for (name, setting) in &entry.rules {
+        let (mut rules, null_rules, reference_files, mut options, default_severity) = if mask == 0 {
+            let mut options = config.lint.clone();
+            options.language.clone_from(&config.language_options);
+            (
+                config.rules.clone(),
+                config.null_rules.clone(),
+                config.reference_files.clone(),
+                options,
+                config.default_severity,
+            )
+        } else {
+            let fragment = config.fragment_for(mask);
+            let mut rules = RuleSettings::new();
+            let mut null_rules = BTreeSet::new();
+            for (name, setting) in fragment.rules {
                 match setting {
                     Some(setting) => {
-                        rules.insert(name.clone(), setting.clone());
+                        rules.insert(name, setting);
                     }
                     None => {
-                        rules.remove(name);
-                        null_rules.insert(name.clone());
+                        rules.remove(&name);
+                        null_rules.insert(name);
                     }
                 }
             }
-            if let Some(language) = &entry.language_options {
-                options.language.clone_from(language);
-            }
-            if let Some(files) = &entry.reference_files {
-                reference_files.clone_from(files);
-            }
-            if entry.default_severity.is_some() {
-                default_severity = entry.default_severity;
-            }
-            entry.lint.apply(&mut options);
-        }
+            let mut options = LintOptions::default();
+            fragment.lint.apply(&mut options);
+            options.language = fragment.language_options.unwrap_or_default();
+            (
+                rules,
+                null_rules,
+                fragment.reference_files.unwrap_or_default(),
+                options,
+                fragment.default_severity,
+            )
+        };
         self.cli.apply(&mut options);
 
         // Stylelint reads defaultSeverity from the merged config of the file; a rule and a

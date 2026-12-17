@@ -36,7 +36,10 @@ names:
 
 `extends` accepts these names, plus `oslint:recommended`, `stylelint:recommended`,
 `stylelint-config-recommended`, `oslint:standard`, `stylelint:standard` and
-`stylelint-config-standard`. Any other `extends` value is a configuration error.
+`stylelint-config-standard`. It also accepts relative JSON/YAML files, JSON/YAML
+packages installed under `node_modules` (resolved from the config directory and then
+the working directory), inline config objects and arrays of those. A missing target is
+a configuration error with Stylelint's message. JavaScript/TypeScript targets are D1.
 
 Autofix is available for rules that are fixable upstream, through `oslint --fix` or
 the Node `fix` option.
@@ -150,7 +153,7 @@ config directory.
 
 `.json` files are read as JSON. `.yaml`, `.yml` and extensionless files such as
 `.stylelintrc` are read as YAML, which also accepts JSON syntax. JavaScript and
-TypeScript config files are found during discovery and then rejected with
+TypeScript config files (including `extends` targets in those formats) are rejected with
 `Unsupported config format in ...: use JSON or YAML` and exit 78, so they do not
 silently fall through to a parent config.
 
@@ -163,10 +166,10 @@ with the containing file applied last. Self-imports and cycles are errors.
 | Key | Behaviour |
 | --- | --- |
 | `rules` | Read; `null` disables a rule, an array gives primary and secondary options, a string sets severity |
-| `extends` | Read; maps to one of the built-in presets listed above; other names are errors |
+| `extends` | Read; preset names, relative JSON/YAML files, JSON/YAML packages, inline objects or arrays; resolved recursively with later entries taking precedence over earlier ones, and the config's own fields over all of them |
 | `defaultSeverity` | Read |
 | `ignoreFiles` | Read; becomes a Git-ignore style matcher rooted at the config directory |
-| `overrides` | Read; `files` globs match the linted path, and rules, reference files and lint options merge on top; `languageOptions` replaces the base entry (D7). `extends` inside an override is an error |
+| `overrides` | Read; `files` globs match the linted path, and rules, reference files, lint options and `extends` merge on top with Stylelint's priority (own rules beat extended configs); `languageOptions` replaces the base entry (D7) |
 | `languageOptions` | Read; custom syntax definitions and directionality |
 | `referenceFiles` | Read and resolved, for future rule use; rules do not consume it yet |
 | `plugins` | The built-in names `stylelint-order`, `stylelint-scss` and `stylelint-less` are accepted silently; other entries produce a warning and are ignored |
@@ -333,7 +336,7 @@ gaps. They are pinned by tests with names ending in
 
 | Id | Difference |
 | --- | --- |
-| D1 | `.stylelintrc*` and `stylelint.config.*` in JS/TS are not executed; the error asks for JSON or YAML. JSON, YAML (`.stylelintrc`, `.yaml`, `.yml`) and `package.json` `$import` configs are read. |
+| D1 | `.stylelintrc*`, `stylelint.config.*` and `extends` targets in JS/TS are not executed; the error asks for JSON or YAML. JSON, YAML (`.stylelintrc`, `.yaml`, `.yml`), relative and `node_modules` JSON/YAML `extends`, inline `extends` objects and `package.json` `$import` configs are read. |
 | D2 | JS plugins, `customSyntax` paths/modules, `processors`, JS `formatter` modules and JS plugin-authoring exports (`rules`, `createPlugin`, `utils`, `reference`) are unsupported. The built-in `stylelint-order`, `stylelint-scss` and `stylelint-less` plugin names (and path/index forms) are accepted in `plugins`; other plugin entries warn and are ignored. Built-in formatter/syntax names and formatter functions passed to the Node wrapper work. Stylelint-only config keys that are not implemented produce a warning. |
 | D4 | `--fix=lax` cannot repair files with fatal syntax errors because there is no `postcss-safe-parser` fallback. |
 | D5 | Less mixin calls with trailing selector parts, interpolated property names, Less maps, Sass nested-property parents and bare `@content` are treated as standard syntax, while Stylelint treats them as non-standard (verify). |

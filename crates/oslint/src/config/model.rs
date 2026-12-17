@@ -42,11 +42,153 @@ pub struct Config {
     pub(super) fingerprint: String,
     /// The source object, kept in key order for `--print-config` and `resolveConfig`.
     pub(super) print: Map<String, Value>,
+    /// The parsed config tree used to apply file-specific overrides and their `extends`.
+    pub(super) node: ConfigNode,
+}
+
+/// The fields that take part in the `extends`/`overrides` merge for one config.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ConfigFragment {
+    pub(super) rules: BTreeMap<String, Option<RuleSetting>>,
+    pub(super) language_options: Option<LanguageOptions>,
+    pub(super) reference_files: Option<Vec<PathBuf>>,
+    pub(super) lint: LintPatch,
+    pub(super) default_severity: Option<Severity>,
+}
+
+impl ConfigFragment {
+    /// Overlays `higher` onto `self` following Stylelint's `mergeConfigs`.
+    pub(super) fn overlay(&mut self, higher: &ConfigFragment) {
+        for (name, setting) in &higher.rules {
+            self.rules.insert(name.clone(), setting.clone());
+        }
+        if higher.language_options.is_some() {
+            self.language_options.clone_from(&higher.language_options);
+        }
+        if higher.reference_files.is_some() {
+            self.reference_files.clone_from(&higher.reference_files);
+        }
+        if higher.default_severity.is_some() {
+            self.default_severity = higher.default_severity;
+        }
+        overlay_lint(&mut self.lint, &higher.lint);
+    }
+
+    /// The fragment contributed by an override's own fields.
+    fn from_override(entry: &ConfigOverride) -> Self {
+        let mut rules = BTreeMap::new();
+        for (name, setting) in &entry.rules {
+            rules.insert(name.clone(), setting.clone());
+        }
+        Self {
+            rules,
+            language_options: entry.language_options.clone(),
+            reference_files: entry.reference_files.clone(),
+            lint: entry.lint.clone(),
+            default_severity: entry.default_severity,
+        }
+    }
+}
+
+fn overlay_lint(lower: &mut LintPatch, higher: &LintPatch) {
+    let LintPatch {
+        ignore_disables,
+        quiet,
+        fix,
+        report_needless_disables,
+        report_invalid_scope_disables,
+        report_descriptionless_disables,
+        report_unscoped_disables,
+        compute_edit_info,
+        configuration_comment,
+    } = higher;
+    if ignore_disables.is_some() {
+        lower.ignore_disables = *ignore_disables;
+    }
+    if quiet.is_some() {
+        lower.quiet = *quiet;
+    }
+    if fix.is_some() {
+        lower.fix = *fix;
+    }
+    if compute_edit_info.is_some() {
+        lower.compute_edit_info = *compute_edit_info;
+    }
+    if configuration_comment.is_some() {
+        lower
+            .configuration_comment
+            .clone_from(configuration_comment);
+    }
+    if report_needless_disables.is_some() {
+        lower
+            .report_needless_disables
+            .clone_from(report_needless_disables);
+    }
+    if report_invalid_scope_disables.is_some() {
+        lower
+            .report_invalid_scope_disables
+            .clone_from(report_invalid_scope_disables);
+    }
+    if report_descriptionless_disables.is_some() {
+        lower
+            .report_descriptionless_disables
+            .clone_from(report_descriptionless_disables);
+    }
+    if report_unscoped_disables.is_some() {
+        lower
+            .report_unscoped_disables
+            .clone_from(report_unscoped_disables);
+    }
+}
+
+/// A parsed config node: its own fields, extended configs and overrides.
+#[derive(Clone, Default)]
+pub(super) struct ConfigNode {
+    pub(super) own: ConfigFragment,
+    pub(super) ignore_files: Option<Vec<String>>,
+    pub(super) formatter: Option<String>,
+    pub(super) max_warnings: Option<usize>,
+    pub(super) allow_empty_input: Option<bool>,
+    pub(super) cache: Option<bool>,
+    pub(super) validate: Option<bool>,
+    pub(super) extends: Vec<ConfigNode>,
+    pub(super) overrides: Vec<ConfigOverride>,
+}
+
+impl ConfigNode {
+    /// Evaluates this config for a file with the given override-mask. Bit positions
+    /// follow the pre-order assigned at parse time.
+    pub(super) fn evaluate(&self, mask: u64) -> ConfigFragment {
+        let mut own = self.own.clone();
+        let mut override_extends: Vec<&ConfigNode> = Vec::new();
+        for entry in &self.overrides {
+            if (mask >> entry.slot) & 1 == 0 {
+                continue;
+            }
+            own.overlay(&ConfigFragment::from_override(entry));
+            for child in &entry.extends {
+                override_extends.push(child);
+            }
+        }
+
+        let mut extended = ConfigFragment::default();
+        for child in &self.extends {
+            extended.overlay(&child.evaluate(mask));
+        }
+        for child in override_extends {
+            extended.overlay(&child.evaluate(mask));
+        }
+        extended.overlay(&own);
+        extended
+    }
 }
 
 /// One entry of `overrides[]`. The glob is compiled and the rules are parsed at load time.
+#[derive(Clone)]
 pub(super) struct ConfigOverride {
     pub(super) matcher: Override,
+    /// Bit position in the override mask used by [`ConfigStore`](super::ConfigStore).
+    pub(super) slot: usize,
     /// `None` means the rule is switched off in this override.
     pub(super) rules: BTreeMap<String, Option<RuleSetting>>,
     pub(super) language_options: Option<LanguageOptions>,
@@ -54,6 +196,8 @@ pub(super) struct ConfigOverride {
     pub(super) lint: LintPatch,
     /// The `defaultSeverity` of this override; `None` when it sets none.
     pub(super) default_severity: Option<Severity>,
+    /// Configs extended by this override.
+    pub(super) extends: Vec<ConfigNode>,
     /// The raw override object without `files`, for `print_value`.
     pub(super) print: Map<String, Value>,
 }
@@ -81,6 +225,7 @@ impl Config {
             validate: None,
             fingerprint: String::new(),
             print: Map::new(),
+            node: ConfigNode::default(),
         }
     }
 
@@ -133,45 +278,33 @@ impl Config {
     pub fn print_value(&self, path: &Path) -> Value {
         let mut merged = self.print.clone();
         merged.remove("overrides");
+        merged.remove("extends");
         let normalized_path = super::load::normalize(path);
-        let mut matched: Vec<&ConfigOverride> = Vec::new();
-        for entry in &self.overrides {
-            if entry
-                .matcher
-                .matched(&*normalized_path, false)
-                .is_whitelist()
-            {
-                merge_config_maps(&mut merged, &entry.print);
-                matched.push(entry);
+        merge_matched_prints(&self.node, &normalized_path, &mut merged);
+
+        let matchers = self.override_matchers();
+        let mut mask = 0u64;
+        for (index, matcher) in matchers.iter().enumerate() {
+            if index < 64 && matcher.matched(&*normalized_path, false).is_whitelist() {
+                mask |= 1u64 << index;
             }
         }
-        merged.remove("extends");
+        let fragment = self.node.evaluate(mask);
 
-        let raw_rule_keys: Vec<String> = merged
+        let mut raw_rule_keys: Vec<String> = merged
             .get("rules")
             .and_then(Value::as_object)
             .map(|rules| rules.keys().cloned().collect())
             .unwrap_or_default();
-        let mut seen = BTreeSet::new();
+        for name in fragment.rules.keys() {
+            if !raw_rule_keys.contains(name) {
+                raw_rule_keys.push(name.clone());
+            }
+        }
         let mut rules = Map::new();
         for name in raw_rule_keys {
-            seen.insert(name.clone());
-            let value = self.rule_value(&name, &matched);
+            let value = rule_value_from_fragment(&fragment, &name);
             rules.insert(name, value);
-        }
-        for name in self.rules.keys().chain(&self.null_rules) {
-            if seen.insert(name.clone()) {
-                let value = self.rule_value(name, &matched);
-                rules.insert(name.clone(), value);
-            }
-        }
-        for entry in &matched {
-            for name in entry.rules.keys() {
-                if seen.insert(name.clone()) {
-                    let value = self.rule_value(name, &matched);
-                    rules.insert(name.clone(), value);
-                }
-            }
         }
         if merged.contains_key("rules") || !rules.is_empty() {
             merged.insert("rules".into(), Value::Object(rules));
@@ -192,58 +325,91 @@ impl Config {
         Value::Object(merged)
     }
 
-    fn rule_value(&self, name: &str, matched: &[&ConfigOverride]) -> Value {
-        if !crate::rules::is_known_rule(name) {
-            return json!([]);
-        }
-        enum Effective<'a> {
-            Null,
-            Set(&'a RuleSetting),
-            Absent,
-        }
-        let mut state = if let Some(setting) = self.rules.get(name) {
-            Effective::Set(setting)
-        } else if self.null_rules.contains(name) {
-            Effective::Null
-        } else {
-            Effective::Absent
-        };
-        for entry in matched {
-            if let Some(slot) = entry.rules.get(name) {
-                state = match slot {
-                    Some(setting) => Effective::Set(setting),
-                    None => Effective::Null,
-                };
-            }
-        }
-        match state {
-            Effective::Set(setting) => match &setting.secondary {
-                Some(secondary) => {
-                    json!([setting.primary.clone(), Value::Object(secondary.clone())])
-                }
-                None => json!([setting.primary.clone()]),
-            },
-            Effective::Null => Value::Null,
-            Effective::Absent => json!([]),
-        }
-    }
-
     /// Names of every rule the config enables, in the base rules or in any override.
     pub(crate) fn rule_names(&self) -> impl Iterator<Item = &str> {
-        let overridden = self.overrides.iter().flat_map(|entry| {
-            entry
-                .rules
-                .iter()
-                .filter(|(_, setting)| setting.is_some())
-                .map(|(name, _)| name.as_str())
-        });
-        self.rules.keys().map(String::as_str).chain(overridden)
+        fn collect<'a>(node: &'a ConfigNode, names: &mut Vec<&'a str>) {
+            for entry in &node.overrides {
+                for (name, setting) in &entry.rules {
+                    if setting.is_some() {
+                        names.push(name.as_str());
+                    }
+                }
+                for child in &entry.extends {
+                    collect(child, names);
+                }
+            }
+            for child in &node.extends {
+                collect(child, names);
+            }
+        }
+        let mut names = Vec::new();
+        collect(&self.node, &mut names);
+        self.rules
+            .keys()
+            .map(String::as_str)
+            .chain(names)
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    /// Override matchers in slot order, used to select the matching overrides for a file.
+    pub(super) fn override_matchers(&self) -> Vec<Override> {
+        fn collect(node: &ConfigNode, out: &mut Vec<Override>) {
+            for entry in &node.overrides {
+                out.push(entry.matcher.clone());
+                for child in &entry.extends {
+                    collect(child, out);
+                }
+            }
+            for child in &node.extends {
+                collect(child, out);
+            }
+        }
+        let mut matchers = Vec::new();
+        collect(&self.node, &mut matchers);
+        matchers
+    }
+
+    /// The fragment that applies to a file; `None` means stdin and no overrides.
+    pub(super) fn fragment_for(&self, mask: u64) -> ConfigFragment {
+        self.node.evaluate(mask)
     }
 
     /// Enabled rule settings. Test-only: production code goes through `ConfigStore`.
     #[cfg(test)]
     pub(crate) fn rules(&self) -> &RuleSettings {
         &self.rules
+    }
+}
+
+fn merge_matched_prints(node: &ConfigNode, path: &Path, target: &mut Map<String, Value>) {
+    for child in &node.extends {
+        merge_matched_prints(child, path, target);
+    }
+    for entry in &node.overrides {
+        if !entry.matcher.matched(path, false).is_whitelist() {
+            continue;
+        }
+        for child in &entry.extends {
+            merge_matched_prints(child, path, target);
+        }
+        merge_config_maps(target, &entry.print);
+    }
+}
+
+fn rule_value_from_fragment(fragment: &ConfigFragment, name: &str) -> Value {
+    if !crate::rules::is_known_rule(name) {
+        return json!([]);
+    }
+    match fragment.rules.get(name) {
+        Some(Some(setting)) => match &setting.secondary {
+            Some(secondary) => {
+                json!([setting.primary.clone(), Value::Object(secondary.clone())])
+            }
+            None => json!([setting.primary.clone()]),
+        },
+        Some(None) => Value::Null,
+        None => json!([]),
     }
 }
 
@@ -420,6 +586,12 @@ pub enum ConfigError {
     MissingStylelintKey {
         path: PathBuf,
     },
+    NotFound {
+        lookup: String,
+    },
+    CircularExtends {
+        path: PathBuf,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -450,6 +622,15 @@ impl fmt::Display for ConfigError {
             }
             Self::MissingStylelintKey { path } => {
                 write!(f, "{}: no \"stylelint\" property", path.display())
+            }
+            Self::NotFound { lookup } => {
+                write!(
+                    f,
+                    "Could not find \"{lookup}\". Do you need to install the package, use the \"configBasedir\" option or add the filename and extension to the path?"
+                )
+            }
+            Self::CircularExtends { path } => {
+                write!(f, "Circular extends detected in {}", path.display())
             }
         }
     }
