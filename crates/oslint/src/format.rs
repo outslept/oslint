@@ -25,7 +25,6 @@ use std::fmt::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
-use clap::ValueEnum;
 use serde::Serialize;
 
 pub use self::presentation::Terminal;
@@ -40,7 +39,7 @@ const SEPARATOR: &str = "  ";
 // four cells of a row.
 const MARGIN_WIDTHS: usize = INDENT.len() + 1 + 3 * SEPARATOR.len();
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formatter {
     Compact,
     Json,
@@ -303,7 +302,7 @@ pub struct Context<'a> {
 
 /// Whether colour is enabled for a terminal, honouring an explicit CLI choice.
 #[must_use]
-pub(crate) fn color_enabled(overridden: Option<bool>, terminal: &Terminal) -> bool {
+pub fn color_enabled(overridden: Option<bool>, terminal: &Terminal) -> bool {
     color_supported(overridden, terminal.stdout_is_tty)
 }
 

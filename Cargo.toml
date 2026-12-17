@@ -11,6 +11,7 @@ license = "MIT"
 
 [workspace.dependencies]
 oslint = { path = "crates/oslint", version = "0.1.0" }
+oslint_language_server = { path = "crates/oslint_language_server", version = "0.1.0" }
 clap = { version = "4.6.8", features = ["derive"] }
 criterion2 = { version = "3.2.0", default-features = false } # Benchmarking
 globset = "0.4.21"
@@ -21,6 +22,8 @@ oxc-yaml-parser = "0.0.9"
 rayon = "1.12.0"
 regex = "1.13.2"
 serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }
+tower-lsp-server = { version = "0.24.0-rc.1", features = ["url-url"] }
 # Object keys keep their insertion order and numbers are parsed exactly, as in JavaScript
 # (option objects are printed in error texts).
 serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip"] }

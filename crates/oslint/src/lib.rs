@@ -3,7 +3,6 @@
 //! See [`rules`] for rule configuration and CSS examples, and [`utils`] for the
 //! source, AST, and configuration helpers used by rule implementations.
 
-pub mod cli;
 pub mod config;
 pub mod format;
 mod lint;
@@ -134,12 +133,10 @@ mod tests {
     #[test]
     fn top_level_src_entries_match_layers() {
         const TOP_LEVEL: &[&str] = &[
-            "cli.rs",
             "config",
             "format.rs",
             "lib.rs",
             "lint",
-            "main.rs",
             "project",
             "rules",
             "utils",

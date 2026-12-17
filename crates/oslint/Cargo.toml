@@ -14,7 +14,6 @@ categories = ["command-line-utilities", "development-tools", "web-programming"]
 workspace = true
 
 [dependencies]
-clap = { workspace = true }
 globset = { workspace = true }
 icu_properties = "2.4.0"
 ignore = { workspace = true }

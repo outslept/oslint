@@ -48,7 +48,7 @@ npm install --save-dev oslint     # provides the `oslint` binary and Node API
 ```
 
 ```sh
-cargo install --path . --bin oslint
+cargo install --path crates/oslint_cli --bin oslint
 ```
 
 Release builds are published for Linux (x64 and arm64), macOS (x64 and arm64) and
@@ -103,9 +103,26 @@ stylesheet, so redirecting stdout does not capture the report.
 | `--ignore-disables` | Ignore `stylelint-disable` comments |
 | `--report-needless-disables`, `--report-invalid-scope-disables`, `--report-descriptionless-disables`, `--report-unscoped-disables` | Report suspicious disable comments |
 | `-o, --output-file <PATH>` | Also write the uncolored report to a file |
+| `--lsp` | Start the Stylelint-compatible language server over stdio |
 | `-v, --version` | Print the version |
 
 With no paths and no piped input, oslint prints help and exits 0.
+
+## Editor integration
+
+Start the Stylelint-compatible language server over stdio with:
+
+```sh
+oslint --lsp
+```
+
+The server follows the `@stylelint/language-server` protocol surface, so existing editor
+settings under `stylelint.*` apply (`config`, `configFile`, `configBasedir`, `customSyntax`,
+`ignorePath`, `run`, `validate`, `snippet`, `rules.customizations`, `lintFiles.glob` and
+`codeAction.disableRuleComment.location`). It publishes diagnostics, offers quick fixes,
+disable-comment completions, fix-all code actions, the `stylelint.applyAutoFix`,
+`stylelint.openRuleDoc`, `stylelint.lintFiles` and `stylelint.clearAllProblems` commands, and
+maps `workspace/configuration` and file-watch events.
 
 ### Exit codes
 

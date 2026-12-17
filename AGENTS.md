@@ -3,8 +3,10 @@
 `oslint` is a **drop-in replacement for Stylelint**: same CLI, same config files, same rule
 names, options, messages, positions, fixes and exit codes, implemented in Rust for speed.
 It parses with `oxc_css_parser` (an AST, no compilation of preprocessor syntax) and runs rules
-over that AST. The crate is a library plus a thin binary (`src/main.rs` only calls
-`oslint::cli::run`).
+over that AST. The workspace has `crates/oslint` (the linter library), `crates/oslint_cli`
+(the `oslint` binary and CLI: argument parsing, reporting, exit codes, `--lsp`),
+`crates/oslint_language_server` (the Stylelint-compatible LSP library built on
+`tower-lsp-server`), and `tasks/*` (conformance and benchmark tooling).
 
 Conversation with the maintainer is in Russian. **Everything in the repository is English**:
 code comments (`//`, `///`, `//!`), test comments, commit messages, docs, this file.
@@ -94,25 +96,30 @@ utils   lint::diagnostic              leaves: no crate-internal dependencies upw
  project     mod (config pool, ignores, cache, SourceText),
              pass (parse + lint pass), execute, fix,
              runner (per-file pipeline, embedded sections), walk, file_kind
-   |
- cli         argument parsing, printing issues, exit codes
 ```
 
-- The root of `src/` stays flat and small: `lib.rs`, `main.rs`, `cli.rs`, `format.rs` and
-  the module directories `config`, `lint`, `project`, `rules`, `utils`.
-  `diagnostic` (with `LineIndex` and `Issue`) is part of `lint`; `LintPatch` lives with
-  `LintOptions` in `lint/options.rs`. `file_kind`, `runner`, `pass`, `fix`, `walk` live
+Workspace crates above the core library:
+
+- `crates/oslint_language_server` — library with no `main.rs`; depends on `oslint` and owns
+  the Stylelint-compatible LSP surface (settings under `stylelint`, diagnostics, code
+  actions, completions, formatting, commands).
+- `crates/oslint_cli` — the `oslint` binary and CLI (argument parsing, printing issues, exit
+  codes, `--lsp`); depends on `oslint` and `oslint_language_server`.
+- `crates/oslint` — the linter library only. The root of `crates/oslint/src` stays flat and
+  small: `lib.rs`, `format.rs` and the module directories `config`, `lint`, `project`, `rules`,
+  `utils`. `diagnostic` (with `LineIndex` and `Issue`) is part of `lint`; `LintPatch` lives
+  with `LintOptions` in `lint/options.rs`. `file_kind`, `runner`, `pass`, `fix`, `walk` live
   under `project`. The old root-level paths are kept as `pub use` re-exports in `lib.rs`.
-- `cli` prints issues and picks exit codes. Nothing below it prints or exits.
-- `fs` / `env` access only in `main`, `cli`, `project::{mod, walk}`, `config/load.rs`.
-  Everything else takes text and values.
-- `lint` is the rule-facing API and has no `crate::rules|project|config|cli` imports.
-  `config` has no `crate::project|cli`. Rules touch `project`/`config` only under
+- The CLI prints issues and picks exit codes. Nothing in `oslint` prints or exits.
+- `fs` / `env` access in the core library only in `project::{mod, walk}` and `config/load.rs`;
+  the CLI crate may use them in its `main`/`cli` modules. Everything else takes text and values.
+- `lint` is the rule-facing API and has no `crate::rules|project|config` imports.
+  `config` has no `crate::project` imports. Rules touch `project`/`config` only under
   `#[cfg(test)]` (the `rules::tester` module).
 - `top_level_src_entries_match_layers` in `lib.rs` pins the top-level `src/` entries. A new
   top-level entry must be assigned a layer there.
-- `lib.rs` exposes only what the CLI, tests and embedders need. Prefer `pub(crate)`; a plain
-  `pub` item needs a reason.
+- `lib.rs` exposes only what the CLI crate, tests and embedders need. Prefer `pub(crate)`; a
+  plain `pub` item needs a reason.
 
 ## Behaviour owners
 

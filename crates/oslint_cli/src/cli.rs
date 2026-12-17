@@ -1,6 +1,6 @@
 //! Command line interface: argument parsing, reporting and exit codes.
 //!
-//! The lint run itself (configs, ignores, linting, fixes) lives in [`crate::project`].
+//! The lint run itself (configs, ignores, linting, fixes) lives in `oslint::project`.
 
 use std::{
     borrow::Cow,
@@ -14,14 +14,14 @@ use std::{
 
 use clap::{CommandFactory, Parser, ValueEnum};
 
-use crate::{
+use oslint::{
+    LintPatch,
     diagnostic::{EditInfo, StylelintWarning},
     file_kind::syntax_from_name,
     format::{
         Context, Entry, Fixable, FixedRule, Formatter, Item, ItemFix, RuleMetadata, Severity,
         Terminal, color_enabled, render,
     },
-    lint::LintPatch,
     project::{
         self, ConfigPool, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, ProjectError,
         SourceText, absolute,
@@ -265,6 +265,13 @@ struct Cli {
     output_file: Option<PathBuf>,
 
     #[arg(
+        long,
+        conflicts_with = "paths",
+        help = "Start the Stylelint-compatible language server over stdio"
+    )]
+    lsp: bool,
+
+    #[arg(
         short = 'v',
         long = "version",
         action = clap::ArgAction::Version,
@@ -498,7 +505,7 @@ struct ConfigGlobalOptions {
     cache: Option<bool>,
 }
 
-fn config_global_options(config: &crate::config::Config) -> ConfigGlobalOptions {
+fn config_global_options(config: &oslint::config::Config) -> ConfigGlobalOptions {
     ConfigGlobalOptions {
         formatter: config.formatter().map(str::to_owned),
         allow_empty_input: config.allow_empty_input(),
@@ -709,6 +716,37 @@ fn write_output_file(path: &Path, report: &str) -> CliResult<()> {
         .map_err(|error| CliError::io(path, error))
 }
 
+fn lsp_options(cli: &Cli, cwd: &Path) -> oslint_language_server::Options {
+    let config = cli.config.as_deref().map(|path| absolute(cwd, path));
+    let config_basedir = cli
+        .config_basedir
+        .as_deref()
+        .map(|path| absolute(cwd, path));
+    let ignore_path = cli
+        .ignore_path
+        .iter()
+        .map(|path| absolute(cwd, path))
+        .collect();
+    oslint_language_server::Options {
+        cwd: cwd.to_path_buf(),
+        config,
+        config_basedir,
+        patch: cli_patch(cli),
+        custom_syntax: cli.custom_syntax.as_deref().and_then(syntax_from_name),
+        quiet: cli.quiet,
+        validate: cli.validate(),
+        ignore_path,
+        ignore_pattern: cli.ignore_pattern.clone(),
+        default_ignores: !cli.disable_default_ignores,
+    }
+}
+
+fn run_lsp(cli: &Cli) -> CliResult<u8> {
+    let cwd = std::env::current_dir().map_err(CliError::failure)?;
+    oslint_language_server::run_stdio(lsp_options(cli, &cwd)).map_err(CliError::failure)?;
+    Ok(EXIT_OK)
+}
+
 fn lint(cli: Cli) -> CliResult<u8> {
     if cli.print_config {
         return print_config(&cli);
@@ -720,6 +758,9 @@ fn lint(cli: Cli) -> CliResult<u8> {
             EXIT_USAGE,
             format!("Unsupported customSyntax: {name}"),
         ));
+    }
+    if cli.lsp {
+        return run_lsp(&cli);
     }
     if cli.paths.is_empty() && io::stdin().is_terminal() {
         if cli.stdin {
@@ -814,13 +855,8 @@ mod tests {
         checked_formatter, format_report, fs, lint_source, max_warnings_exceeded_text,
         write_output_file,
     };
-    use crate::format::Terminal;
-    use crate::{
-        config::Config,
-        lint::LintPatch,
-        walk::{ignore_matcher, ignored_by},
-    };
     use clap::Parser;
+    use oslint::{LintPatch, format::Terminal};
     use serde_json::{Value, json};
 
     fn loaded(config: Value) -> LoadedConfig {
@@ -828,13 +864,7 @@ mod tests {
     }
 
     fn loaded_with(config: Value, patch: LintPatch) -> LoadedConfig {
-        LoadedConfig::from_config(
-            Config::from_json_for_tests(config).0,
-            None,
-            Vec::new(),
-            patch,
-        )
-        .unwrap()
+        LoadedConfig::from_json(config, &std::env::temp_dir(), patch).unwrap()
     }
 
     /// A terminal that is no tty, with Unicode symbols enabled.
@@ -1201,13 +1231,17 @@ mod tests {
 
     #[test]
     fn configured_ignore_files_match_paths_under_the_config_directory() {
-        let config = Config::from_json_for_tests(json!({"ignoreFiles": ["vendor/**"]})).0;
         let cwd = std::env::current_dir().unwrap();
         let root = cwd.join("project");
-        let matcher = ignore_matcher(&root, &[], config.ignore_files()).unwrap();
-        assert!(ignored_by(&matcher, &root.join("vendor/reset.css")));
-        assert!(!ignored_by(&matcher, &root.join("src/reset.css")));
-        assert!(!ignored_by(&matcher, &cwd.join("vendor/reset.css")));
+        let config = LoadedConfig::from_json(
+            json!({"ignoreFiles": ["vendor/**"]}),
+            &root,
+            LintPatch::default(),
+        )
+        .unwrap();
+        assert!(config.is_ignored(&root.join("vendor/reset.css")));
+        assert!(!config.is_ignored(&root.join("src/reset.css")));
+        assert!(!config.is_ignored(&cwd.join("vendor/reset.css")));
     }
 
     #[test]
@@ -1232,9 +1266,9 @@ mod tests {
     #[test]
     fn a_false_flag_leaves_the_configured_report_alone() {
         let cli = Cli::try_parse_from(["oslint"]).unwrap();
-        let patch = crate::project::LintFlags {
+        let patch = oslint::project::LintFlags {
             report_needless_disables: Some(false),
-            ..crate::project::LintFlags::default()
+            ..oslint::project::LintFlags::default()
         }
         .patch();
         let config = loaded_with(
@@ -1268,9 +1302,9 @@ mod tests {
                 .any(|w| w.rule == "--report-needless-disables")
         };
         assert!(!reports_needless(LintPatch::default()));
-        let flag = crate::project::LintFlags {
+        let flag = oslint::project::LintFlags {
             report_needless_disables: Some(true),
-            ..crate::project::LintFlags::default()
+            ..oslint::project::LintFlags::default()
         }
         .patch();
         assert!(reports_needless(flag));
