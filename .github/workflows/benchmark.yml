@@ -3,6 +3,15 @@ name: Benchmark
 on:
   pull_request:
     types: [opened, synchronize]
+    paths:
+      - "crates/**/*.rs"
+      - "crates/**/Cargo.toml"
+      - "tasks/benchmark/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/scripts/benchmark-instructions.sh"
+      - ".github/workflows/benchmark.yml"
   push:
     branches: [dev, main]
     paths:
