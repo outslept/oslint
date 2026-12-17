@@ -33,6 +33,7 @@ test:
 # Install hygiene tools used by CI (one-time local setup; needs Cargo).
 hygiene-install:
     cargo install --locked cargo-shear typos-cli
+    cargo install --locked cargo-deny --version 0.22.3
 
 # Check for unused Rust dependencies.
 shear:
@@ -55,7 +56,7 @@ benchmark *args:
     cargo bench --locked -p oslint-benchmark {{args}}
 
 # The full CI Rust quality gate, runnable locally.
-check: check-versions fmt-check clippy-strict test conformance-check shear typos
+check: check-versions fmt-check clippy-strict test conformance-check shear typos deny
 
 # --- Build and run -----------------------------------------------------------
 

@@ -32,8 +32,10 @@ ignore = []
 # oslint and oslint-napi are MIT. Everything below comes from dependencies.
 allow = [
     "Apache-2.0",
+    "BSD-3-Clause", # subtle, aws-lc-sys
     "ISC",
     "MIT",
+    "MIT-0",       # aws-lc-sys
     "Unicode-3.0", # unicode-ident, pulled in by regex
     "BSL-1.0",     # Boost; harmless, appears in small no_std dependencies
 ]
@@ -42,6 +44,7 @@ allow = [
 confidence-threshold = 0.8
 exceptions = [
     { allow = ["Zlib"], name = "foldhash", version = "*" },
+    { allow = ["CDLA-Permissive-2.0"], name = "webpki-roots", version = "*" },
 ]
 
 # Nothing here should be needed. If the first run complains, add the *minimum*
