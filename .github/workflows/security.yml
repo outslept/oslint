@@ -39,6 +39,19 @@ jobs:
       - run: actionlint
       - run: zizmor --pedantic --strict-collection --show-audit-urls=always --format=github .github/workflows
 
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
   dependencies:
     name: Dependencies
     runs-on: ubuntu-24.04
@@ -47,8 +60,46 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Detect Cargo.lock changes
+        id: cargo_lock
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+
+          changed=true
+          base_sha=""
+
+          case "${EVENT_NAME}" in
+            pull_request)
+              changed=false
+              base_sha="${PR_BASE_SHA}"
+              ;;
+            push)
+              changed=false
+              base_sha="${BEFORE_SHA}"
+              if [[ -z "${base_sha}" || "${base_sha}" == "0000000000000000000000000000000000000000" ]]; then
+                changed=true
+              fi
+              ;;
+          esac
+
+          if [[ "${changed}" == "false" && -n "${base_sha}" ]]; then
+            git fetch --no-tags --depth=1 origin "${base_sha}"
+            if ! git diff --quiet "${base_sha}" HEAD -- Cargo.lock; then
+              changed=true
+            fi
+          fi
+
+          echo "changed=${changed}" >> "${GITHUB_OUTPUT}"
+          echo "Cargo.lock changed: ${changed}"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        if: steps.cargo_lock.outputs.changed == 'true'
         with:
           tool: cargo-deny@0.22.3
           fallback: none
       - run: cargo deny check
+        if: steps.cargo_lock.outputs.changed == 'true'
