@@ -32,18 +32,17 @@ ignore = []
 # oslint and oslint-napi are MIT. Everything below comes from dependencies.
 allow = [
     "Apache-2.0",
-    "BSD-3-Clause",
     "ISC",
     "MIT",
-    "MIT-0",
-    "Unicode-3.0",      # unicode-ident, pulled in by regex
-    "Unicode-DFS-2016", # older unicode crates
-    "BSL-1.0",          # Boost; harmless, appears in small no_std dependencies
+    "Unicode-3.0", # unicode-ident, pulled in by regex
+    "BSL-1.0",     # Boost; harmless, appears in small no_std dependencies
 ]
 # oxc uses 0.8 for the same reason: license detection reads the actual LICENSE
 # file, and scruffy-but-valid texts should not fail a build.
 confidence-threshold = 0.8
-exceptions = []
+exceptions = [
+    { allow = ["Zlib"], name = "foldhash", version = "*" },
+]
 
 # Nothing here should be needed. If the first run complains, add the *minimum*
 # that fixes it, with a comment saying which crate forced it:

@@ -8,16 +8,16 @@
     "directory": "napi"
   },
   "type": "commonjs",
-  "main": "index.js",
-  "types": "index.d.ts",
+  "main": "api.cjs",
+  "types": "api.d.ts",
   "exports": {
-    "types": "./index.d.ts",
-    "default": "./index.js"
+    "types": "./api.d.ts",
+    "default": "./api.cjs"
   },
   "bin": {
     "oslint": "cli.cjs"
   },
-  "files": ["index.js", "index.d.ts", "cli.cjs"],
+  "files": ["index.js", "index.d.ts", "api.cjs", "api.d.ts", "cli.cjs"],
   "engines": {
     "node": ">=22.14.0"
   },

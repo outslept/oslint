@@ -6,5 +6,8 @@
 /napi/index.d.ts
 /napi/*.node
 /napi/*.tgz
-/example/node_modules/
 tasks/conformance/repos/
+stylelint-order
+stylelint-less
+stylelint-scss
+oxc

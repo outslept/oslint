@@ -1,0 +1,1231 @@
+//! Locating and reading config files.
+
+use std::{
+    borrow::Cow,
+    env, fs,
+    path::{Component, Path, PathBuf},
+};
+
+use serde_json::{Map, Value};
+
+use super::{
+    model::{Config, ConfigError},
+    presets::{self, Preset},
+    raw,
+};
+use crate::{diagnostic::Issue, rules::RuleSettings};
+
+const PACKAGE_JSON: &str = "package.json";
+
+/// Search places in the order cosmiconfig's async defaults use for module `stylelint`.
+///
+/// `package.json` is first. The `.js`/`.ts`/`.cjs`/`.mjs` entries are present even though
+/// oslint cannot execute them: otherwise a project with `stylelint.config.mjs` would
+/// silently fall through to a parent config.
+const SEARCH_PLACES: &[&str] = &[
+    PACKAGE_JSON,
+    ".stylelintrc",
+    ".stylelintrc.json",
+    ".stylelintrc.yaml",
+    ".stylelintrc.yml",
+    ".stylelintrc.js",
+    ".stylelintrc.ts",
+    ".stylelintrc.cjs",
+    ".stylelintrc.mjs",
+    ".config/stylelintrc",
+    ".config/stylelintrc.json",
+    ".config/stylelintrc.yaml",
+    ".config/stylelintrc.yml",
+    ".config/stylelintrc.js",
+    ".config/stylelintrc.ts",
+    ".config/stylelintrc.cjs",
+    ".config/stylelintrc.mjs",
+    "stylelint.config.js",
+    "stylelint.config.ts",
+    "stylelint.config.cjs",
+    "stylelint.config.mjs",
+];
+
+/// Search places cosmiconfig uses in the global config directory (`env-paths`).
+const GLOBAL_SEARCH_PLACES: &[&str] = &[
+    "config",
+    "config.json",
+    "config.yaml",
+    "config.yml",
+    "config.js",
+    "config.ts",
+    "config.cjs",
+    "config.mjs",
+];
+
+#[derive(Clone, Copy)]
+enum Format {
+    Json,
+    Yaml,
+    Unsupported,
+}
+
+/// Loader selection exactly like cosmiconfig's `defaultLoaders`: `.json` is JSON,
+/// `.yaml`/`.yml` and extensionless files are YAML, everything else has no loader.
+fn format_of(path: &Path) -> Format {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        None => Format::Yaml,
+        Some(extension) if extension.eq_ignore_ascii_case("json") => Format::Json,
+        Some(extension)
+            if extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml") =>
+        {
+            Format::Yaml
+        }
+        Some(_) => Format::Unsupported,
+    }
+}
+
+/// The working directory, or `.` if it cannot be determined.
+pub(super) fn current_dir() -> PathBuf {
+    env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// Makes `path` absolute (against the working directory) and resolves `.`/`..` segments.
+fn absolute(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    normalize(&absolute).into_owned()
+}
+
+/// Resolves `.` and `..` segments lexically, like Node's `path.resolve`: symlinks are not
+/// followed. Borrows `path` back when it is already in normal form.
+///
+/// `..` above the root of an absolute path is dropped; in a relative path it is kept.
+pub(super) fn normalize(path: &Path) -> Cow<'_, Path> {
+    if path.as_os_str().is_empty() {
+        return Cow::Borrowed(path);
+    }
+
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let after_name = matches!(out.components().next_back(), Some(Component::Normal(_)));
+                let at_root = matches!(
+                    out.components().next_back(),
+                    Some(Component::RootDir | Component::Prefix(_))
+                );
+                if after_name {
+                    out.pop();
+                } else if !at_root {
+                    out.push(Component::ParentDir);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    // `Path::components` hides interior `.` segments and repeated/trailing separators,
+    // so the borrowing decision has to compare against the original spelling.
+    if out.as_os_str() == path.as_os_str() {
+        Cow::Borrowed(path)
+    } else {
+        Cow::Owned(out)
+    }
+}
+
+fn parent_of(path: &Path) -> PathBuf {
+    path.parent().map_or_else(current_dir, Path::to_path_buf)
+}
+
+/// cosmiconfig treats any `package.<ext>` (and a file literally named `package`) as a
+/// package file whose config lives under the `stylelint` property.
+fn is_package_file(path: &Path) -> bool {
+    path.file_stem().is_some_and(|stem| stem == "package")
+}
+
+fn io_error(path: &Path, source: std::io::Error) -> ConfigError {
+    ConfigError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+fn parse_error(path: &Path, message: impl Into<String>) -> ConfigError {
+    ConfigError::Parse {
+        path: path.to_path_buf(),
+        message: message.into(),
+    }
+}
+
+fn decode_utf16(bytes: &[u8], big_endian: bool) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            if big_endian {
+                u16::from_be_bytes([pair[0], pair[1]])
+            } else {
+                u16::from_le_bytes([pair[0], pair[1]])
+            }
+        })
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// UTF-16LE/BE with a BOM, as written by PowerShell redirection on Windows, and UTF-8
+/// with an optional BOM. A UTF-8 BOM is removed here so every parser sees clean text.
+fn decode_text(path: &Path, bytes: Vec<u8>) -> Result<String, ConfigError> {
+    let mut text = if bytes.starts_with(&[0xff, 0xfe]) {
+        decode_utf16(&bytes[2..], false)
+    } else if bytes.starts_with(&[0xfe, 0xff]) {
+        decode_utf16(&bytes[2..], true)
+    } else {
+        String::from_utf8(bytes).map_err(|error| {
+            io_error(
+                path,
+                std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+            )
+        })?
+    };
+    if let Some(rest) = text.strip_prefix('\u{feff}') {
+        text = rest.to_owned();
+    }
+    Ok(text)
+}
+
+fn parse_json(text: &str) -> Result<Value, String> {
+    serde_json::from_str::<Value>(text).map_err(|error| error.to_string())
+}
+
+fn parse_yaml(text: &str) -> Result<Value, String> {
+    serde_yaml_ng::from_str::<Value>(text).map_err(|error| error.to_string())
+}
+
+fn parse_config(path: &Path, format: Format, text: &str) -> Result<Value, ConfigError> {
+    let parsed = match format {
+        Format::Json => parse_json(text),
+        Format::Yaml => parse_yaml(text),
+        Format::Unsupported => {
+            return Err(ConfigError::Unsupported {
+                path: path.to_path_buf(),
+            });
+        }
+    };
+    parsed.map_err(|message| parse_error(path, message))
+}
+
+/// Applies cosmiconfig's loader post-processing: package files yield the `stylelint`
+/// property; `null` (or a missing package property) means "no config".
+fn extract_config(path: &Path, value: Value) -> Option<Value> {
+    if is_package_file(path) {
+        let Value::Object(mut table) = value else {
+            return None;
+        };
+        table.remove("stylelint").filter(|value| !value.is_null())
+    } else if value.is_null() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn import_shape_error(containing: &Path) -> ConfigError {
+    parse_error(
+        containing,
+        "Key $import must contain a string or a list of strings",
+    )
+}
+
+/// Validates and resolves import paths against `containing`, checking for self-imports
+/// and cycles in `stack`. `stack` contains `containing` as its last element.
+fn validate_imports(
+    containing: &Path,
+    imports: Value,
+    stack: &[PathBuf],
+) -> Result<Vec<PathBuf>, ConfigError> {
+    let names = match imports {
+        Value::String(name) => vec![name],
+        Value::Array(items) => {
+            let mut names = Vec::with_capacity(items.len());
+            for item in items {
+                let Value::String(name) = item else {
+                    return Err(import_shape_error(containing));
+                };
+                names.push(name);
+            }
+            names
+        }
+        _ => return Err(import_shape_error(containing)),
+    };
+
+    let directory = parent_of(containing);
+    let mut resolved_paths = Vec::with_capacity(names.len());
+    for name in names {
+        let resolved = absolute(&directory.join(name));
+        if resolved.as_path() == containing {
+            return Err(parse_error(
+                containing,
+                format!("Self-import detected in {}", containing.display()),
+            ));
+        }
+        if let Some(index) = stack.iter().position(|entry| entry == &resolved) {
+            let mut chain: Vec<String> = stack[index..]
+                .iter()
+                .map(|entry| entry.display().to_string())
+                .collect();
+            chain.push(resolved.display().to_string());
+            let numbered = chain
+                .iter()
+                .enumerate()
+                .map(|(number, entry)| format!("{}. {entry}", number + 1))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(parse_error(
+                containing,
+                format!(
+                    "Circular import detected:\n{numbered} (same as {})",
+                    index + 1
+                ),
+            ));
+        }
+        resolved_paths.push(resolved);
+    }
+    Ok(resolved_paths)
+}
+
+fn merge_into(target: &mut Map<String, Value>, source: Map<String, Value>) {
+    for (key, value) in source {
+        // Same guard as cosmiconfig's merge: `constructor`/`__proto__` are never copied.
+        if key == "__proto__" || key == "constructor" {
+            continue;
+        }
+        match target.get_mut(&key) {
+            Some(existing) => merge_value(existing, value),
+            None => {
+                target.insert(key, value);
+            }
+        }
+    }
+}
+
+fn merge_value(target: &mut Value, source: Value) {
+    match (target, source) {
+        (Value::Array(target), Value::Array(source)) => target.extend(source),
+        (Value::Object(target), Value::Object(source)) => merge_into(target, source),
+        (target, source) => *target = source,
+    }
+}
+
+fn resolve_imports(
+    path: &Path,
+    value: Value,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Option<Value>, ConfigError> {
+    let Value::Object(mut own) = value else {
+        return Ok(Some(value));
+    };
+    let Some(imports) = own.remove("$import") else {
+        return Ok(Some(Value::Object(own)));
+    };
+
+    let import_paths = validate_imports(path, imports, stack)?;
+    let mut merged = Map::new();
+    for import_path in import_paths {
+        stack.push(import_path.clone());
+        let loaded = load_value(&import_path, stack);
+        stack.pop();
+        let loaded = loaded?;
+        let Some(imported) = loaded else {
+            return Err(parse_error(&import_path, "imported configuration is empty"));
+        };
+        let Value::Object(imported) = imported else {
+            return Err(ConfigError::NotAnObject { path: import_path });
+        };
+        // cosmiconfig's `mergeImportArrays` defaults to true: arrays concatenate,
+        // plain objects merge recursively, later imports and own keys win for scalars.
+        merge_into(&mut merged, imported);
+    }
+    merge_into(&mut merged, own);
+    Ok(Some(Value::Object(merged)))
+}
+
+/// Reads and parses one config file, applying package extraction and `$import`.
+/// `Ok(None)` means an empty file, `null`, or a package file without a non-null
+/// `stylelint` value.
+fn load_value(path: &Path, stack: &mut Vec<PathBuf>) -> Result<Option<Value>, ConfigError> {
+    let bytes = fs::read(path).map_err(|source| io_error(path, source))?;
+    let text = decode_text(path, bytes)?;
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let parsed = parse_config(path, format_of(path), &text)?;
+    let Some(value) = extract_config(path, parsed) else {
+        return Ok(None);
+    };
+    resolve_imports(path, value, stack)
+}
+
+/// True when the search should stop at `path`: it holds a config (or a non-empty
+/// unsupported file whose load error must be surfaced). Empty and `null` configs are
+/// ignored, matching cosmiconfig's `ignoreEmptySearchPlaces: true` default.
+fn stops_search(path: &Path) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let Ok(text) = decode_text(path, bytes) else {
+        return false;
+    };
+    if text.trim().is_empty() {
+        return false;
+    }
+    match format_of(path) {
+        Format::Unsupported => true,
+        Format::Json => match parse_json(&text) {
+            Ok(value) => extract_config(path, value).is_some(),
+            // The file exists and is not empty: return it so `from_file` reports the error.
+            Err(_) => true,
+        },
+        Format::Yaml => match parse_yaml(&text) {
+            Ok(value) => extract_config(path, value).is_some(),
+            Err(_) => true,
+        },
+    }
+}
+
+impl Config {
+    /// Reads and validates the config file at `path`.
+    ///
+    /// `.json` files use strict JSON; `.yaml`, `.yml` and extensionless files
+    /// (including `.stylelintrc`) use YAML, which also accepts JSON syntax. For a
+    /// `package.<ext>` file the config is the value under its `stylelint` key.
+    ///
+    /// cosmiconfig's `$import` is resolved first: its value is a path or a list of
+    /// paths relative to the containing file. Imports are resolved recursively,
+    /// plain objects are deep-merged and arrays concatenated in order, with the
+    /// file's own keys applied last. Self-imports and cycles are errors.
+    ///
+    /// The second element of the result holds the problems found in the content;
+    /// callers decide what to do with them.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Unsupported`] for JS/TS or unknown extensions (checked before
+    /// reading), [`ConfigError::Io`] if the file or an imported file cannot be read,
+    /// [`ConfigError::Parse`] for invalid JSON/YAML or malformed `$import`,
+    /// [`ConfigError::NotAnObject`] if the top level (or an imported config) is not an
+    /// object, and [`ConfigError::MissingStylelintKey`] for a package file without a
+    /// non-null `stylelint` value.
+    pub fn from_file(path: &Path) -> Result<(Config, Vec<Issue>), ConfigError> {
+        Self::from_file_with_basedir(path, None)
+    }
+
+    /// Like [`Config::from_file`], but resolves relative paths (`overrides[].files`,
+    /// `referenceFiles`) against `basedir` instead of the config file's directory,
+    /// mirroring Stylelint's `configBasedir`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Config::from_file`].
+    pub fn from_file_with_basedir(
+        path: &Path,
+        basedir: Option<&Path>,
+    ) -> Result<(Config, Vec<Issue>), ConfigError> {
+        let path = absolute(path);
+        if matches!(format_of(&path), Format::Unsupported) {
+            return Err(ConfigError::Unsupported { path });
+        }
+        let mut stack = vec![path.clone()];
+        let Some(value) = load_value(&path, &mut stack)? else {
+            return Err(if is_package_file(&path) {
+                ConfigError::MissingStylelintKey { path }
+            } else {
+                ConfigError::NotAnObject { path }
+            });
+        };
+        let Value::Object(table) = value else {
+            return Err(ConfigError::NotAnObject { path });
+        };
+        let base_dir = basedir.map_or_else(|| parent_of(&path), Path::to_path_buf);
+        Ok(raw::build(table, base_dir))
+    }
+
+    /// The configuration used when no config file exists: the `oslint:standard` preset.
+    #[must_use]
+    pub fn standard() -> Config {
+        let mut rules = RuleSettings::new();
+        let mut issues = Vec::new();
+        presets::apply(Preset::Standard, &mut rules, &mut issues);
+        debug_assert!(
+            issues.is_empty(),
+            "built-in preset produced issues: {issues:?}"
+        );
+        Config {
+            rules,
+            ..Config::default()
+        }
+    }
+
+    /// Finds the nearest config file, walking up from `start`, following cosmiconfig's
+    /// default search places (async variant, so `.mjs` is included). Within a directory
+    /// `package.json` is checked first, then `.stylelintrc*`, `.config/stylelintrc*`,
+    /// and `stylelint.config.*`; after the home directory the per-user global config
+    /// directory is checked too.
+    ///
+    /// Empty and `null` config files are skipped. Unsupported but non-empty JS/TS files
+    /// are returned too, so `from_file` can report "use JSON" instead of silently
+    /// falling through to a parent config.
+    ///
+    /// `start` is made absolute and its `.`/`..` segments are resolved first, so the
+    /// walk goes through the directories the path actually denotes.
+    #[must_use]
+    pub fn find(start: &Path) -> Option<PathBuf> {
+        let start = absolute(start);
+        let home = home_dir();
+        for dir in start.ancestors() {
+            for name in SEARCH_PLACES {
+                let candidate = dir.join(name);
+                if stops_search(&candidate) {
+                    return Some(candidate);
+                }
+            }
+            // cosmiconfig's `global` search strategy stops after the home directory and
+            // then checks the per-user global config directory.
+            if home.as_deref() == Some(dir) {
+                break;
+            }
+        }
+        let global = global_config_dir()?;
+        GLOBAL_SEARCH_PLACES.iter().find_map(|name| {
+            let candidate = global.join(name);
+            stops_search(&candidate).then_some(candidate)
+        })
+    }
+
+    /// Builds a config from an already-parsed JSON object (inline configuration).
+    /// Relative paths inside it resolve against `base_dir`.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::InlineNotAnObject`] if `value` is not an object.
+    pub(crate) fn from_json(
+        value: Value,
+        base_dir: &Path,
+    ) -> Result<(Config, Vec<Issue>), ConfigError> {
+        match value {
+            Value::Object(table) => Ok(raw::build(table, base_dir.to_path_buf())),
+            _ => Err(ConfigError::InlineNotAnObject),
+        }
+    }
+
+    /// Test-only: a config from a JSON object, with the working directory as base.
+    #[cfg(test)]
+    pub(crate) fn from_json_for_tests(value: Value) -> (Config, Vec<Issue>) {
+        Self::from_json(value, &current_dir()).expect("test config must be an object")
+    }
+}
+
+/// The search itself, over an explicit list of directories (nearest first). Split out
+/// so that tests can bound the walk instead of depending on what lies above `%TEMP%`.
+#[cfg(test)]
+fn find_in<'a>(dirs: impl IntoIterator<Item = &'a Path>) -> Option<PathBuf> {
+    for dir in dirs {
+        for name in SEARCH_PLACES {
+            let candidate = dir.join(name);
+            if stops_search(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn home_dir() -> Option<PathBuf> {
+    env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// `env-paths('stylelint', { suffix: '' }).config`, the directory cosmiconfig calls
+/// the global config directory.
+fn global_config_dir() -> Option<PathBuf> {
+    let home = home_dir();
+    if cfg!(target_os = "windows") {
+        let app_data = env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
+            home.as_ref()
+                .map(|home| home.join("AppData").join("Roaming"))
+        });
+        return app_data.map(|base| base.join("stylelint").join("Config"));
+    }
+    if cfg!(target_os = "macos") {
+        return home.map(|home| home.join("Library").join("Preferences").join("stylelint"));
+    }
+    let base = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| home.join(".config")));
+    base.map(|base| base.join("stylelint"))
+}
+
+#[cfg(test)]
+impl Config {
+    /// Parses `json` for rule tests. Content errors (unknown rule, invalid option) panic:
+    /// a test config that silently loses its rule would make the test pass vacuously.
+    pub(crate) fn from_json_str(json: &str) -> Result<Config, serde_json::Error> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        let (config, issues) = Self::from_json_for_tests(value);
+        let errors: Vec<String> = issues
+            .iter()
+            .filter(|issue| issue.is_error())
+            .map(ToString::to_string)
+            .collect();
+        assert!(errors.is_empty(), "invalid test config: {errors:?}");
+        Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::iter::once;
+
+    use serde_json::json;
+
+    use super::*;
+
+    const JS_TS_EXTENSIONS: &[&str] = &["js", "cjs", "mjs", "ts", "cts", "mts"];
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = env::temp_dir().join(format!("oslint-config-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+
+        /// Writes a file (creating parent directories) and returns its path.
+        fn write(&self, name: &str, text: &str) -> PathBuf {
+            self.write_bytes(name, text.as_bytes())
+        }
+
+        fn write_bytes(&self, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.0.join(name);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("create parent dir");
+            }
+            fs::write(&path, bytes).expect("write file");
+            path
+        }
+
+        fn dir(&self, name: &str) -> PathBuf {
+            let path = self.0.join(name);
+            fs::create_dir_all(&path).expect("create dir");
+            path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const RULES: &str = r#"{ "rules": { "length-zero-no-unit": true } }"#;
+    const PACKAGE_WITH_CONFIG: &str =
+        r#"{ "name": "x", "stylelint": { "rules": { "length-zero-no-unit": true } } }"#;
+
+    fn load_error(path: &Path) -> ConfigError {
+        match Config::from_file(path) {
+            Err(error) => error,
+            Ok(_) => panic!("loading {} must fail", path.display()),
+        }
+    }
+
+    #[test]
+    fn normalize_borrows_paths_without_dot_segments() {
+        let path = env::temp_dir().join("a").join("b");
+        assert!(matches!(normalize(&path), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn normalize_resolves_dot_segments_lexically() {
+        let root = env::temp_dir();
+        let dotted = root.join("a").join("..").join("b");
+        assert_eq!(normalize(&dotted), root.join("b"));
+        assert_eq!(normalize(Path::new("./a/b")), Path::new("a/b"));
+        assert_eq!(normalize(Path::new("a/../../b")), Path::new("../b"));
+        assert_eq!(normalize(Path::new("a/..")), Path::new("."));
+        assert_eq!(normalize(Path::new("../..")), Path::new("../.."));
+    }
+
+    #[test]
+    fn normalize_resolves_interior_dot_segments_and_redundant_separators() {
+        assert_eq!(normalize(Path::new("a/./b")), Path::new("a/b"));
+        assert_eq!(normalize(Path::new("a//b/")), Path::new("a/b"));
+        assert_eq!(normalize(Path::new("./")), Path::new("."));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normalize_does_not_go_above_the_root() {
+        assert_eq!(normalize(Path::new("/a/../../b")), Path::new("/b"));
+        assert_eq!(normalize(Path::new("/..")), Path::new("/"));
+    }
+
+    #[test]
+    fn from_file_reads_json_and_sets_base_dir() {
+        let dir = TempDir::new("from-file");
+        let path = dir.write(".stylelintrc.json", RULES);
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty());
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert_eq!(config.base_dir(), dir.0);
+    }
+
+    #[test]
+    fn from_file_resolves_dot_segments_in_the_path() {
+        let dir = TempDir::new("from-file-dots");
+        dir.write("a/.stylelintrc.json", RULES);
+        let path = dir
+            .0
+            .join("a")
+            .join("..")
+            .join("a")
+            .join(".stylelintrc.json");
+        let (config, _) = Config::from_file(&path).expect("loads");
+        assert_eq!(config.base_dir(), dir.0.join("a"));
+    }
+
+    #[test]
+    fn from_file_returns_content_issues_next_to_the_config() {
+        let dir = TempDir::new("issues");
+        let path = dir.write(".stylelintrc.json", r#"{ "bogus": 1 }"#);
+        let (_, issues) = Config::from_file(&path).expect("loads");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.is_error() && issue.to_string().contains("bogus"))
+        );
+    }
+
+    #[test]
+    fn utf8_bom_is_accepted() {
+        let dir = TempDir::new("bom");
+        let path = dir.write(".stylelintrc", &format!("\u{feff}{RULES}"));
+        assert!(Config::from_file(&path).is_ok());
+    }
+
+    #[test]
+    fn utf16_boms_are_accepted() {
+        let dir = TempDir::new("utf16");
+        let mut little_endian = vec![0xff, 0xfe];
+        for unit in RULES.encode_utf16() {
+            little_endian.extend(unit.to_le_bytes());
+        }
+        let path = dir.write_bytes("le.json", &little_endian);
+        assert!(Config::from_file(&path).is_ok());
+
+        let mut big_endian = vec![0xfe, 0xff];
+        for unit in RULES.encode_utf16() {
+            big_endian.extend(unit.to_be_bytes());
+        }
+        let path = dir.write_bytes("be.json", &big_endian);
+        assert!(Config::from_file(&path).is_ok());
+    }
+
+    #[test]
+    fn yaml_configs_are_loaded() {
+        let dir = TempDir::new("yaml");
+        let yaml = "rules:\n  length-zero-no-unit: true\n";
+        for name in [".stylelintrc.yaml", ".stylelintrc.yml", ".stylelintrc"] {
+            let path = dir.write(name, yaml);
+            let (config, issues) = Config::from_file(&path).expect("loads yaml");
+            assert!(issues.is_empty(), "{name}: {issues:?}");
+            assert!(config.rules.contains_key("length-zero-no-unit"), "{name}");
+        }
+        let path = dir.write("stylelintrc-json", RULES);
+        let (config, issues) = Config::from_file(&path).expect("extensionless JSON is YAML");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+    }
+
+    #[test]
+    fn invalid_yaml_is_a_parse_error() {
+        let dir = TempDir::new("bad-yaml");
+        let path = dir.write(".stylelintrc.yaml", "rules: [unterminated\n");
+        assert!(matches!(load_error(&path), ConfigError::Parse { .. }));
+    }
+
+    #[test]
+    fn unsupported_formats_say_use_json() {
+        let dir = TempDir::new("unsupported");
+        for ext in JS_TS_EXTENSIONS {
+            let path = dir.write(&format!("stylelint.config.{ext}"), "");
+            let error = load_error(&path);
+            assert!(matches!(error, ConfigError::Unsupported { .. }), "{ext}");
+            assert!(error.to_string().contains("use JSON"), "{ext}");
+        }
+    }
+
+    #[test]
+    fn unknown_extensions_are_unsupported() {
+        let dir = TempDir::new("unknown-extension");
+        let path = dir.write("stylelint.config.toml", RULES);
+        assert!(matches!(load_error(&path), ConfigError::Unsupported { .. }));
+    }
+
+    #[test]
+    fn unsupported_extension_is_reported_before_reading_and_ignoring_case() {
+        // The file does not exist: the extension check must come first.
+        let path = env::temp_dir().join("oslint-config-never-created.JS");
+        assert!(matches!(load_error(&path), ConfigError::Unsupported { .. }));
+    }
+
+    #[test]
+    fn broken_and_non_object_json_are_errors() {
+        let dir = TempDir::new("broken");
+        let broken = dir.write("a.json", "{ nope");
+        let error = load_error(&broken);
+        assert!(matches!(error, ConfigError::Parse { .. }));
+        assert!(error.to_string().contains("a.json"));
+        let array = dir.write("b.json", "[]");
+        assert!(matches!(
+            load_error(&array),
+            ConfigError::NotAnObject { .. }
+        ));
+        let missing = dir.0.join("missing.json");
+        assert!(matches!(load_error(&missing), ConfigError::Io { .. }));
+    }
+
+    #[test]
+    fn package_json_uses_the_stylelint_key() {
+        let dir = TempDir::new("package");
+        let path = dir.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
+        let (config, _) = Config::from_file(&path).expect("loads");
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert_eq!(config.base_dir(), dir.0);
+
+        let plain = TempDir::new("package-plain");
+        let path = plain.write(PACKAGE_JSON, r#"{ "name": "x" }"#);
+        assert!(matches!(
+            load_error(&path),
+            ConfigError::MissingStylelintKey { .. }
+        ));
+
+        let null = TempDir::new("package-null");
+        let path = null.write(PACKAGE_JSON, r#"{ "stylelint": null }"#);
+        assert!(matches!(
+            load_error(&path),
+            ConfigError::MissingStylelintKey { .. }
+        ));
+
+        let wrong_type = TempDir::new("package-wrong-type");
+        let path = wrong_type.write(PACKAGE_JSON, r#"{ "stylelint": "config.json" }"#);
+        assert!(matches!(load_error(&path), ConfigError::NotAnObject { .. }));
+    }
+
+    #[test]
+    fn package_yaml_also_extracts_the_stylelint_key() {
+        let dir = TempDir::new("package-yaml");
+        let path = dir.write(
+            "package.yaml",
+            "name: x\nstylelint:\n  rules:\n    length-zero-no-unit: true\n",
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+    }
+
+    #[test]
+    fn imports_merge_in_order_and_concatenate_arrays() {
+        let dir = TempDir::new("imports-order");
+        dir.write(
+            "base1.json",
+            r#"{ "ignoreFiles": ["a/**"], "rules": { "block-no-empty": true, "number-max-precision": 2 } }"#,
+        );
+        dir.write(
+            "base2.json",
+            r#"{ "ignoreFiles": ["b/**"], "rules": { "length-zero-no-unit": true } }"#,
+        );
+        let path = dir.write(
+            ".stylelintrc.json",
+            r#"{
+                "$import": ["./base1.json", "./base2.json"],
+                "ignoreFiles": ["c/**"],
+                "rules": { "number-max-precision": 3 }
+            }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(config.ignore_files, ["a/**", "b/**", "c/**"]);
+        assert!(config.rules.contains_key("block-no-empty"));
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert_eq!(config.rules["number-max-precision"].primary, json!(3));
+    }
+
+    #[test]
+    fn single_import_resolves_relative_to_the_importing_file() {
+        let dir = TempDir::new("import-relative");
+        dir.write("shared.json", r#"{ "rules": { "block-no-empty": true } }"#);
+        let path = dir.write(
+            "configs/.stylelintrc.json",
+            r#"{ "$import": "../shared.json", "rules": { "length-zero-no-unit": true } }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("block-no-empty"));
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert_eq!(config.base_dir(), dir.0.join("configs"));
+    }
+
+    #[test]
+    fn nested_imports_are_resolved() {
+        let dir = TempDir::new("import-nested");
+        dir.write("c.json", r#"{ "rules": { "block-no-empty": true } }"#);
+        dir.write(
+            "b.json",
+            r#"{ "$import": "./c.json", "rules": { "length-zero-no-unit": true } }"#,
+        );
+        let path = dir.write(
+            "a.json",
+            r#"{ "$import": "./b.json", "rules": { "number-max-precision": 2 } }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("block-no-empty"));
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert!(config.rules.contains_key("number-max-precision"));
+    }
+
+    #[test]
+    fn self_import_is_an_error() {
+        let dir = TempDir::new("import-self");
+        let path = dir.write("self.json", r#"{ "$import": "./self.json" }"#);
+        let error = load_error(&path);
+        assert!(matches!(error, ConfigError::Parse { .. }));
+        assert!(error.to_string().contains("Self-import"), "{error}");
+    }
+
+    #[test]
+    fn circular_imports_are_an_error() {
+        let dir = TempDir::new("import-cycle");
+        dir.write("b.json", r#"{ "$import": "./a.json" }"#);
+        let path = dir.write("a.json", r#"{ "$import": "./b.json" }"#);
+        let error = load_error(&path);
+        assert!(matches!(error, ConfigError::Parse { .. }));
+        let text = error.to_string();
+        assert!(text.contains("Circular import"), "{text}");
+        assert!(text.contains("same as 1"), "{text}");
+    }
+
+    #[test]
+    fn bad_import_shapes_are_errors() {
+        let dir = TempDir::new("import-shapes");
+        for (name, contents) in [
+            ("one.json", r#"{ "$import": 1 }"#),
+            ("list.json", r#"{ "$import": [1] }"#),
+            ("null.json", r#"{ "$import": null }"#),
+        ] {
+            let path = dir.write(name, contents);
+            let error = load_error(&path);
+            assert!(matches!(error, ConfigError::Parse { .. }), "{name}");
+            assert!(error.to_string().contains("$import"), "{name}: {error}");
+        }
+    }
+
+    #[test]
+    fn missing_import_is_an_io_error() {
+        let dir = TempDir::new("import-missing");
+        let path = dir.write(".stylelintrc.json", r#"{ "$import": "./nope.json" }"#);
+        assert!(matches!(load_error(&path), ConfigError::Io { .. }));
+    }
+
+    #[test]
+    fn imported_config_must_be_non_empty_object() {
+        let dir = TempDir::new("import-empty");
+        dir.write("empty.json", "  \n");
+        let path = dir.write("uses-empty.json", r#"{ "$import": "./empty.json" }"#);
+        let error = load_error(&path);
+        assert!(matches!(error, ConfigError::Parse { .. }));
+        assert!(error.to_string().contains("empty"), "{error}");
+
+        dir.write("array.json", "[]");
+        let path = dir.write("uses-array.json", r#"{ "$import": "./array.json" }"#);
+        assert!(matches!(load_error(&path), ConfigError::NotAnObject { .. }));
+    }
+
+    #[test]
+    fn package_json_stylelint_can_import() {
+        let dir = TempDir::new("import-package-stylelint");
+        dir.write("base.json", r#"{ "rules": { "block-no-empty": true } }"#);
+        let path = dir.write(
+            PACKAGE_JSON,
+            r#"{ "name": "x", "stylelint": { "$import": "./base.json", "rules": { "length-zero-no-unit": true } } }"#,
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("block-no-empty"));
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+    }
+
+    #[test]
+    fn importing_a_package_json_extracts_its_stylelint_key() {
+        let dir = TempDir::new("import-package-file");
+        dir.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
+        let path = dir.write("root.json", r#"{ "$import": "./package.json" }"#);
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+    }
+
+    #[test]
+    fn inline_config_resolves_against_the_given_base_dir() {
+        let base = env::temp_dir().join("oslint-inline");
+        let (config, issues) =
+            Config::from_json(Value::Object(serde_json::Map::new()), &base).expect("object");
+        assert!(issues.is_empty());
+        assert_eq!(config.base_dir(), base);
+    }
+
+    #[test]
+    fn inline_config_must_be_an_object() {
+        let result = Config::from_json(Value::Array(Vec::new()), &env::temp_dir());
+        assert!(matches!(result, Err(ConfigError::InlineNotAnObject)));
+    }
+
+    #[test]
+    fn find_walks_up_and_returns_the_nearest_config() {
+        let dir = TempDir::new("find");
+        dir.write(".stylelintrc.json", RULES);
+        let nested = dir.dir("a/b");
+        let found = Config::find(&nested).expect("found");
+        let (config, _) = Config::from_file(&found).expect("loads");
+        assert!(config.rules.contains_key("length-zero-no-unit"));
+        assert_eq!(config.base_dir(), dir.0);
+    }
+
+    #[test]
+    fn find_prefers_the_nearest_directory() {
+        let dir = TempDir::new("find-nearest");
+        dir.write(".stylelintrc.json", RULES);
+        let inner = dir.write("a/.stylelintrc.json", RULES);
+        let nested = dir.dir("a/b");
+        assert_eq!(Config::find(&nested), Some(inner));
+    }
+
+    #[test]
+    fn find_resolves_parent_segments_in_the_start_path() {
+        let dir = TempDir::new("find-dotdot");
+        let root_config = dir.write(".stylelintrc.json", RULES);
+        dir.write("x/.stylelintrc.json", RULES);
+        let y = dir.dir("x/y");
+        // `x/y/../..` denotes the root; walking its lexical ancestors would hit `x` first.
+        let start = y.join("..").join("..");
+        assert_eq!(Config::find(&start), Some(root_config));
+    }
+
+    #[test]
+    fn find_accepts_a_file_as_the_starting_point() {
+        let dir = TempDir::new("find-from-file");
+        let config = dir.write(".stylelintrc.json", RULES);
+        let file = dir.write("src/a.css", "");
+        assert_eq!(Config::find(&file), Some(config));
+    }
+
+    #[test]
+    fn find_in_returns_none_when_nothing_is_there() {
+        let dir = TempDir::new("find-none");
+        let nested = dir.dir("a/b");
+        // Bounded to the three directories we created: what lies above is irrelevant.
+        assert_eq!(find_in(nested.ancestors().take(3)), None);
+    }
+
+    #[test]
+    fn find_recognises_every_listed_config_name() {
+        for name in SEARCH_PLACES {
+            let safe = name.replace(['.', '/'], "-");
+            let dir = TempDir::new(&format!("name-{safe}"));
+            let content = if *name == PACKAGE_JSON {
+                PACKAGE_WITH_CONFIG
+            } else {
+                "{}"
+            };
+            let expected = dir.write(name, content);
+            assert_eq!(find_in(once(dir.0.as_path())), Some(expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn dedicated_config_files_are_ordered_by_priority() {
+        let dir = TempDir::new("priority");
+        dir.write("stylelint.config.js", "module.exports = {};");
+        dir.write(".stylelintrc.json", RULES);
+        let first = dir.write(".stylelintrc", RULES);
+        assert_eq!(find_in(once(dir.0.as_path())), Some(first));
+    }
+
+    #[test]
+    fn package_json_is_checked_before_dedicated_config_files() {
+        // cosmiconfig's default searchPlaces list puts `package.json` first.
+        let dir = TempDir::new("priority-package");
+        let package = dir.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
+        dir.write(".stylelintrc.json", RULES);
+        assert_eq!(find_in(once(dir.0.as_path())), Some(package));
+    }
+
+    #[test]
+    fn config_directory_files_are_searched_before_stylelint_config() {
+        let dir = TempDir::new("priority-config-dir");
+        dir.write("stylelint.config.js", "module.exports = {};");
+        let expected = dir.write(".config/stylelintrc.json", RULES);
+        assert_eq!(find_in(once(dir.0.as_path())), Some(expected));
+    }
+
+    #[test]
+    fn stylelint_config_json_is_not_a_search_place() {
+        let dir = TempDir::new("no-stylelint-config-json");
+        dir.write("stylelint.config.json", RULES);
+        assert_eq!(find_in(once(dir.0.as_path())), None);
+    }
+
+    #[test]
+    fn find_uses_package_json_and_skips_unrelated_ones() {
+        let dir = TempDir::new("find-package");
+        dir.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
+        let inner = dir.dir("inner");
+        fs::write(inner.join(PACKAGE_JSON), r#"{ "name": "unrelated" }"#)
+            .expect("write unrelated package.json");
+        let found = Config::find(&inner).expect("found");
+        let (config, _) = Config::from_file(&found).expect("loads");
+        assert_eq!(config.base_dir(), dir.0);
+    }
+
+    #[test]
+    fn package_json_without_a_stylelint_value_is_not_a_config() {
+        let dir = TempDir::new("find-dependency");
+        dir.write(
+            PACKAGE_JSON,
+            r#"{ "devDependencies": { "stylelint": "^16.0.0" } }"#,
+        );
+        assert_eq!(find_in(once(dir.0.as_path())), None);
+
+        let null = TempDir::new("find-null-value");
+        null.write(PACKAGE_JSON, r#"{ "stylelint": null }"#);
+        assert_eq!(find_in(once(null.0.as_path())), None);
+    }
+
+    #[test]
+    fn package_json_with_non_object_stylelint_is_still_a_search_hit() {
+        let dir = TempDir::new("find-string-value");
+        let package = dir.write(PACKAGE_JSON, r#"{ "stylelint": "x" }"#);
+        assert_eq!(find_in(once(dir.0.as_path())), Some(package.clone()));
+        assert!(matches!(
+            load_error(&package),
+            ConfigError::NotAnObject { .. }
+        ));
+    }
+
+    #[test]
+    fn broken_package_json_is_returned_so_load_can_report_it() {
+        let dir = TempDir::new("find-broken-package");
+        let package = dir.write(PACKAGE_JSON, r#"{ "stylelint": { "#);
+        assert_eq!(find_in(once(dir.0.as_path())), Some(package.clone()));
+        assert!(matches!(load_error(&package), ConfigError::Parse { .. }));
+    }
+
+    #[test]
+    fn package_json_with_a_bom_is_found_and_loaded() {
+        let dir = TempDir::new("find-bom-package");
+        dir.write(PACKAGE_JSON, &format!("\u{feff}{PACKAGE_WITH_CONFIG}"));
+        let found = Config::find(&dir.0).expect("found");
+        assert!(is_package_file(&found));
+        assert!(Config::from_file(&found).is_ok());
+    }
+
+    #[test]
+    fn empty_and_null_config_files_are_skipped() {
+        let dir = TempDir::new("find-skip-empty");
+        let root = dir.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
+        let inner = dir.dir("inner");
+        dir.write("inner/.stylelintrc.json", "  \n");
+        assert_eq!(Config::find(&inner), Some(root.clone()));
+
+        let null_dir = TempDir::new("find-skip-null");
+        let root = null_dir.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
+        let inner = null_dir.dir("inner");
+        null_dir.write("inner/.stylelintrc.json", "null");
+        assert_eq!(Config::find(&inner), Some(root));
+
+        let yaml_dir = TempDir::new("find-skip-yaml-comment");
+        let root = yaml_dir.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
+        let inner = yaml_dir.dir("inner");
+        yaml_dir.write("inner/.stylelintrc", "# nothing here\n");
+        assert_eq!(Config::find(&inner), Some(root));
+    }
+
+    #[test]
+    fn empty_unsupported_files_are_skipped_by_search() {
+        let dir = TempDir::new("find-empty-js");
+        dir.write("stylelint.config.js", " \n");
+        assert_eq!(find_in(once(dir.0.as_path())), None);
+    }
+
+    #[test]
+    fn js_config_files_differ_from_stylelint_they_are_unsupported() {
+        // D1: Stylelint loads JS/TS configs; oslint reads only JSON and YAML.
+        for extension in JS_TS_EXTENSIONS {
+            let dir = TempDir::new(&format!("js-config-{extension}"));
+            let path = dir.write(
+                &format!("stylelint.config.{extension}"),
+                "export default {};",
+            );
+            assert!(matches!(
+                Config::from_file(&path),
+                Err(ConfigError::Unsupported { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn unsupported_config_found_on_the_way_fails_on_load() {
+        let dir = TempDir::new("find-js");
+        dir.write("stylelint.config.js", "module.exports = {}");
+        let found = Config::find(&dir.0).expect("found");
+        assert!(matches!(
+            load_error(&found),
+            ConfigError::Unsupported { .. }
+        ));
+    }
+
+    #[test]
+    fn config_basedir_overrides_the_config_directory() {
+        let dir = TempDir::new("basedir");
+        let path = dir.write(
+            ".stylelintrc.json",
+            r#"{ "referenceFiles": "tokens.scss",
+                 "overrides": [{ "files": "*.scss", "rules": { "block-no-empty": true } }] }"#,
+        );
+        let base = dir.dir("shared/base");
+        let (config, issues) = Config::from_file_with_basedir(&path, Some(&base)).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(config.base_dir(), base);
+        assert_eq!(config.reference_files, [base.join("tokens.scss")]);
+    }
+
+    #[test]
+    fn standard_config_enables_the_standard_preset() {
+        let config = Config::standard();
+        assert!(config.rules.len() > 40);
+        assert!(config.overrides.is_empty());
+        assert!(config.ignore_files.is_empty());
+    }
+
+    #[test]
+    fn from_json_str_reports_malformed_json_as_an_error() {
+        assert!(Config::from_json_str("{").is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid test config")]
+    fn from_json_str_panics_on_invalid_rule_configuration() {
+        let _ = Config::from_json_str(r#"{ "rules": { "no-such-rule": true } }"#);
+    }
+}

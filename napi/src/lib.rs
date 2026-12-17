@@ -5,20 +5,28 @@ use napi::{
 use napi_derive::napi;
 use oslint::{
     Syntax,
-    cli::{Gitignore, absolute, default_ignored, ignore_matcher, ignored_by, resolve_files},
-    config::Config,
-    fix_from_pass, lint_once, non_overlapping_edit_info,
-    rules::{build_rules, is_known_rule},
-    syntax_for_path,
+    diagnostic::StylelintWarning,
+    file_kind::syntax_from_name,
+    format::{
+        Context, Deprecation, Entry as ReportEntry, Fixable, FixedRule, Formatter,
+        InvalidOptionWarning as ReportInvalidOption, Item, ItemFix, ParseError as ReportParseError,
+        RuleMetadata, Severity, Terminal, render,
+    },
+    project::{
+        ConfigPool, FileCache, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, absolute,
+        lint_files_cached, lint_source,
+    },
+    runner::FixMode,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::HashMap,
     ffi::OsString,
-    fmt::{Display, Write as _},
-    fs,
+    fmt::Display,
     path::{Path, PathBuf},
 };
+
+const DEFAULT_LABEL: &str = "<input css 1>";
 
 #[derive(Default)]
 #[napi(object)]
@@ -176,373 +184,280 @@ pub struct LinterResult {
     pub code: Option<String>,
     pub max_warnings_exceeded: Option<MaxWarningsExceeded>,
     pub reported_disables: Vec<DisableReportEntry>,
+    pub color: Option<bool>,
     pub rule_metadata: HashMap<String, RuleMeta>,
 }
 
-enum ReportFormatter {
-    String,
-    Json,
-    Verbose,
-    Compact,
-    Unix,
-    Tap,
-}
-
-impl ReportFormatter {
-    fn parse(name: &str) -> Result<Self> {
-        match name {
-            "string" => Ok(Self::String),
-            "json" => Ok(Self::Json),
-            "verbose" | "text" => Ok(Self::Verbose),
-            "compact" => Ok(Self::Compact),
-            "unix" => Ok(Self::Unix),
-            "tap" => Ok(Self::Tap),
-            other => Err(invalid_arg(format!("Unsupported formatter: {other}"))),
-        }
-    }
-
-    fn format(&self, cwd: &Path, results: &[LintResult]) -> Result<String> {
-        let total_warnings: usize = results.iter().map(|r| r.warnings.len()).sum();
-        match self {
-            Self::Json => {
-                let items: Vec<Value> = results
-                    .iter()
-                    .map(|r| {
-                        let mut obj = Map::new();
-                        if let Some(ref source) = r.source {
-                            obj.insert("source".into(), Value::String(source.clone()));
-                        }
-                        obj.insert(
-                            "deprecations".into(),
-                            Value::Array(
-                                r.deprecations
-                                    .iter()
-                                    .map(|d| {
-                                        let mut m = Map::new();
-                                        m.insert("text".into(), Value::String(d.text.clone()));
-                                        if let Some(ref reference) = d.reference {
-                                            m.insert(
-                                                "reference".into(),
-                                                Value::String(reference.clone()),
-                                            );
-                                        }
-                                        Value::Object(m)
-                                    })
-                                    .collect(),
-                            ),
-                        );
-                        obj.insert(
-                            "invalidOptionWarnings".into(),
-                            Value::Array(
-                                r.invalid_option_warnings
-                                    .iter()
-                                    .map(|w| json!({ "text": w.text }))
-                                    .collect(),
-                            ),
-                        );
-                        obj.insert("parseErrors".into(), Value::Array(Vec::new()));
-                        obj.insert("errored".into(), Value::Bool(r.errored));
-                        obj.insert(
-                            "warnings".into(),
-                            Value::Array(
-                                r.warnings
-                                    .iter()
-                                    .map(|w| {
-                                        let mut m = Map::new();
-                                        m.insert("line".into(), Value::from(w.line));
-                                        m.insert("column".into(), Value::from(w.column));
-                                        if let Some(end_line) = w.end_line {
-                                            m.insert("endLine".into(), Value::from(end_line));
-                                        }
-                                        if let Some(end_column) = w.end_column {
-                                            m.insert("endColumn".into(), Value::from(end_column));
-                                        }
-                                        if let Some(ref fix) = w.fix {
-                                            m.insert(
-                                                "fix".into(),
-                                                json!({
-                                                    "range": fix.range,
-                                                    "text": fix.text,
-                                                }),
-                                            );
-                                        }
-                                        m.insert("rule".into(), Value::String(w.rule.clone()));
-                                        m.insert(
-                                            "severity".into(),
-                                            Value::String(w.severity.clone()),
-                                        );
-                                        m.insert("text".into(), Value::String(w.text.clone()));
-                                        if let Some(ref url) = w.url {
-                                            m.insert("url".into(), Value::String(url.clone()));
-                                        }
-                                        if let Some(ref stylelint_type) = w.stylelint_type {
-                                            m.insert(
-                                                "stylelintType".into(),
-                                                Value::String(stylelint_type.clone()),
-                                            );
-                                        }
-                                        Value::Object(m)
-                                    })
-                                    .collect(),
-                            ),
-                        );
-                        if let Some(ignored) = r.ignored {
-                            obj.insert("ignored".into(), Value::Bool(ignored));
-                        }
-                        if let Some(autofixed) = r.autofixed {
-                            obj.insert("autofixed".into(), Value::Bool(autofixed));
-                        }
-                        Value::Object(obj)
-                    })
-                    .collect();
-                serde_json::to_string(&items).map_err(invalid_arg)
-            }
-            Self::String | Self::Verbose => {
-                let mut output = String::new();
-                for result in results.iter().filter(|r| !r.warnings.is_empty()) {
-                    let source = result.source.as_deref().unwrap_or("<input css 1>");
-                    let path = Path::new(source);
-                    let _ = writeln!(
-                        output,
-                        "\n{}",
-                        path.strip_prefix(cwd).unwrap_or(path).display()
-                    );
-                    for warning in &result.warnings {
-                        let _ = writeln!(
-                            output,
-                            "  {}:{}  {}  {}",
-                            warning.line, warning.column, warning.severity, warning.text
-                        );
-                    }
-                }
-                if total_warnings > 0 || matches!(self, Self::Verbose) {
-                    let problems = if total_warnings == 1 {
-                        "problem"
-                    } else {
-                        "problems"
-                    };
-                    let files = if results.len() == 1 { "file" } else { "files" };
-                    let _ = writeln!(
-                        output,
-                        "\n{total_warnings} {problems} in {} {files}",
-                        results.len()
-                    );
-                }
-                Ok(output)
-            }
-            Self::Compact => {
-                let mut output = String::new();
-                for result in results {
-                    let source = result.source.as_deref().unwrap_or("<input css 1>");
-                    for warning in &result.warnings {
-                        let _ = writeln!(
-                            output,
-                            "{source}: line {}, col {}, {} - {}",
-                            warning.line, warning.column, warning.severity, warning.text
-                        );
-                    }
-                }
-                Ok(output)
-            }
-            Self::Unix => {
-                let mut output = String::new();
-                for result in results {
-                    let source = result.source.as_deref().unwrap_or("<input css 1>");
-                    for warning in &result.warnings {
-                        let _ = writeln!(
-                            output,
-                            "{source}:{}:{}: {} [{}]",
-                            warning.line, warning.column, warning.text, warning.severity
-                        );
-                    }
-                }
-                if total_warnings > 0 {
-                    let problems = if total_warnings == 1 {
-                        "problem"
-                    } else {
-                        "problems"
-                    };
-                    let _ = writeln!(output, "\n{total_warnings} {problems}");
-                }
-                Ok(output)
-            }
-            Self::Tap => {
-                let mut output = format!("TAP version 14\n1..{}\n", results.len());
-                for (index, result) in results.iter().enumerate() {
-                    let status = if result.errored { "not ok" } else { "ok" };
-                    let source = result.source.as_deref().unwrap_or("<input css 1>");
-                    let _ = writeln!(output, "{status} {} - {source}", index + 1);
-                }
-                Ok(output)
-            }
-        }
-    }
+/// The result for one file: the napi object plus the raw warnings for the formatters.
+struct FileOutcome {
+    result: LintResult,
+    raw: Vec<StylelintWarning>,
+    /// The rules that ran, for `ruleMetadata`.
+    rules: Vec<oslint::project::RunRule>,
+    fixed_rules: Vec<(String, usize)>,
 }
 
 fn invalid_arg(error: impl Display) -> Error {
     Error::new(Status::InvalidArg, error.to_string())
 }
 
-fn parse_custom_syntax(syntax: &str) -> Result<Syntax> {
-    let normalized = syntax.trim().to_ascii_lowercase();
-    match normalized.as_str() {
-        "css" | "postcss-safe-parser" => Ok(Syntax::Css),
-        "scss" | "postcss-scss" => Ok(Syntax::Scss),
-        "sass" | "postcss-sass" => Ok(Syntax::Sass),
-        "less" | "postcss-less" => Ok(Syntax::Less),
-        _ => Err(invalid_arg(format!("Unsupported customSyntax: {syntax}"))),
+fn parse_custom_syntax(name: &str) -> Result<Syntax> {
+    syntax_from_name(&name.trim().to_ascii_lowercase())
+        .ok_or_else(|| invalid_arg(format!("Unsupported customSyntax: {name}")))
+}
+
+fn parse_fix_mode(mode: &str) -> Result<FixMode> {
+    match mode {
+        "strict" => Ok(FixMode::Strict),
+        "lax" => Ok(FixMode::Lax),
+        other => Err(invalid_arg(format!("Invalid fix mode: {other}"))),
     }
 }
 
-struct LoadedConfig {
-    config: Config,
-    ignores: Gitignore,
-    invalid_option_warnings: Vec<InvalidOptionWarning>,
+fn fix_from_bool(on: bool) -> Option<FixMode> {
+    on.then_some(FixMode::default())
 }
 
-fn prepare_config(mut config: Config, base_dir: PathBuf, validate: bool) -> Result<LoadedConfig> {
-    for message in &config.validation_errors {
-        if message.starts_with("Invalid defaultSeverity")
-            || message.starts_with("ignoreFiles must be")
-        {
-            return Err(invalid_arg(message));
+// ---------------------------------------------------------------- formatters
+
+/// Every formatter lives in the shared `format` module. `json` also gets the invalid option
+/// warnings of each result, which only the bindings know.
+fn format_results(
+    formatter: Formatter,
+    cwd: &Path,
+    outcomes: &[FileOutcome],
+    color: Option<bool>,
+) -> String {
+    let entries: Vec<ReportEntry<'_>> = outcomes
+        .iter()
+        .map(|outcome| {
+            let warnings = outcome
+                .raw
+                .iter()
+                .zip(&outcome.result.warnings)
+                .map(|(raw, warning)| Item {
+                    line: Some(raw.line),
+                    column: Some(raw.column),
+                    end_line: Some(raw.end_line),
+                    end_column: Some(raw.end_column),
+                    fix: warning.fix.as_ref().map(|fix| ItemFix {
+                        range: [fix.range[0], fix.range[1]],
+                        text: &fix.text,
+                    }),
+                    rule: Some(raw.rule),
+                    severity: Severity::from_name(raw.severity),
+                    text: std::borrow::Cow::Borrowed(&raw.text),
+                    url: warning.url.as_deref(),
+                })
+                .collect();
+            let deprecations = outcome
+                .result
+                .deprecations
+                .iter()
+                .map(|deprecation| Deprecation {
+                    text: deprecation.text.as_str(),
+                    reference: deprecation.reference.as_deref(),
+                })
+                .collect();
+            let invalid_option_warnings = outcome
+                .result
+                .invalid_option_warnings
+                .iter()
+                .map(|warning| ReportInvalidOption {
+                    text: warning.text.as_str(),
+                })
+                .collect();
+            let fixed_rules = outcome
+                .fixed_rules
+                .iter()
+                .map(|(rule, count)| FixedRule {
+                    rule: rule.as_str(),
+                    count: *count,
+                })
+                .collect();
+            ReportEntry {
+                source: outcome.result.source.as_deref(),
+                errored: outcome.result.errored,
+                warnings,
+                parse_errors: Vec::new(),
+                deprecations,
+                invalid_option_warnings,
+                fixed_rules,
+                ignored: outcome.result.ignored.unwrap_or(false),
+                autofixed: outcome.result.autofixed.unwrap_or(false),
+            }
+        })
+        .collect();
+    let rule_metadata = rule_metadata_of(outcomes);
+    let process_cwd = std::env::current_dir().unwrap_or_else(|_| cwd.to_path_buf());
+    let mut ctx = Context::new(cwd, &process_cwd, Terminal::detect(), &rule_metadata);
+    ctx.color = color;
+    render(formatter, &entries, &ctx)
+}
+
+// ------------------------------------------------------------------- linting
+
+/// What a loaded config contributes to every result that uses it.
+struct ConfigStatus {
+    /// Every config issue, as Stylelint's `invalidOptionWarnings`.
+    warnings: Vec<InvalidOptionWarning>,
+}
+
+impl ConfigStatus {
+    fn new(config: &LoadedConfig, validate: bool) -> Self {
+        if !validate {
+            return Self {
+                warnings: Vec::new(),
+            };
+        }
+        let issues = config.issues();
+        Self {
+            warnings: issues
+                .iter()
+                .map(|issue| InvalidOptionWarning {
+                    text: issue.to_string(),
+                })
+                .collect(),
         }
     }
-    let invalid_option_warnings = if validate {
-        config
-            .validation_errors
-            .iter()
-            .map(|text| InvalidOptionWarning { text: text.clone() })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let ignores = ignore_matcher(&base_dir, &[], &config.ignore_files).map_err(invalid_arg)?;
-    config.base_dir = Some(base_dir);
-    Ok(LoadedConfig {
-        config,
-        ignores,
-        invalid_option_warnings,
-    })
 }
 
-fn load_discovered_config(
-    path: Option<&Path>,
-    cwd: &Path,
-    basedir_override: Option<&Path>,
-    validate: bool,
-) -> Result<LoadedConfig> {
-    let Some(path) = path else {
-        return Ok(LoadedConfig {
-            config: Config {
-                base_dir: Some(basedir_override.unwrap_or(cwd).to_path_buf()),
-                ..Config::standard_preset()
-            },
-            ignores: Gitignore::empty(),
+fn ignored_outcome(label: String) -> FileOutcome {
+    FileOutcome {
+        result: LintResult {
+            source: Some(label),
+            deprecations: Vec::new(),
             invalid_option_warnings: Vec::new(),
-        });
-    };
-    let config = Config::from_file(path).map_err(invalid_arg)?;
-    let base_dir = basedir_override
-        .map(Path::to_path_buf)
-        .or_else(|| config.base_dir.clone())
-        .or_else(|| path.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| cwd.to_path_buf());
-    prepare_config(config, base_dir, validate)
+            parse_errors: Vec::new(),
+            errored: false,
+            warnings: Vec::new(),
+            ignored: Some(true),
+            autofixed: None,
+        },
+        raw: Vec::new(),
+        rules: Vec::new(),
+        fixed_rules: Vec::new(),
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn lint_source_code(
-    source: &str,
-    source_label: String,
-    abs_path: Option<&Path>,
-    loaded: &LoadedConfig,
-    custom_syntax: Option<Syntax>,
-    quiet: bool,
-    fix: bool,
-    compute_edit_info: bool,
-) -> (LintResult, String, Config) {
-    let syntax = custom_syntax
-        .or_else(|| abs_path.and_then(syntax_for_path))
-        .unwrap_or_default();
-    let effective_config = if let Some(path) = abs_path
-        && !loaded.config.overrides.is_empty()
-    {
-        loaded.config.for_file(path)
-    } else {
-        loaded.config.clone()
-    };
-    let rules = build_rules(&effective_config);
-    let pass = lint_once(source, syntax, &rules, quiet);
-    let had_parse_error = pass.parse_error.is_some();
-    let (pass, fixed_code, autofixed) = if fix && !had_parse_error {
-        let (fixed, pass) = fix_from_pass(source, syntax, &rules, quiet, pass);
-        let changed = fixed != source;
-        (pass, fixed, Some(changed))
-    } else {
-        (pass, source.to_owned(), fix.then_some(false))
-    };
-    let raw_warnings = pass.into_warnings();
-    let mut edit_ranges: Vec<(u32, u32)> = Vec::new();
-    let warnings: Vec<Warning> = raw_warnings
-        .into_iter()
+/// Converts a lint result into the API shape. Also returns the final text when fixing.
+fn file_outcome(
+    label: String,
+    linted: Linted,
+    status: &ConfigStatus,
+) -> (FileOutcome, Option<String>) {
+    let Linted {
+        warnings: raw,
+        edit_infos,
+        fixed,
+        autofixed,
+        fixed_rules,
+        rules,
+        cached,
+    } = linted;
+    // When edit info is not computed the iterator is empty and every `next()` is `None`.
+    let mut infos = edit_infos.into_iter();
+    let warnings: Vec<Warning> = raw
+        .iter()
         .map(|w| {
-            let edit = if compute_edit_info && !fix && !had_parse_error {
-                w.fix
-                    .as_ref()
-                    .and_then(|fix_data| {
-                        non_overlapping_edit_info(source, fix_data, &mut edit_ranges)
-                    })
-                    .map(|(start, end, text)| EditInfo {
-                        range: vec![start, end],
-                        text,
-                    })
-            } else {
-                None
-            };
-            let is_parse_error = w.rule == "CssSyntaxError";
+            let fix = infos.next().flatten().map(|info| EditInfo {
+                range: info.range.to_vec(),
+                text: info.text,
+            });
             Warning {
                 line: w.line as u32,
                 column: w.column as u32,
                 end_line: Some(w.end_line as u32),
                 end_column: Some(w.end_column as u32),
-                fix: edit,
+                fix,
                 rule: w.rule.to_owned(),
                 severity: w.severity.to_owned(),
-                text: w.text,
-                url: None,
-                stylelint_type: is_parse_error.then(|| "parseError".to_owned()),
+                text: w.text.clone(),
+                url: oslint::project::custom_url(&rules, w.rule).map(str::to_owned),
+                stylelint_type: None,
             }
         })
         .collect();
-    let invalid_option_warnings = loaded.invalid_option_warnings.clone();
-    let errored =
-        warnings.iter().any(|w| w.severity == "error") || !invalid_option_warnings.is_empty();
+    // An invalid option warning makes the result errored.
+    let errored = !status.warnings.is_empty() || warnings.iter().any(|w| w.severity == "error");
     (
-        LintResult {
-            source: Some(source_label),
-            deprecations: Vec::new(),
-            invalid_option_warnings,
-            parse_errors: Vec::new(),
-            errored,
-            warnings,
-            ignored: None,
-            autofixed,
+        FileOutcome {
+            result: LintResult {
+                source: Some(label),
+                deprecations: Vec::new(),
+                invalid_option_warnings: status.warnings.clone(),
+                parse_errors: Vec::new(),
+                errored,
+                warnings,
+                // Stylelint's empty result for a cached file is marked `ignored: true`.
+                ignored: cached.then_some(true),
+                // Like Stylelint, report autofixed only when the code was rewritten.
+                autofixed: autofixed.then_some(true),
+            },
+            raw,
+            rules,
+            fixed_rules,
         },
-        fixed_code,
-        effective_config,
+        fixed,
     )
 }
 
-fn collect_rule_metadata(config: &Config, metadata: &mut HashMap<String, RuleMeta>) {
-    for (name, setting) in &config.rules {
-        if setting.is_some() && is_known_rule(name, setting.as_ref()) {
-            metadata.entry(name.clone()).or_insert_with(|| RuleMeta {
-                url: Some(format!("https://stylelint.io/user-guide/rules/{name}")),
-                deprecated: None,
-                fixable: None,
-            });
-        }
+/// What Stylelint reports as `ruleMetadata`: the rules that ran.
+fn rule_metadata_of(outcomes: &[FileOutcome]) -> HashMap<String, RuleMetadata> {
+    outcomes
+        .iter()
+        .flat_map(|outcome| &outcome.rules)
+        .map(|rule| {
+            let fixable = if rule.fixable {
+                Fixable::Yes
+            } else {
+                Fixable::No
+            };
+            (rule.name.clone(), RuleMetadata::new(&rule.name, fixable))
+        })
+        .collect()
+}
+
+/// `LinterResult.ruleMetadata`: `fixable` and `deprecated` are only present when true.
+fn collect_rule_metadata(outcomes: &[FileOutcome]) -> HashMap<String, RuleMeta> {
+    rule_metadata_of(outcomes)
+        .into_iter()
+        .map(|(name, meta)| {
+            (
+                name,
+                RuleMeta {
+                    url: meta.url,
+                    deprecated: meta.deprecated.then_some(true),
+                    fixable: matches!(meta.fixable, Fixable::Yes).then_some(true),
+                },
+            )
+        })
+        .collect()
+}
+
+fn config_string(map: &Option<Map<String, Value>>, key: &str) -> Option<String> {
+    map.as_ref()?.get(key)?.as_str().map(str::to_owned)
+}
+
+#[derive(Default)]
+struct ConfigGlobals {
+    formatter: Option<String>,
+    max_warnings: Option<u32>,
+    allow_empty_input: Option<bool>,
+    cache: Option<bool>,
+    validate: Option<bool>,
+}
+
+fn config_globals(config: &LoadedConfig) -> ConfigGlobals {
+    let config = config.config();
+    ConfigGlobals {
+        formatter: config.formatter().map(str::to_owned),
+        max_warnings: config
+            .max_warnings()
+            .map(|max| u32::try_from(max).unwrap_or(u32::MAX)),
+        allow_empty_input: config.allow_empty_input(),
+        cache: config.cache(),
+        validate: config.validate(),
     }
 }
 
@@ -552,68 +467,13 @@ fn run_lint(options: LinterOptions) -> Result<LinterResult> {
         Some(dir) => absolute(&process_cwd, Path::new(dir)),
         None => process_cwd,
     };
+
     let config_map = match options.config {
         Some(Value::Object(map)) => Some(map),
         Some(_) => return Err(invalid_arg("config must be an object")),
         None => None,
     };
-    let quiet = options
-        .quiet
-        .or_else(|| config_map.as_ref()?.get("quiet")?.as_bool())
-        .unwrap_or(false);
-    let compute_edit_info = options
-        .compute_edit_info
-        .or_else(|| config_map.as_ref()?.get("computeEditInfo")?.as_bool())
-        .unwrap_or(false);
-    let allow_empty_input = options
-        .allow_empty_input
-        .or_else(|| config_map.as_ref()?.get("allowEmptyInput")?.as_bool())
-        .unwrap_or(false);
-    let validate = options
-        .validate
-        .or_else(|| config_map.as_ref()?.get("validate")?.as_bool())
-        .unwrap_or(true);
-    let max_warnings = options.max_warnings.or_else(|| {
-        config_map
-            .as_ref()?
-            .get("maxWarnings")?
-            .as_u64()
-            .map(|n| n as u32)
-    });
-    let custom_syntax_str = options.custom_syntax.or_else(|| {
-        config_map
-            .as_ref()?
-            .get("customSyntax")?
-            .as_str()
-            .map(str::to_owned)
-    });
-    let custom_syntax = match custom_syntax_str.as_deref() {
-        Some(s) => Some(parse_custom_syntax(s)?),
-        None => None,
-    };
-    let formatter_str = options.formatter.or_else(|| {
-        config_map
-            .as_ref()?
-            .get("formatter")?
-            .as_str()
-            .map(str::to_owned)
-    });
-    let formatter = ReportFormatter::parse(formatter_str.as_deref().unwrap_or("string"))?;
-    let fix = match options.fix {
-        Some(Either::A(flag)) => flag,
-        Some(Either::B(ref mode)) if mode == "lax" || mode == "strict" => true,
-        Some(Either::B(ref mode)) => return Err(invalid_arg(format!("Invalid fix mode: {mode}"))),
-        None => config_map
-            .as_ref()
-            .and_then(|m| m.get("fix"))
-            .and_then(|v| {
-                v.as_bool().or_else(|| {
-                    v.as_str()
-                        .and_then(|s| matches!(s, "lax" | "strict").then_some(true))
-                })
-            })
-            .unwrap_or(false),
-    };
+
     if options.code.is_some() && options.files.is_some() {
         return Err(invalid_arg("Cannot use both `code` and `files` options"));
     }
@@ -622,14 +482,16 @@ fn run_lint(options: LinterOptions) -> Result<LinterResult> {
             "You must pass stylelint a `files` glob or a `code` string",
         ));
     }
+
     let basedir_override = options
         .config_basedir
         .as_deref()
         .map(|dir| absolute(&cwd, Path::new(dir)));
+
     let ignore_paths: Vec<PathBuf> = match options.ignore_path {
         Some(Either::A(path)) => vec![PathBuf::from(path)],
         Some(Either::B(paths)) => paths.into_iter().map(PathBuf::from).collect(),
-        None => vec![PathBuf::from(".stylelintignore")],
+        None => Vec::new(),
     };
     let mut ignore_patterns: Vec<String> = match options.ignore_pattern {
         Some(Either::A(pattern)) => vec![pattern],
@@ -644,105 +506,146 @@ fn run_lint(options: LinterOptions) -> Result<LinterResult> {
             Either::B(patterns) => ignore_patterns.extend(patterns),
         }
     }
-    let root_ignored =
-        ignore_matcher(&cwd, &ignore_paths, &ignore_patterns).map_err(invalid_arg)?;
     let disable_default_ignores = options.disable_default_ignores.unwrap_or(false);
-    let inline_config = match config_map {
+    let ignores = Ignores::new(
+        &cwd,
+        &ignore_paths,
+        &ignore_patterns,
+        !disable_default_ignores,
+    )
+    .map_err(invalid_arg)?;
+
+    let inline_custom_syntax = config_string(&config_map, "customSyntax");
+    let patch = LintFlags {
+        ignore_disables: options.ignore_disables,
+        report_needless_disables: options.report_needless_disables,
+        report_invalid_scope_disables: options.report_invalid_scope_disables,
+        report_descriptionless_disables: options.report_descriptionless_disables,
+        report_unscoped_disables: options.report_unscoped_disables,
+        compute_edit_info: options.compute_edit_info,
+    }
+    .patch();
+
+    // An inline `config` applies to every input; otherwise configs are looked up per file.
+    let inline = match config_map {
         Some(map) => {
-            let cfg = Config::from_json_object(map).map_err(invalid_arg)?;
             let base = basedir_override.clone().unwrap_or_else(|| cwd.clone());
-            Some(prepare_config(cfg, base, validate)?)
+            Some(
+                LoadedConfig::from_json(Value::Object(map), &base, patch.clone())
+                    .map_err(invalid_arg)?,
+            )
         }
         None => None,
     };
-    let explicit_config_path = options
-        .config_file
-        .as_deref()
-        .map(|file| absolute(&cwd, Path::new(file)));
-    let mut rule_metadata = HashMap::new();
-    let mut output_code = None;
+    let mut pool = ConfigPool::with_config_basedir(
+        options.config_file.as_deref().map(Path::new),
+        &cwd,
+        patch,
+        basedir_override.as_deref(),
+    );
 
-    let results = if let Some(source) = options.code {
-        let abs_code_path = options
+    // `resolveOptionValue` reads the linter options from the inline config, then from the
+    // config discovered from `cwd`, before falling back to the defaults.
+    let globals = match &inline {
+        Some(config) => config_globals(config),
+        None => match pool.maybe_config_index(&cwd, &cwd).map_err(invalid_arg)? {
+            Some(index) => config_globals(&pool.configs()[index]),
+            None => ConfigGlobals::default(),
+        },
+    };
+
+    let quiet = options.quiet.unwrap_or(false);
+    let compute_edit_info = options.compute_edit_info.unwrap_or(false);
+    let allow_empty_input = options
+        .allow_empty_input
+        .or(globals.allow_empty_input)
+        .unwrap_or(false);
+    let validate = options.validate.or(globals.validate).unwrap_or(true);
+    let max_warnings = options.max_warnings.or(globals.max_warnings);
+    let custom_syntax = match options.custom_syntax.or(inline_custom_syntax).as_deref() {
+        Some(name) => Some(parse_custom_syntax(name)?),
+        None => None,
+    };
+    let fix = match options.fix {
+        Some(Either::A(flag)) => fix_from_bool(flag),
+        Some(Either::B(ref mode)) => Some(parse_fix_mode(mode)?),
+        None => None,
+    };
+
+    let settings = LintSettings {
+        custom_syntax,
+        quiet,
+        fix,
+        compute_edit_info,
+    };
+    let use_cache = options.cache.or(globals.cache).unwrap_or(false);
+    let mut file_cache = FileCache::new(
+        options.cache_location.as_deref(),
+        options.cache_strategy.as_deref().unwrap_or("metadata"),
+        &cwd,
+    )
+    .map_err(invalid_arg)?;
+    if !use_cache {
+        file_cache.destroy();
+    }
+    let formatter_name = options
+        .formatter
+        .or(globals.formatter)
+        .unwrap_or_else(|| "json".to_owned());
+    let formatter = Formatter::from_name(&formatter_name)
+        .ok_or_else(|| invalid_arg(Formatter::invalid_option_message()))?;
+    let color = options.color;
+
+    let (outcomes, output_code): (Vec<FileOutcome>, Option<String>) = if let Some(source) =
+        options.code
+    {
+        let path = options
             .code_filename
             .as_deref()
             .map(|name| absolute(&cwd, Path::new(name)));
-        let loaded = if let Some(loaded) = inline_config {
-            loaded
-        } else if let Some(ref config_path) = explicit_config_path {
-            load_discovered_config(
-                Some(config_path),
-                &cwd,
-                basedir_override.as_deref(),
-                validate,
-            )?
+        let label = path.as_ref().map_or_else(
+            || DEFAULT_LABEL.to_owned(),
+            |path| path.display().to_string(),
+        );
+        if path
+            .as_deref()
+            .is_some_and(|path| ignores.ignores_path_only(path))
+        {
+            // Run-wide ignores apply before any config lookup.
+            (Vec::new(), None)
         } else {
-            let search_dir = abs_code_path
+            let search_dir = path.as_deref().and_then(Path::parent).unwrap_or(&cwd);
+            let config: &LoadedConfig = match &inline {
+                Some(config) => config,
+                None => {
+                    let index = pool
+                        .config_index(search_dir, path.as_deref().unwrap_or(&cwd))
+                        .map_err(invalid_arg)?;
+                    &pool.configs()[index]
+                }
+            };
+            if path
                 .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or(&cwd);
-            let discovered = Config::discover(search_dir).or_else(|| Config::discover(&cwd));
-            load_discovered_config(
-                discovered.as_deref(),
-                &cwd,
-                basedir_override.as_deref(),
-                validate,
-            )?
-        };
-        let source_label = options
-            .code_filename
-            .unwrap_or_else(|| "<input css 1>".to_owned());
-        let is_ignored = abs_code_path.as_deref().is_some_and(|path| {
-            (!disable_default_ignores && default_ignored(path))
-                || ignored_by(&root_ignored, path)
-                || ignored_by(&loaded.ignores, path)
-        });
-        if is_ignored {
-            if fix {
-                output_code = Some(source);
+                .is_some_and(|path| ignores.ignores_input(path, config))
+            {
+                // Like Stylelint, ignored code input yields no results and no fixed code.
+                (Vec::new(), None)
+            } else {
+                let status = ConfigStatus::new(config, validate);
+                let linted = lint_source(&source, path.as_deref(), config, settings);
+                let (outcome, fixed) = file_outcome(label, linted, &status);
+                (vec![outcome], fixed)
             }
-            vec![LintResult {
-                source: Some(source_label),
-                deprecations: Vec::new(),
-                invalid_option_warnings: Vec::new(),
-                parse_errors: Vec::new(),
-                errored: false,
-                warnings: Vec::new(),
-                ignored: Some(true),
-                autofixed: None,
-            }]
-        } else {
-            let (result, fixed, effective_config) = lint_source_code(
-                &source,
-                source_label,
-                abs_code_path.as_deref(),
-                &loaded,
-                custom_syntax,
-                quiet,
-                fix,
-                compute_edit_info,
-            );
-            collect_rule_metadata(&effective_config, &mut rule_metadata);
-            if fix {
-                output_code = Some(fixed);
-            }
-            vec![result]
         }
     } else {
         let raw_files: Vec<PathBuf> = match options.files {
-            Some(Either::A(pattern)) => {
-                if pattern.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![PathBuf::from(pattern)]
-                }
-            }
+            Some(Either::A(pattern)) if !pattern.is_empty() => vec![PathBuf::from(pattern)],
+            Some(Either::A(_)) | None => Vec::new(),
             Some(Either::B(patterns)) => patterns
                 .into_iter()
                 .filter(|p| !p.is_empty())
                 .map(PathBuf::from)
                 .collect(),
-            None => Vec::new(),
         };
         if raw_files.is_empty() {
             if !allow_empty_input {
@@ -750,101 +653,64 @@ fn run_lint(options: LinterOptions) -> Result<LinterResult> {
                     "You must pass stylelint a `files` glob or a `code` string",
                 ));
             }
-            Vec::new()
+            let _ = lint_files_cached(&[], &[], settings, &mut file_cache, use_cache)
+                .map_err(invalid_arg)?;
+            (Vec::new(), None)
         } else {
-            let matched_files = resolve_files(
-                &raw_files,
-                &cwd,
-                &root_ignored,
-                disable_default_ignores,
-                allow_empty_input,
-            )
-            .map_err(|(_, msg)| invalid_arg(msg))?;
-            let fallback_config = Config::discover(&cwd);
-            let mut config_cache: HashMap<Option<PathBuf>, LoadedConfig> = HashMap::new();
-            let mut dir_cache: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
-            if let Some(ref path) = explicit_config_path {
-                config_cache.insert(
-                    Some(path.clone()),
-                    load_discovered_config(
-                        Some(path),
-                        &cwd,
-                        basedir_override.as_deref(),
-                        validate,
-                    )?,
-                );
-            }
-            let mut file_results = Vec::with_capacity(matched_files.len());
-            for path in matched_files {
-                let loaded = if let Some(ref inline) = inline_config {
-                    inline
+            let files = ignores
+                .list_files(&raw_files, &cwd, allow_empty_input)
+                .map_err(invalid_arg)?;
+            let mut inputs = Vec::with_capacity(files.len());
+            for path in files {
+                let index = if inline.is_some() {
+                    0
                 } else {
-                    let directory = path.parent().unwrap_or(&cwd);
-                    let key = dir_cache
-                        .entry(directory.to_path_buf())
-                        .or_insert_with(|| {
-                            explicit_config_path
-                                .clone()
-                                .or_else(|| Config::discover(directory))
-                                .or_else(|| fallback_config.clone())
-                        })
-                        .clone();
-                    if let Entry::Vacant(slot) = config_cache.entry(key.clone()) {
-                        slot.insert(load_discovered_config(
-                            key.as_deref(),
-                            &cwd,
-                            basedir_override.as_deref(),
-                            validate,
-                        )?);
-                    }
-                    &config_cache[&key]
+                    pool.config_index(path.parent().unwrap_or(&cwd), &path)
+                        .map_err(invalid_arg)?
                 };
-                let source_label = path.display().to_string();
-                if ignored_by(&loaded.ignores, &path) {
-                    file_results.push(LintResult {
-                        source: Some(source_label),
-                        deprecations: Vec::new(),
-                        invalid_option_warnings: Vec::new(),
-                        parse_errors: Vec::new(),
-                        errored: false,
-                        warnings: Vec::new(),
-                        ignored: Some(true),
-                        autofixed: None,
-                    });
-                    continue;
-                }
-                let content = fs::read_to_string(&path)
-                    .map_err(|e| invalid_arg(format!("{}: {e}", path.display())))?;
-                let (result, fixed, effective_config) = lint_source_code(
-                    &content,
-                    source_label,
-                    Some(&path),
-                    loaded,
-                    custom_syntax,
-                    quiet,
-                    fix,
-                    compute_edit_info,
-                );
-                if fix && result.autofixed == Some(true) {
-                    fs::write(&path, fixed)
-                        .map_err(|e| invalid_arg(format!("{}: {e}", path.display())))?;
-                }
-                collect_rule_metadata(&effective_config, &mut rule_metadata);
-                file_results.push(result);
+                inputs.push((path, index));
             }
-            file_results
+            let configs = match &inline {
+                Some(config) => std::slice::from_ref(config),
+                None => pool.configs(),
+            };
+            let linted = lint_files_cached(&inputs, configs, settings, &mut file_cache, use_cache)
+                .map_err(invalid_arg)?;
+            let statuses: Vec<ConfigStatus> = configs
+                .iter()
+                .map(|config| ConfigStatus::new(config, validate))
+                .collect();
+            let outcomes = inputs
+                .into_iter()
+                .zip(linted)
+                .map(|((path, index), linted)| {
+                    let label = path.display().to_string();
+                    match linted {
+                        Some(linted) => file_outcome(label, linted, &statuses[index]).0,
+                        None => ignored_outcome(label),
+                    }
+                })
+                .collect();
+            (outcomes, None)
         }
     };
 
-    let found_warnings: u32 = results.iter().map(|r| r.warnings.len() as u32).sum();
+    let rule_metadata = collect_rule_metadata(&outcomes);
+
+    let found_warnings: u32 = outcomes
+        .iter()
+        .map(|o| o.result.warnings.len() as u32)
+        .sum();
     let max_warnings_exceeded = max_warnings.and_then(|max| {
         (found_warnings > max).then_some(MaxWarningsExceeded {
             max_warnings: max,
             found_warnings,
         })
     });
-    let errored = results.iter().any(|r| r.errored) || max_warnings_exceeded.is_some();
-    let report = formatter.format(&cwd, &results)?;
+    // `errored` ignores `maxWarningsExceeded`.
+    let errored = outcomes.iter().any(|o| o.result.errored);
+    let report = format_results(formatter, &cwd, &outcomes, color);
+    let results = outcomes.into_iter().map(|o| o.result).collect();
 
     Ok(LinterResult {
         cwd: cwd.display().to_string(),
@@ -854,6 +720,7 @@ fn run_lint(options: LinterOptions) -> Result<LinterResult> {
         code: output_code,
         max_warnings_exceeded,
         reported_disables: Vec::new(),
+        color,
         rule_metadata,
     })
 }
@@ -878,6 +745,266 @@ impl Task for LintTask {
 #[napi(js_name = "__runCli", skip_typescript, strict, catch_unwind)]
 pub fn run_cli(args: Vec<String>) -> u32 {
     u32::from(oslint::cli::run(args.into_iter().map(OsString::from)))
+}
+
+/// Resolves the effective configuration for a file as JSON, backing `resolveConfig`
+/// in the Node wrapper. `None` means no configuration applies.
+#[napi(js_name = "__resolveConfigJson", catch_unwind)]
+pub fn resolve_config_json(
+    file_path: Option<String>,
+    options: Option<Value>,
+) -> Result<Option<String>> {
+    let Some(file_path) = file_path.filter(|path| !path.is_empty()) else {
+        return Ok(None);
+    };
+    let options_map = options.as_ref().and_then(Value::as_object);
+    let get_string = |key: &str| {
+        options_map
+            .and_then(|map| map.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let process_cwd = std::env::current_dir().map_err(invalid_arg)?;
+    let cwd = get_string("cwd").map_or_else(
+        || process_cwd.clone(),
+        |dir| absolute(&process_cwd, Path::new(&dir)),
+    );
+    let config_file = get_string("configFile");
+    let config_basedir = get_string("configBasedir").map(|dir| absolute(&cwd, Path::new(&dir)));
+    let inline = options_map
+        .and_then(|map| map.get("config"))
+        .filter(|value| !value.is_null())
+        .cloned();
+    let file = absolute(&cwd, Path::new(&file_path));
+    let patch = oslint::LintPatch::default();
+    let value = if let Some(config) = inline {
+        let base = config_basedir.clone().unwrap_or_else(|| cwd.clone());
+        let loaded = LoadedConfig::from_json(config, &base, patch).map_err(invalid_arg)?;
+        loaded.config().print_value(&file)
+    } else {
+        let mut pool = ConfigPool::with_config_basedir(
+            config_file.as_deref().map(Path::new),
+            &cwd,
+            patch,
+            config_basedir.as_deref(),
+        );
+        let directory = file.parent().map_or_else(|| cwd.clone(), Path::to_path_buf);
+        let Some(index) = pool
+            .maybe_config_index(&directory, &file)
+            .map_err(invalid_arg)?
+        else {
+            return Ok(None);
+        };
+        pool.configs()[index].config().print_value(&file)
+    };
+    serde_json::to_string(&value).map(Some).map_err(invalid_arg)
+}
+
+fn json_number(value: &Value, key: &str) -> Option<usize> {
+    value.get(key).and_then(Value::as_u64).map(|n| n as usize)
+}
+
+struct ParsedResult<'a> {
+    source: Option<&'a str>,
+    deprecations: Vec<Deprecation<'a>>,
+    invalid_option_warnings: Vec<ReportInvalidOption<'a>>,
+    parse_errors: Vec<ReportParseError<'a>>,
+    errored: bool,
+    warnings: Vec<Item<'a>>,
+    fixed_rules: Vec<FixedRule<'a>>,
+    ignored: bool,
+    autofixed: bool,
+}
+
+/// Formats the Stylelint-compatible result objects from JavaScript. The Node wrapper
+/// exposes this through `formatters.<name>` promises.
+#[napi(js_name = "format", catch_unwind)]
+pub fn format_lint_report(
+    formatter: String,
+    results: Value,
+    return_value: Value,
+) -> Result<String> {
+    let formatter = Formatter::from_name(&formatter)
+        .ok_or_else(|| invalid_arg(Formatter::invalid_option_message()))?;
+    let results = results
+        .as_array()
+        .ok_or_else(|| invalid_arg("results must be an array"))?;
+
+    let mut parsed = Vec::with_capacity(results.len());
+    for result in results {
+        let warnings = result
+            .get("warnings")
+            .and_then(Value::as_array)
+            .map(|warnings| {
+                warnings
+                    .iter()
+                    .map(|warning| {
+                        let fix = warning.get("fix").and_then(|fix| {
+                            let range = fix.get("range")?.as_array()?;
+                            Some(ItemFix {
+                                range: [
+                                    u32::try_from(range.first()?.as_u64()?).ok()?,
+                                    u32::try_from(range.get(1)?.as_u64()?).ok()?,
+                                ],
+                                text: fix.get("text")?.as_str()?,
+                            })
+                        });
+                        Item {
+                            line: json_number(warning, "line"),
+                            column: json_number(warning, "column"),
+                            end_line: json_number(warning, "endLine"),
+                            end_column: json_number(warning, "endColumn"),
+                            fix,
+                            rule: warning.get("rule").and_then(Value::as_str),
+                            severity: warning
+                                .get("severity")
+                                .and_then(Value::as_str)
+                                .and_then(Severity::from_name),
+                            text: std::borrow::Cow::Borrowed(
+                                warning
+                                    .get("text")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default(),
+                            ),
+                            url: warning.get("url").and_then(Value::as_str),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let deprecations = result
+            .get("deprecations")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        Some(Deprecation {
+                            text: item.get("text")?.as_str()?,
+                            reference: item.get("reference").and_then(Value::as_str),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let invalid_option_warnings = result
+            .get("invalidOptionWarnings")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        Some(ReportInvalidOption {
+                            text: item.get("text")?.as_str()?,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parse_errors = result
+            .get("parseErrors")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        Some(ReportParseError {
+                            line: json_number(item, "line"),
+                            column: json_number(item, "column"),
+                            stylelint_type: item.get("stylelintType")?.as_str()?,
+                            text: item.get("text")?.as_str()?,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let fixed_rules = result
+            .get("_postcssResult")
+            .and_then(|postcss| postcss.get("stylelint"))
+            .and_then(|stylelint| stylelint.get("fixersData"))
+            .and_then(Value::as_object)
+            .map(|data| {
+                data.iter()
+                    .filter_map(|(rule, count)| {
+                        let count = usize::try_from(count.as_u64()?).ok()?;
+                        (count != 0).then_some(FixedRule { rule, count })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        parsed.push(ParsedResult {
+            source: result.get("source").and_then(Value::as_str),
+            deprecations,
+            invalid_option_warnings,
+            parse_errors,
+            errored: result
+                .get("errored")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            warnings,
+            fixed_rules,
+            ignored: result
+                .get("ignored")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            autofixed: result
+                .get("autofixed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+
+    let rule_metadata: HashMap<String, RuleMetadata> = return_value
+        .get("ruleMetadata")
+        .and_then(Value::as_object)
+        .map(|metadata| {
+            metadata
+                .iter()
+                .map(|(name, meta)| {
+                    let fixable = if meta.get("fixable").and_then(Value::as_bool) == Some(true) {
+                        Fixable::Yes
+                    } else {
+                        Fixable::No
+                    };
+                    (
+                        name.clone(),
+                        RuleMetadata {
+                            url: meta.get("url").and_then(Value::as_str).map(str::to_owned),
+                            deprecated: meta
+                                .get("deprecated")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false),
+                            fixable,
+                        },
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let entries: Vec<ReportEntry<'_>> = parsed
+        .into_iter()
+        .map(|result| ReportEntry {
+            source: result.source,
+            errored: result.errored,
+            warnings: result.warnings,
+            parse_errors: result.parse_errors,
+            deprecations: result.deprecations,
+            invalid_option_warnings: result.invalid_option_warnings,
+            fixed_rules: result.fixed_rules,
+            ignored: result.ignored,
+            autofixed: result.autofixed,
+        })
+        .collect();
+    let cwd = return_value
+        .get("cwd")
+        .and_then(Value::as_str)
+        .filter(|cwd| !cwd.is_empty())
+        .map(PathBuf::from);
+    let process_cwd = std::env::current_dir().map_err(invalid_arg)?;
+    let cwd_path = cwd.as_deref().unwrap_or(&process_cwd);
+    let mut ctx = Context::new(cwd_path, &process_cwd, Terminal::detect(), &rule_metadata);
+    ctx.color = return_value.get("color").and_then(Value::as_bool);
+    Ok(render(formatter, &entries, &ctx))
 }
 
 #[napi(catch_unwind, ts_return_type = "Promise<LinterResult>")]

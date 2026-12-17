@@ -1,21 +1,27 @@
 //! Stylelint conformance runner and snapshot ratchet for `oslint`.
 //!
-//! Evaluates extracted Stylelint rule test suites against `oslint` across all
-//! supported syntaxes (`css`, `scss`, `sass`, `less`), isolating panics per
-//! test case and writing deterministic snapshot files under
-//! `tasks/conformance/snapshots/`:
+//! Evaluates upstream rule test suites (Stylelint standard, `stylelint-order`,
+//! `stylelint-scss`, `stylelint-less`) against `oslint` across all supported
+//! syntaxes (`css`, `scss`, `sass`, `less`), isolating panics per test case and
+//! writing deterministic snapshot files under `tasks/conformance/snapshots/`.
 //!
-//! - `summary.snap` — global metrics, per-syntax breakdown, failure kind
+//! Upstream repositories are pinned by URL and commit SHA, cloned shallowly
+//! into git-ignored `tasks/conformance/repos/`, and their JavaScript rule tests
+//! are extracted at runtime with `scripts/extract-tests.mjs` (Node, no `node_modules`).
+//! No generated fixture corpus is committed.
+//!
+//! - `summary.snap` - global metrics, per-syntax breakdown, failure kind
 //!   distribution, and per-rule conformance table.
-//! - `failures.snap` — one-line-per-case ledger of every failing or panicking
+//! - `failures.snap` - one-line-per-case ledger of every failing or panicking
 //!   test case with canonical coordinates for `git diff`.
 //!
 //! ```text
-//! cargo run --release -p oslint-conformance                  # full run, write snapshots
-//! cargo run --release -p oslint-conformance -- --check       # CI mode: verify snapshots match
-//! cargo run --release -p oslint-conformance -- color -v      # filter rules & print failures
-//! cargo run --release -p oslint-conformance -- --sync        # fetch pinned stylelint & extract
-//! cargo run --release -p oslint-conformance -- --clean       # remove cloned upstream repo
+//! cargo run --release -p oslint-conformance                    # full run, write snapshots
+//! cargo run --release -p oslint-conformance -- --check         # CI mode: verify snapshots match
+//! cargo run --release -p oslint-conformance -- color -v        # filter rules & print failures
+//! cargo run --release -p oslint-conformance -- --suite scss    # only selected upstream suite(s)
+//! cargo run --release -p oslint-conformance -- --clone         # clone/update pinned repos only
+//! cargo run --release -p oslint-conformance -- --clean         # remove cloned upstream repos
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -24,28 +30,70 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::Parser;
 use oslint::{
-    Syntax,
-    config::Config,
-    lint_and_fix, lint_once, non_overlapping_edit_info,
-    rules::{ConfiguredRule, build_rules},
+    LintPatch, Syntax,
+    project::{
+        LintSettings, LoadedConfig, lint_source,
+        runner::{FixMode, edit_infos},
+    },
 };
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// Pinned upstream Stylelint repository and commit SHA.
-/// Bump deliberately when updating the conformance corpus.
-const STYLELINT_REPO_URL: &str = "https://github.com/stylelint/stylelint.git";
-const STYLELINT_SHA: &str = "b42fb68828fb4badf5fb8f17c100cd92f98f46c9";
+/// An upstream test corpus, pinned to a fixed commit.
+struct Suite {
+    /// Directory name under `tasks/conformance/repos/` and the `--suite` selector.
+    name: &'static str,
+    /// Git remote to clone from.
+    url: &'static str,
+    /// Pinned commit SHA. Bump deliberately to ingest upstream changes.
+    sha: &'static str,
+    /// Cone-mode sparse-checkout directories; empty means a full checkout.
+    sparse: &'static [&'static str],
+    /// Extracted rule-group key; `standard` has no report prefix.
+    key: &'static str,
+}
 
-/// Marker emitted by `extract-stylelint-tests.mjs` when a test configuration
+/// The conformance corpora, pinned by tag-independent commit SHAs.
+const SUITES: &[Suite] = &[
+    Suite {
+        name: "stylelint",
+        url: "https://github.com/stylelint/stylelint.git",
+        sha: "02f81bf67fe4f4b388ef1f87d66839d39269d57c",
+        sparse: &["lib"],
+        key: "standard",
+    },
+    Suite {
+        name: "stylelint-order",
+        url: "https://github.com/hudochenkov/stylelint-order.git",
+        sha: "ec82b0c75369d26f84125fa2b46f80b2c79f681c",
+        sparse: &["rules", "utils"],
+        key: "order",
+    },
+    Suite {
+        name: "stylelint-scss",
+        url: "https://github.com/stylelint-scss/stylelint-scss.git",
+        sha: "f45bafce3aac0b15dc66cb0db40076395c503015",
+        sparse: &["src"],
+        key: "scss",
+    },
+    Suite {
+        name: "stylelint-less",
+        url: "https://github.com/stylelint-less/stylelint-less.git",
+        sha: "ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4",
+        sparse: &["packages/stylelint-less/src"],
+        key: "less",
+    },
+];
+
+/// Marker emitted by `scripts/extract-tests.mjs` when a test configuration
 /// or message expectation is a dynamic JavaScript function.
 const JS_FN_MARKER: &str = "__oslint_JS_FUNCTION__";
 
@@ -66,8 +114,13 @@ struct Cli {
     /// Partial runs print to stdout and leave snapshot files untouched.
     filters: Vec<String>,
 
+    /// Only run the named upstream suite(s): stylelint, stylelint-order,
+    /// stylelint-scss, stylelint-less. Repeatable; defaults to all suites.
+    #[arg(short, long = "suite", value_name = "NAME")]
+    suites: Vec<String>,
+
     /// Print individual failure records to stdout.
-    /// Automatically enabled when rule filters are provided.
+    /// Automatically enabled when rule filters or suite selection are provided.
     #[arg(short, long)]
     verbose: bool,
 
@@ -76,11 +129,7 @@ struct Cli {
     #[arg(long)]
     check: bool,
 
-    /// Clone/fetch upstream Stylelint at the pinned SHA and re-run the extractor.
-    #[arg(long)]
-    sync: bool,
-
-    /// Only clone/update upstream Stylelint to `tasks/conformance/repos/stylelint`.
+    /// Only clone/update the selected upstream suites at their pinned SHAs.
     #[arg(long)]
     clone: bool,
 
@@ -94,6 +143,8 @@ struct Cli {
 struct TestGroup {
     rule_name: String,
     config: Value,
+    #[serde(default)]
+    language_options: Option<Value>,
     custom_syntax: Option<String>,
     #[serde(default)]
     fix: bool,
@@ -106,8 +157,11 @@ struct TestGroup {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct AcceptCase {
     code: String,
+    #[serde(default)]
+    code_filename: Option<String>,
     #[allow(dead_code)]
     description: Option<String>,
     #[serde(default)]
@@ -115,8 +169,11 @@ struct AcceptCase {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RejectCase {
     code: String,
+    #[serde(default)]
+    code_filename: Option<String>,
     #[allow(dead_code)]
     description: Option<String>,
     #[serde(default)]
@@ -420,16 +477,6 @@ fn snapshots_dir() -> PathBuf {
     manifest_dir().join("snapshots")
 }
 
-/// Locate `fixtures/stylelint`: checks `tasks/conformance/fixtures/stylelint`
-/// first, then falls back to `<workspace_root>/fixtures/stylelint`.
-fn resolve_fixtures_dir() -> PathBuf {
-    let local = manifest_dir().join("fixtures/stylelint");
-    if local.is_dir() {
-        return local;
-    }
-    workspace_root().join("fixtures/stylelint")
-}
-
 fn git(dir: &Path, args: &[&str]) -> io::Result<std::process::Output> {
     Command::new("git").arg("-C").arg(dir).args(args).output()
 }
@@ -447,69 +494,66 @@ fn git_ok(dir: &Path, args: &[&str]) -> io::Result<()> {
     }
 }
 
-/// Sparse + blobless checkout of upstream Stylelint at [`STYLELINT_SHA`].
-fn ensure_stylelint_repo() -> io::Result<PathBuf> {
-    let dir = repos_dir().join("stylelint");
+/// Clone or update `suite` to its pinned SHA. Returns `Ok(true)` if a network
+/// fetch happened, `Ok(false)` if the checkout was already at the pinned SHA.
+fn ensure_repo(suite: &Suite) -> io::Result<bool> {
+    let dir = repos_dir().join(suite.name);
+
     if !dir.join(".git").is_dir() {
         fs::create_dir_all(&dir)?;
         git_ok(&dir, &["init", "-q"])?;
     }
+
     let has_origin = git(&dir, &["remote", "get-url", "origin"]).is_ok_and(|o| o.status.success());
     if !has_origin {
-        git_ok(&dir, &["remote", "add", "origin", STYLELINT_REPO_URL])?;
+        git_ok(&dir, &["remote", "add", "origin", suite.url])?;
     }
+
     if let Ok(out) = git(&dir, &["rev-parse", "HEAD"])
         && out.status.success()
-        && String::from_utf8_lossy(&out.stdout).trim() == STYLELINT_SHA
+        && String::from_utf8_lossy(&out.stdout).trim() == suite.sha
     {
-        println!("stylelint repo already at {}", &STYLELINT_SHA[..12]);
-        return Ok(dir);
+        return Ok(false);
     }
 
-    println!(
-        "fetching stylelint ({}) into {}...",
-        &STYLELINT_SHA[..12],
-        dir.display()
-    );
-    git_ok(&dir, &["sparse-checkout", "init", "--cone"])?;
-    git_ok(&dir, &["sparse-checkout", "set", "lib/rules"])?;
-    git_ok(
-        &dir,
-        &[
-            "fetch",
-            "-q",
-            "--depth",
-            "1",
-            "--filter=blob:none",
-            "origin",
-            STYLELINT_SHA,
-        ],
-    )?;
+    let sparse = !suite.sparse.is_empty();
+    if sparse {
+        git_ok(&dir, &["sparse-checkout", "init", "--cone"])?;
+        let mut args = vec!["sparse-checkout", "set"];
+        args.extend_from_slice(suite.sparse);
+        git_ok(&dir, &args)?;
+    }
+
+    let mut fetch = vec!["fetch", "-q", "--depth", "1"];
+    if sparse {
+        fetch.push("--filter=blob:none");
+    }
+    fetch.extend_from_slice(&["origin", suite.sha]);
+    git_ok(&dir, &fetch)?;
     git_ok(&dir, &["checkout", "-q", "FETCH_HEAD"])?;
-    Ok(dir)
+    Ok(true)
 }
 
-fn run_extractor(stylelint_repo: &Path) -> io::Result<()> {
-    let root = workspace_root();
-    let script = root.join("scripts/extract-stylelint-tests.mjs");
+fn extract_all() -> io::Result<BTreeMap<String, Vec<TestGroup>>> {
+    let script = manifest_dir().join("scripts").join("extract-tests.mjs");
     if !script.exists() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!("extractor script not found at {}", script.display()),
         ));
     }
-    println!("extracting fixtures via {}...", script.display());
-    let status = Command::new("node")
-        .current_dir(&root)
-        .arg(&script)
-        .arg(stylelint_repo)
-        .status()?;
-    if !status.success() {
-        return Err(io::Error::other(
-            "extract-stylelint-tests.mjs exited with non-zero status",
-        ));
+    let output = Command::new("node").arg(&script).output()?;
+    if !output.stderr.is_empty() {
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
     }
-    Ok(())
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "extract-tests.mjs failed (exit {})",
+            output.status
+        )));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|err| io::Error::other(format!("failed to parse extracted tests: {err}")))
 }
 
 fn resolve_syntax(custom_syntax: Option<&str>) -> SyntaxSlot {
@@ -582,20 +626,66 @@ fn message_matches(actual: &str, expected: &str, rule_name: &str) -> bool {
     false
 }
 
+fn lint_with(
+    code: &str,
+    syntax: Syntax,
+    config: &LoadedConfig,
+    fix: bool,
+    compute_edit_info: bool,
+    path: Option<&Path>,
+) -> oslint::project::Linted {
+    lint_source(
+        code,
+        path,
+        config,
+        LintSettings {
+            custom_syntax: Some(syntax),
+            fix: fix.then_some(FixMode::Lax),
+            compute_edit_info,
+            ..LintSettings::default()
+        },
+    )
+}
+
+fn parse_error_warning(
+    warnings: &[oslint::diagnostic::StylelintWarning],
+) -> Option<&oslint::diagnostic::StylelintWarning> {
+    warnings
+        .iter()
+        .find(|warning| warning.rule == "CssSyntaxError")
+}
+
+fn rule_warnings(
+    warnings: Vec<oslint::diagnostic::StylelintWarning>,
+) -> Vec<oslint::diagnostic::StylelintWarning> {
+    warnings
+        .into_iter()
+        .filter(|warning| warning.rule != "CssSyntaxError")
+        .collect()
+}
+
 fn evaluate_accept_case(
     tc: &AcceptCase,
     group: &TestGroup,
     syntax: Syntax,
-    active_rules: &[ConfiguredRule],
+    config: &LoadedConfig,
 ) -> CaseOutcome {
-    let pass = lint_once(&tc.code, syntax, active_rules, false);
-    if let Some(parse_err) = &pass.parse_error {
+    let path = tc.code_filename.as_deref().map(Path::new);
+    let linted = lint_with(
+        &tc.code,
+        syntax,
+        config,
+        false,
+        group.compute_edit_info,
+        path,
+    );
+    if let Some(parse_err) = parse_error_warning(&linted.warnings) {
         return CaseOutcome::Failed(
             FailureKind::ParseErrorOnAccept,
             format!("parse error: {}", parse_err.text),
         );
     }
-    if let Some(first_warning) = pass.warnings.first() {
+    if let Some(first_warning) = linted.warnings.first() {
         return CaseOutcome::Failed(
             FailureKind::UnexpectedWarning,
             format!(
@@ -605,14 +695,15 @@ fn evaluate_accept_case(
         );
     }
     if group.fix {
-        let (fixed, after) = lint_and_fix(&tc.code, syntax, active_rules, false);
+        let fixed_linted = lint_with(&tc.code, syntax, config, true, false, path);
+        let fixed = fixed_linted.fixed.unwrap_or_else(|| tc.code.clone());
         if fixed != tc.code {
             return CaseOutcome::Failed(
                 FailureKind::Fix,
                 format!("accept code mutated to {:?}", sanitize_code_preview(&fixed)),
             );
         }
-        if let Some(err) = &after.parse_error {
+        if let Some(err) = parse_error_warning(&fixed_linted.warnings) {
             return CaseOutcome::Failed(
                 FailureKind::Fix,
                 format!("parse error after fix: {}", err.text),
@@ -626,31 +717,44 @@ fn evaluate_reject_case(
     tc: &RejectCase,
     group: &TestGroup,
     syntax: Syntax,
-    active_rules: &[ConfiguredRule],
+    config: &LoadedConfig,
 ) -> CaseOutcome {
-    let pass = lint_once(&tc.code, syntax, active_rules, false);
-    if pass.warnings.is_empty()
-        && let Some(parse_err) = &pass.parse_error
+    let path = tc.code_filename.as_deref().map(Path::new);
+    let linted = lint_with(
+        &tc.code,
+        syntax,
+        config,
+        false,
+        group.compute_edit_info,
+        path,
+    );
+    let parse_error = parse_error_warning(&linted.warnings).cloned();
+    let warnings = rule_warnings(linted.warnings);
+    if warnings.is_empty()
+        && let Some(parse_err) = &parse_error
     {
         return CaseOutcome::Failed(
             FailureKind::ParseErrorOnReject,
             format!("parse error: {}", parse_err.text),
         );
     }
-    if pass.warnings.len() != tc.warnings.len() {
+    if warnings.len() != tc.warnings.len() {
         return CaseOutcome::Failed(
             FailureKind::WarningCount,
             format!(
                 "config={}: expected {} warning(s), got {}",
                 group.config,
                 tc.warnings.len(),
-                pass.warnings.len()
+                warnings.len()
             ),
         );
     }
-
-    let mut edit_ranges: Vec<(u32, u32)> = Vec::new();
-    for (w_idx, (actual, expected)) in pass.warnings.iter().zip(&tc.warnings).enumerate() {
+    let edit_infos = if group.compute_edit_info {
+        edit_infos(&tc.code, &warnings)
+    } else {
+        Vec::new()
+    };
+    for (w_idx, (actual, expected)) in warnings.iter().zip(&tc.warnings).enumerate() {
         if let Some(exp_msg) = &expected.message {
             if exp_msg == JS_FN_MARKER {
                 return CaseOutcome::Failed(
@@ -686,10 +790,10 @@ fn evaluate_reject_case(
             );
         }
         if group.compute_edit_info {
-            let actual_edit = actual
-                .fix
-                .as_ref()
-                .and_then(|fix| non_overlapping_edit_info(&tc.code, fix, &mut edit_ranges));
+            let actual_edit = edit_infos
+                .get(w_idx)
+                .and_then(|edit| edit.as_ref())
+                .map(|edit| (edit.range[0], edit.range[1], edit.text.clone()));
             let expected_edit = expected
                 .edit_info
                 .as_ref()
@@ -706,7 +810,8 @@ fn evaluate_reject_case(
     }
 
     if group.fix {
-        let (fixed, after) = lint_and_fix(&tc.code, syntax, active_rules, false);
+        let fixed_linted = lint_with(&tc.code, syntax, config, true, false, path);
+        let fixed = fixed_linted.fixed.unwrap_or_else(|| tc.code.clone());
         if tc.unfixable {
             if fixed != tc.code {
                 return CaseOutcome::Failed(
@@ -740,18 +845,19 @@ fn evaluate_reject_case(
                     "expected a fix, but code is unchanged".to_string(),
                 );
             }
-            if pass.parse_error.is_none()
-                && let Some(err) = &after.parse_error
-            {
-                return CaseOutcome::Failed(
-                    FailureKind::Fix,
-                    format!("autofix produced unparsable code ({})", err.text),
-                );
+            if parse_error.is_none() {
+                let after = lint_with(&fixed, syntax, config, false, false, path);
+                if let Some(err) = parse_error_warning(&after.warnings) {
+                    return CaseOutcome::Failed(
+                        FailureKind::Fix,
+                        format!("autofix produced unparsable code ({})", err.text),
+                    );
+                }
             }
         }
     }
 
-    if pass.parse_error.is_some() {
+    if parse_error.is_some() {
         CaseOutcome::PassWithParseError
     } else {
         CaseOutcome::StrictPass
@@ -822,14 +928,21 @@ fn run_group(group: &TestGroup, group_idx: usize, report: &mut RuleReport) {
         return;
     }
 
-    let config_json = serde_json::json!({
-        "rules": {
+    let mut config_object = serde_json::Map::new();
+    config_object.insert(
+        "rules".to_string(),
+        serde_json::json!({
             &group.rule_name: &group.config
-        }
-    });
+        }),
+    );
+    if let Some(language_options) = &group.language_options {
+        config_object.insert("languageOptions".to_string(), language_options.clone());
+    }
+    let config_json = Value::Object(config_object);
 
+    let base_dir = workspace_root();
     let rules_result = panic::catch_unwind(AssertUnwindSafe(|| {
-        Config::from_json_str(&config_json.to_string()).map(|cfg| build_rules(&cfg))
+        LoadedConfig::from_json(config_json, &base_dir, LintPatch::default())
     }));
 
     let active_rules = match rules_result {
@@ -838,8 +951,8 @@ fn run_group(group: &TestGroup, group_idx: usize, report: &mut RuleReport) {
             record_group_level_failure(group, group_idx, slot, FailureKind::Panic, &reason, report);
             return;
         }
-        Ok(Err(_)) => {
-            let reason = format!("unsupported config={}", group.config);
+        Ok(Err(err)) => {
+            let reason = format!("unsupported config={}: {err}", group.config);
             record_group_level_failure(
                 group,
                 group_idx,
@@ -850,11 +963,25 @@ fn run_group(group: &TestGroup, group_idx: usize, report: &mut RuleReport) {
             );
             return;
         }
-        Ok(Ok(rules)) => rules,
+        Ok(Ok(config)) => {
+            if let Some(issue) = config.issues().iter().find(|issue| issue.is_error()) {
+                let reason = format!("unsupported config={}: {issue}", group.config);
+                record_group_level_failure(
+                    group,
+                    group_idx,
+                    slot,
+                    FailureKind::UnsupportedConfig,
+                    &reason,
+                    report,
+                );
+                return;
+            }
+            config
+        }
     };
 
     let is_disabled_config = group.config.is_null() || group.config == Value::Bool(false);
-    if active_rules.is_empty() && !is_disabled_config {
+    if active_rules.rule_names().next().is_none() && !is_disabled_config {
         let reason = format!("rule inactive for config={}", group.config);
         record_group_level_failure(
             group,
@@ -950,10 +1077,11 @@ fn render_summary_snapshot(
 
     let _ = writeln!(
         out,
-        "# oslint stylelint conformance — `cargo run --release -p oslint-conformance`"
+        "# oslint stylelint conformance - `cargo run --release -p oslint-conformance`"
     );
-    let _ = writeln!(out, "# upstream: {STYLELINT_REPO_URL}");
-    let _ = writeln!(out, "# stylelint_sha: {STYLELINT_SHA}");
+    for suite in SUITES {
+        let _ = writeln!(out, "# upstream: {} @ {}", suite.url, suite.sha);
+    }
     let _ = writeln!(
         out,
         "# status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash"
@@ -1055,10 +1183,10 @@ fn render_summary_snapshot(
 
 fn render_failures_snapshot(rule_reports: &[RuleReport], total: &Tally) -> String {
     let mut out = String::with_capacity(64 * 1024);
-    let _ = writeln!(
-        out,
-        "# oslint stylelint conformance failures — stylelint_sha: {STYLELINT_SHA}"
-    );
+    let _ = writeln!(out, "# oslint stylelint conformance failures");
+    for suite in SUITES {
+        let _ = writeln!(out, "# upstream: {} @ {}", suite.url, suite.sha);
+    }
     let _ = writeln!(
         out,
         "# total_failures: {} (failed: {}, panic: {})",
@@ -1135,53 +1263,24 @@ fn verify_snapshot_file(path: &Path, expected_content: &str) -> bool {
     false
 }
 
-fn execute_suite(cli: &Cli, fixtures_dir: &Path) -> ExitCode {
-    let mut entries: Vec<_> = match fs::read_dir(fixtures_dir) {
-        Ok(dir) => dir
-            .filter_map(Result::ok)
-            .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
-            .collect(),
-        Err(err) => {
-            eprintln!("failed to read {}: {err}", fixtures_dir.display());
-            return ExitCode::FAILURE;
-        }
-    };
-    entries.sort_by_key(fs::DirEntry::file_name);
-
-    let full_run = cli.filters.is_empty();
+fn execute_suite(
+    cli: &Cli,
+    extracted: &BTreeMap<String, Vec<TestGroup>>,
+    full_run: bool,
+) -> ExitCode {
     let verbose = cli.verbose || !full_run || std::env::var_os("VERBOSE").is_some();
 
     let mut total = Tally::default();
     let mut total_by_syntax = BySyntax::default();
     let mut global_failures: BTreeMap<FailureKind, usize> = BTreeMap::new();
-    let mut rule_reports: Vec<RuleReport> = Vec::with_capacity(entries.len());
+    let mut rule_reports: Vec<RuleReport> = Vec::with_capacity(extracted.len());
 
-    for entry in entries {
-        let path = entry.path();
-        let Some(stem) = path.file_stem() else {
-            continue;
-        };
-        let rule_name = stem.to_string_lossy().into_owned();
-        if !full_run && !cli.filters.iter().any(|f| rule_name.contains(f.as_str())) {
+    for (rule_name, groups) in extracted {
+        if !cli.filters.is_empty() && !cli.filters.iter().any(|f| rule_name.contains(f.as_str())) {
             continue;
         }
 
-        let content = match fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(err) => {
-                eprintln!("failed to read {}: {err}", path.display());
-                return ExitCode::FAILURE;
-            }
-        };
-        let groups: Vec<TestGroup> = match serde_json::from_str(&content) {
-            Ok(g) => g,
-            Err(err) => {
-                eprintln!("failed to parse {}: {err}", path.display());
-                return ExitCode::FAILURE;
-            }
-        };
-
-        let mut report = RuleReport::new(rule_name);
+        let mut report = RuleReport::new(rule_name.clone());
         for (group_idx, group) in groups.iter().enumerate() {
             run_group(group, group_idx, &mut report);
         }
@@ -1264,7 +1363,7 @@ fn execute_suite(cli: &Cli, fixtures_dir: &Path) -> ExitCode {
 
     if cli.check {
         if !full_run {
-            eprintln!("error: `--check` cannot be combined with rule filters");
+            eprintln!("error: `--check` cannot be combined with rule filters or suite selection");
             return ExitCode::FAILURE;
         }
         let summary_ok = verify_snapshot_file(&summary_path, &summary_text);
@@ -1333,36 +1432,88 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if cli.clone {
-        return match ensure_stylelint_repo() {
-            Ok(_) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("failed to clone stylelint: {e}");
-                ExitCode::FAILURE
-            }
-        };
+    let available = SUITES
+        .iter()
+        .map(|suite| suite.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if let Some(unknown) = cli
+        .suites
+        .iter()
+        .find(|name| !SUITES.iter().any(|s| s.name == name.as_str()))
+    {
+        eprintln!("unknown suite `{unknown}`; available: {available}");
+        return ExitCode::FAILURE;
+    }
+    let selected: Vec<&Suite> = SUITES
+        .iter()
+        .filter(|suite| cli.suites.is_empty() || cli.suites.iter().any(|name| name == suite.name))
+        .collect();
+    if cli.check && (!cli.filters.is_empty() || selected.len() != SUITES.len()) {
+        eprintln!("error: `--check` cannot be combined with rule filters or suite selection");
+        return ExitCode::FAILURE;
     }
 
-    let fixtures_dir = resolve_fixtures_dir();
-    if cli.sync || !fixtures_dir.is_dir() {
-        match ensure_stylelint_repo().and_then(|repo| run_extractor(&repo)) {
-            Ok(()) => {}
-            Err(e) => {
-                eprintln!(
-                    "failed to sync fixtures ({e}). Ensure `fixtures/stylelint` exists or run with network access."
-                );
-                return ExitCode::FAILURE;
+    let clone_targets: Vec<&Suite> = if cli.clone {
+        selected.clone()
+    } else {
+        SUITES.iter().collect()
+    };
+
+    println!("cloning into {}", repos_dir().display());
+    let mut clone_failed = false;
+    for suite in &clone_targets {
+        print!("  {:<16} {}  ", suite.name, &suite.sha[..12]);
+        io::stdout().flush().ok();
+        match ensure_repo(suite) {
+            Ok(true) => println!("fetched"),
+            Ok(false) => println!("up-to-date"),
+            Err(err) => {
+                println!("ERROR: {err}");
+                clone_failed = true;
             }
         }
     }
+    if clone_failed {
+        eprintln!("\none or more clones failed (network?); re-run or use `--clone` to retry.");
+        return ExitCode::FAILURE;
+    }
 
+    if cli.clone {
+        return ExitCode::SUCCESS;
+    }
+
+    println!("extracting tests");
+    let mut extracted = match extract_all() {
+        Ok(groups) => groups,
+        Err(err) => {
+            eprintln!("failed to extract tests: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if selected.len() != SUITES.len() {
+        extracted.retain(|rule_name, _| {
+            selected.iter().any(|suite| {
+                if suite.key == "standard" {
+                    !["order__", "scss__", "less__"]
+                        .iter()
+                        .any(|prefix| rule_name.starts_with(prefix))
+                } else {
+                    rule_name.starts_with(&format!("{}__", suite.key))
+                }
+            })
+        });
+    }
+
+    let full_run = cli.filters.is_empty() && selected.len() == SUITES.len();
     let prev_hook = panic::take_hook();
     panic::set_hook(Box::new(|_| {}));
 
     let worker = std::thread::Builder::new()
         .name("oslint-conformance".to_string())
         .stack_size(WORKER_STACK_SIZE)
-        .spawn(move || execute_suite(&cli, &fixtures_dir));
+        .spawn(move || execute_suite(&cli, &extracted, full_run));
 
     let exit_code = match worker {
         Ok(handle) => handle.join().unwrap_or_else(|_| {

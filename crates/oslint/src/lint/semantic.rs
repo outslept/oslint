@@ -2,11 +2,10 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Index;
 
-use oxc_css_parser::{Syntax, token::Comment};
-
-use crate::line_index::LineIndex;
-use oxc_css_parser::Span;
 use oxc_css_parser::ast::*;
+use oxc_css_parser::{Span, Syntax, token::Comment};
+
+use crate::LineIndex;
 
 macro_rules! define_ast_types {
     (
@@ -124,9 +123,9 @@ define_ast_types! {
     CalcParenthesized(CalcParenthesized<'a>) = 42,
     Url(Url<'a>) = 43,
     Dimension(Dimension<'a>) = 44,
-    Percentage(Percentage<'a>) = 45,
-    Number(Number<'a>) = 46,
-    Ratio(Ratio<'a>) = 47,
+    Percentage(Percentage) = 45,
+    Number(Number) = 46,
+    Ratio(Ratio) = 47,
     HexColor(HexColor<'a>) = 48,
     InterpolableStr(InterpolableStr<'a>) = 49,
     Str(Str<'a>) = 50,
@@ -161,7 +160,6 @@ impl<'a> AstKind<'a> {
             Self::KeyframeBlock(n) => n.span,
             Self::KeyframeSelector(n) => keyframe_selector_span(n),
             Self::ImportantAnnotation(n) => n.span,
-
             Self::ImportPrelude(n) => n.span,
             Self::LayerName(n) => n.span,
             Self::CustomMedia(n) => n.span,
@@ -177,7 +175,6 @@ impl<'a> AstKind<'a> {
             Self::StyleQuery(n) => style_query_span(n),
             Self::SupportsCondition(n) => n.span,
             Self::SupportsDecl(n) => n.span,
-
             Self::SelectorList(n) => n.span,
             Self::ComplexSelector(n) => n.span,
             Self::RelativeSelector(n) => n.span,
@@ -194,7 +191,6 @@ impl<'a> AstKind<'a> {
             Self::NestingSelector(n) => n.span,
             Self::Nth(n) => n.span,
             Self::AnPlusB(n) => n.span,
-
             Self::Function(n) => n.span,
             Self::Calc(n) => n.span,
             Self::CalcParenthesized(n) => n.span,
@@ -211,7 +207,6 @@ impl<'a> AstKind<'a> {
             Self::BracketBlock(n) => n.span,
             Self::UnicodeRange(n) => n.span,
             Self::Delimiter(n) => n.span,
-
             Self::SassVariableDeclaration(n) => n.span,
             Self::SassIfAtRule(n) => n.span,
             Self::SassNestingDeclaration(n) => n.span,
@@ -685,14 +680,29 @@ impl<'a> AstNode<'a> {
 pub struct AstNodes<'a> {
     nodes: Vec<AstNode<'a>>,
     present_types: AstTypesBitset,
+    truncated: bool,
 }
 
 impl<'a> AstNodes<'a> {
+    /// Returns an iterator over strict dependents of `id` in pre-order.
+    ///
+    /// Nodes are stored in pre-order, so the subtree is the contiguous run after `id`
+    /// whose parent index is not below `id`.
+    #[inline]
+    pub fn descendants(&self, id: AstNodeId) -> impl Iterator<Item = &AstNode<'a>> + '_ {
+        self.nodes
+            .get(id.index() + 1..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(move |node| node.parent().is_some_and(|parent| parent >= id))
+    }
+
     #[inline]
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             nodes: Vec::with_capacity(capacity),
             present_types: AstTypesBitset::EMPTY,
+            truncated: false,
         }
     }
 
@@ -752,6 +762,18 @@ impl<'a> AstNodes<'a> {
         self.present_types
     }
 
+    /// Whether the builder stopped early because of [`MAX_DEPTH`] or [`MAX_NODES`].
+    ///
+    /// A truncated arena is incomplete, so rules must not run on it: the caller reports
+    /// the file as failed instead of producing partial results.
+    // Read by the lint pipeline once it is wired in (step 7); remove this `allow` then.
+    #[allow(dead_code)]
+    #[inline]
+    #[must_use]
+    pub const fn is_truncated(&self) -> bool {
+        self.truncated
+    }
+
     /// Returns `true` if the stylesheet contains at least one node matching `bitmask`.
     #[inline]
     pub const fn contains_any(&self, bitmask: &AstTypesBitset) -> bool {
@@ -765,10 +787,34 @@ impl<'a> AstNodes<'a> {
         kind: AstKind<'a>,
         flags: NodeFlags,
     ) -> AstNodeId {
+        // `descend` caps the arena at `MAX_NODES`, far below `u32::MAX`.
+        debug_assert!(u32::try_from(self.nodes.len()).is_ok());
         let id = AstNodeId::new(self.nodes.len() as u32);
         self.present_types.insert(kind.ty());
         self.nodes.push(AstNode::new(id, parent, kind, flags));
         id
+    }
+
+    /// Returns the selector list of the rule that owns `id`, if `id` is inside
+    /// a rule's own selector (the node itself may be that list).
+    ///
+    /// Covers `QualifiedRule` and `LessConditionalQualifiedRule`, whose selector list
+    /// sits directly under a block. Lists in at-rule preludes and in
+    /// `:not()`/`:is()` arguments have other parents and are skipped.
+    pub fn rule_selector(&self, id: AstNodeId) -> Option<&'a SelectorList<'a>> {
+        std::iter::once(self.get(id)?)
+            .chain(self.ancestors(id))
+            .find_map(|node| {
+                let AstKind::SelectorList(list) = node.kind() else {
+                    return None;
+                };
+                match self.parent_kind(node.id())? {
+                    AstKind::QualifiedRule(_)
+                    | AstKind::SimpleBlock(_)
+                    | AstKind::Stylesheet(_) => Some(list),
+                    _ => None,
+                }
+            })
     }
 }
 
@@ -810,12 +856,81 @@ impl<'b, 'a> Iterator for AstNodeAncestors<'b, 'a> {
     }
 }
 
+/// Maximum number of nested guarded visits before the builder stops descending.
+///
+/// The builder is recursive, so adversarial input (thousands of nested `:not(`, `{` or `(`)
+/// would otherwise overflow the stack, which aborts the process. One syntactic nesting
+/// level costs one to three guarded visits. Tune the value together with the stack test.
+const MAX_DEPTH: u32 = 256;
+
+/// Maximum bracket nesting accepted in a source file before parsing.
+///
+/// `oxc_css_parser` is recursive and a stack overflow aborts the process, so deeply
+/// nested input has to be rejected before the parser sees it. 22 is half of the
+/// shallowest depth that overflowed a 2 MiB debug stack (44 nested blocks), measured
+/// by hand; no test guards it, so re-measure when the parser is upgraded.
+// Remove the `allow` when the parse call site uses it (step 7).
+#[allow(dead_code)]
+pub const MAX_SOURCE_NESTING: u32 = 22;
+
+/// Maximum number of nodes in one arena. Keeps node ids far below the `u32::MAX` sentinel.
+const MAX_NODES: usize = 1 << 26;
+
+/// Returns `true` if `source` nests brackets deeper than `limit`.
+///
+/// This is a cheap pre-parse scan, so it must never under-count. It skips comments,
+/// quoted strings (which end at an unescaped newline, like CSS strings) and backslash
+/// escapes. Closers never push the depth below zero. Over-counting is the safe
+/// direction: an apostrophe inside a `//` comment only hides the rest of that line.
+// Remove the `allow` when the parse call site uses it (step 7).
+#[allow(dead_code)]
+#[must_use]
+pub fn exceeds_nesting_limit(source: &str, limit: u32) -> bool {
+    let bytes = source.as_bytes();
+    let mut depth: u32 = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i < bytes.len() && !(bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/')) {
+                    i += 1;
+                }
+                // Land on the closing `/`; the shared increment below steps past it.
+                i += 1;
+            }
+            quote @ (b'"' | b'\'') => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != quote && bytes[i] != b'\n' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                if depth > limit {
+                    return true;
+                }
+            }
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Single-pass pre-order builder that flattens an `oxc_css_parser` [`Stylesheet`]
 /// into [`AstNodes`].
 pub struct CssSemanticBuilder<'a> {
     nodes: AstNodes<'a>,
     current_parent: Option<AstNodeId>,
     current_flags: NodeFlags,
+    depth: u32,
+    limit_hit: bool,
 }
 
 impl<'a> CssSemanticBuilder<'a> {
@@ -826,8 +941,11 @@ impl<'a> CssSemanticBuilder<'a> {
             nodes: AstNodes::with_capacity(estimated_capacity),
             current_parent: None,
             current_flags: NodeFlags::EMPTY,
+            depth: 0,
+            limit_hit: false,
         };
         builder.visit_stylesheet(stylesheet);
+        builder.nodes.truncated = builder.limit_hit;
         builder.nodes
     }
 
@@ -871,16 +989,35 @@ impl<'a> CssSemanticBuilder<'a> {
         self.current_flags = prev_flags;
     }
 
+    /// Runs `f` one level deeper, or records that the limits were hit and skips it.
+    #[inline]
+    fn descend<F>(&mut self, f: F)
+    where
+        F: FnOnce(&mut Self),
+    {
+        if self.depth >= MAX_DEPTH || self.nodes.len() >= MAX_NODES {
+            self.limit_hit = true;
+            return;
+        }
+        self.depth += 1;
+        f(self);
+        self.depth -= 1;
+    }
+
     fn visit_stylesheet(&mut self, stylesheet: &'a Stylesheet<'a>) {
         let root_id = self.push_node(AstKind::Stylesheet(stylesheet));
         self.with_parent(root_id, NodeFlags::EMPTY, |this| {
-            for stmt in &stylesheet.statements {
+            for stmt in stylesheet.statements {
                 this.visit_statement(stmt);
             }
         });
     }
 
     fn visit_statement(&mut self, stmt: &'a Statement<'a>) {
+        self.descend(|this| this.visit_statement_inner(stmt));
+    }
+
+    fn visit_statement_inner(&mut self, stmt: &'a Statement<'a>) {
         match stmt {
             Statement::AtRule(at_rule) => self.visit_at_rule(at_rule),
             Statement::QualifiedRule(rule) => self.visit_qualified_rule(rule),
@@ -897,7 +1034,7 @@ impl<'a> CssSemanticBuilder<'a> {
                     NodeFlags::IN_KEYFRAMES,
                 );
                 self.with_parent(id, NodeFlags::IN_KEYFRAMES, |this| {
-                    for sel in &kf_block.selectors {
+                    for sel in kf_block.selectors {
                         this.visit_keyframe_selector(sel);
                     }
                     this.visit_simple_block(&kf_block.block);
@@ -918,7 +1055,7 @@ impl<'a> CssSemanticBuilder<'a> {
             Statement::LessMixinDefinition(def) => {
                 let id = self.push_node(AstKind::LessMixinDefinition(def));
                 self.with_parent(id, NodeFlags::EMPTY, |this| {
-                    for param in &def.params.params {
+                    for param in def.params.params {
                         this.visit_less_mixin_parameter(param);
                     }
                     if let Some(guard) = &def.guard {
@@ -941,7 +1078,7 @@ impl<'a> CssSemanticBuilder<'a> {
             }
             Statement::PostcssSimpleVarDeclaration(decl) => {
                 self.with_flags(NodeFlags::IN_DECLARATION_VALUE, |this| {
-                    for cv in &decl.value {
+                    for cv in decl.value {
                         this.visit_component_value(cv);
                     }
                 });
@@ -951,7 +1088,7 @@ impl<'a> CssSemanticBuilder<'a> {
                 self.with_parent(id, NodeFlags::EMPTY, |this| {
                     this.visit_component_value(&sass_if.if_clause.condition);
                     this.visit_simple_block(&sass_if.if_clause.block);
-                    for clause in &sass_if.else_if_clauses {
+                    for clause in sass_if.else_if_clauses {
                         this.visit_component_value(&clause.condition);
                         this.visit_simple_block(&clause.block);
                     }
@@ -987,7 +1124,7 @@ impl<'a> CssSemanticBuilder<'a> {
     fn visit_simple_block(&mut self, block: &'a SimpleBlock<'a>) {
         let id = self.push_node(AstKind::SimpleBlock(block));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for stmt in &block.statements {
+            for stmt in block.statements {
                 this.visit_statement(stmt);
             }
         });
@@ -1009,7 +1146,6 @@ impl<'a> CssSemanticBuilder<'a> {
         } else {
             NodeFlags::EMPTY
         };
-
         let id = self.push_node_with_flags(AstKind::AtRule(at_rule), extra);
         self.with_parent(id, extra, |this| {
             this.push_node(AstKind::Ident(&at_rule.name));
@@ -1073,7 +1209,7 @@ impl<'a> CssSemanticBuilder<'a> {
                 });
             }
             AtRulePrelude::Document(doc) => {
-                for matcher in &doc.matchers {
+                for matcher in doc.matchers {
                     match matcher {
                         DocumentPreludeMatcher::Url(u) => self.visit_url(u),
                         DocumentPreludeMatcher::Function(f) => self.visit_function(f),
@@ -1083,7 +1219,7 @@ impl<'a> CssSemanticBuilder<'a> {
             AtRulePrelude::FontFeatureValues(ff) => match ff {
                 FontFamilyName::Str(s) => self.visit_interpolable_str(s),
                 FontFamilyName::Unquoted(unq) => {
-                    for ident in &unq.idents {
+                    for ident in unq.idents {
                         self.visit_interpolable_ident(ident);
                     }
                 }
@@ -1116,7 +1252,7 @@ impl<'a> CssSemanticBuilder<'a> {
                         this.visit_media_query_list(media);
                     }
                     if let Some(modifiers) = &imp.modifiers {
-                        for cv in &modifiers.values {
+                        for cv in modifiers.values {
                             this.visit_component_value(cv);
                         }
                     }
@@ -1133,13 +1269,13 @@ impl<'a> CssSemanticBuilder<'a> {
                 }
             },
             AtRulePrelude::Layer(layers) => {
-                for layer_name in &layers.names {
+                for layer_name in layers.names {
                     self.visit_layer_name(layer_name);
                 }
             }
             AtRulePrelude::LessImport(less_imp) => {
                 self.visit_import_href(&less_imp.href);
-                for opt in &less_imp.options.names {
+                for opt in less_imp.options.names {
                     self.push_node(AstKind::Ident(opt));
                 }
                 if let Some(media) = &less_imp.media {
@@ -1164,11 +1300,11 @@ impl<'a> CssSemanticBuilder<'a> {
             }
             AtRulePrelude::Nest(selectors) => self.visit_selector_list(selectors),
             AtRulePrelude::Page(page_selectors) => {
-                for page_sel in &page_selectors.selectors {
+                for page_sel in page_selectors.selectors {
                     if let Some(name) = &page_sel.name {
                         self.visit_interpolable_ident(name);
                     }
-                    for pseudo in &page_sel.pseudo {
+                    for pseudo in page_sel.pseudo {
                         self.visit_interpolable_ident(&pseudo.name);
                     }
                 }
@@ -1176,7 +1312,7 @@ impl<'a> CssSemanticBuilder<'a> {
             AtRulePrelude::SassAtRoot(at_root) => match &at_root.kind {
                 SassAtRootKind::Selector(sel) => self.visit_selector_list(sel),
                 SassAtRootKind::Query(q) => {
-                    for rule in &q.rules {
+                    for rule in q.rules {
                         match rule {
                             SassAtRootQueryRule::Ident(id) => self.visit_interpolable_ident(id),
                             SassAtRootQueryRule::Str(s) => self.visit_interpolable_str(s),
@@ -1185,7 +1321,7 @@ impl<'a> CssSemanticBuilder<'a> {
                 }
             },
             AtRulePrelude::SassContent(content) => {
-                for arg in &content.args {
+                for arg in content.args {
                     self.visit_component_value(arg);
                 }
             }
@@ -1205,7 +1341,7 @@ impl<'a> CssSemanticBuilder<'a> {
             AtRulePrelude::SassForward(forward) => {
                 self.visit_interpolable_str(&forward.path);
                 if let Some(cfg) = &forward.config {
-                    for item in &cfg.items {
+                    for item in cfg.items {
                         self.visit_component_value(&item.value);
                     }
                 }
@@ -1215,7 +1351,7 @@ impl<'a> CssSemanticBuilder<'a> {
                 self.visit_sass_parameters(&func.parameters);
             }
             AtRulePrelude::SassImport(imp) => {
-                for path in &imp.paths {
+                for path in imp.paths {
                     self.push_node(AstKind::Str(path));
                 }
             }
@@ -1224,7 +1360,7 @@ impl<'a> CssSemanticBuilder<'a> {
                     self.visit_interpolable_ident(ident);
                 }
                 if let Some(args) = &inc.arguments {
-                    for arg in &args.args {
+                    for arg in args.args {
                         self.visit_component_value(arg);
                     }
                 }
@@ -1241,7 +1377,7 @@ impl<'a> CssSemanticBuilder<'a> {
             AtRulePrelude::SassUse(sass_use) => {
                 self.visit_interpolable_str(&sass_use.path);
                 if let Some(cfg) = &sass_use.config {
-                    for item in &cfg.items {
+                    for item in cfg.items {
                         self.visit_component_value(&item.value);
                     }
                 }
@@ -1294,7 +1430,7 @@ impl<'a> CssSemanticBuilder<'a> {
     fn visit_layer_name(&mut self, layer: &'a LayerName<'a>) {
         let id = self.push_node(AstKind::LayerName(layer));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for ident in &layer.idents {
+            for ident in layer.idents {
                 this.visit_interpolable_ident(ident);
             }
         });
@@ -1303,7 +1439,7 @@ impl<'a> CssSemanticBuilder<'a> {
     fn visit_media_query_list(&mut self, mql: &'a MediaQueryList<'a>) {
         let id = self.push_node(AstKind::MediaQueryList(mql));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for mq in &mql.queries {
+            for mq in mql.queries {
                 this.visit_media_query(mq);
             }
         });
@@ -1331,9 +1467,13 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_media_condition(&mut self, cond: &'a MediaCondition<'a>) {
+        self.descend(|this| this.visit_media_condition_inner(cond));
+    }
+
+    fn visit_media_condition_inner(&mut self, cond: &'a MediaCondition<'a>) {
         let id = self.push_node(AstKind::MediaCondition(cond));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for item in &cond.conditions {
+            for item in cond.conditions {
                 let in_parens = match item {
                     MediaConditionKind::MediaInParens(p) => p,
                     MediaConditionKind::And(a) => &a.media_in_parens,
@@ -1391,9 +1531,13 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_container_condition(&mut self, cond: &'a ContainerCondition<'a>) {
+        self.descend(|this| this.visit_container_condition_inner(cond));
+    }
+
+    fn visit_container_condition_inner(&mut self, cond: &'a ContainerCondition<'a>) {
         let id = self.push_node(AstKind::ContainerCondition(cond));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for item in &cond.conditions {
+            for item in cond.conditions {
                 let q = match item {
                     ContainerConditionKind::QueryInParens(q) => q,
                     ContainerConditionKind::And(a) => &a.query_in_parens,
@@ -1426,7 +1570,11 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_style_condition(&mut self, cond: &'a StyleCondition<'a>) {
-        for item in &cond.conditions {
+        self.descend(|this| this.visit_style_condition_inner(cond));
+    }
+
+    fn visit_style_condition_inner(&mut self, cond: &'a StyleCondition<'a>) {
+        for item in cond.conditions {
             let in_parens = match item {
                 StyleConditionKind::StyleInParens(p) => p,
                 StyleConditionKind::And(a) => &a.style_in_parens,
@@ -1441,9 +1589,13 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_supports_condition(&mut self, cond: &'a SupportsCondition<'a>) {
+        self.descend(|this| this.visit_supports_condition_inner(cond));
+    }
+
+    fn visit_supports_condition_inner(&mut self, cond: &'a SupportsCondition<'a>) {
         let id = self.push_node(AstKind::SupportsCondition(cond));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for item in &cond.conditions {
+            for item in cond.conditions {
                 let in_parens = match item {
                     SupportsConditionKind::Not(n) => &n.condition,
                     SupportsConditionKind::And(a) => &a.condition,
@@ -1480,7 +1632,7 @@ impl<'a> CssSemanticBuilder<'a> {
         self.with_parent(id, extra, |this| {
             this.visit_interpolable_ident(&decl.name);
             this.with_flags(NodeFlags::IN_DECLARATION_VALUE, |inner| {
-                for cv in &decl.value {
+                for cv in decl.value {
                     inner.visit_component_value(cv);
                 }
             });
@@ -1505,16 +1657,20 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_selector_list(&mut self, list: &'a SelectorList<'a>) {
+        self.descend(|this| this.visit_selector_list_inner(list));
+    }
+
+    fn visit_selector_list_inner(&mut self, list: &'a SelectorList<'a>) {
         let id = self.push_node(AstKind::SelectorList(list));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for complex in &list.selectors {
+            for complex in list.selectors {
                 this.visit_complex_selector(complex);
             }
         });
     }
 
     fn visit_relative_selector_list(&mut self, list: &'a RelativeSelectorList<'a>) {
-        for rel in &list.selectors {
+        for rel in list.selectors {
             let id = self.push_node(AstKind::RelativeSelector(rel));
             self.with_parent(id, NodeFlags::EMPTY, |this| {
                 if let Some(comb) = &rel.combinator {
@@ -1526,7 +1682,7 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_compound_selector_list(&mut self, list: &'a CompoundSelectorList<'a>) {
-        for compound in &list.selectors {
+        for compound in list.selectors {
             self.visit_compound_selector(compound);
         }
     }
@@ -1534,7 +1690,7 @@ impl<'a> CssSemanticBuilder<'a> {
     fn visit_complex_selector(&mut self, complex: &'a ComplexSelector<'a>) {
         let id = self.push_node(AstKind::ComplexSelector(complex));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for child in &complex.children {
+            for child in complex.children {
                 match child {
                     ComplexSelectorChild::CompoundSelector(compound) => {
                         this.visit_compound_selector(compound);
@@ -1548,9 +1704,13 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_compound_selector(&mut self, compound: &'a CompoundSelector<'a>) {
+        self.descend(|this| this.visit_compound_selector_inner(compound));
+    }
+
+    fn visit_compound_selector_inner(&mut self, compound: &'a CompoundSelector<'a>) {
         let id = self.push_node(AstKind::CompoundSelector(compound));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
-            for simple in &compound.children {
+            for simple in compound.children {
                 this.visit_simple_selector(simple);
             }
         });
@@ -1644,7 +1804,7 @@ impl<'a> CssSemanticBuilder<'a> {
                                 this.visit_interpolable_ident(id);
                             }
                             PseudoClassSelectorArgKind::LanguageRangeList(lang_list) => {
-                                for range in &lang_list.ranges {
+                                for range in lang_list.ranges {
                                     match range {
                                         LanguageRange::Str(s) => this.visit_interpolable_str(s),
                                         LanguageRange::Ident(id) => {
@@ -1688,7 +1848,7 @@ impl<'a> CssSemanticBuilder<'a> {
                                 this.visit_interpolable_ident(id);
                             }
                             PseudoElementSelectorArgKind::IdentList(list) => {
-                                for id in &list.idents {
+                                for id in list.idents {
                                     this.visit_interpolable_ident(id);
                                 }
                             }
@@ -1741,11 +1901,15 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_component_value(&mut self, cv: &'a ComponentValue<'a>) {
+        self.descend(|this| this.visit_component_value_inner(cv));
+    }
+
+    fn visit_component_value_inner(&mut self, cv: &'a ComponentValue<'a>) {
         match cv {
             ComponentValue::BracketBlock(block) => {
                 let id = self.push_node(AstKind::BracketBlock(block));
                 self.with_parent(id, NodeFlags::EMPTY, |this| {
-                    for item in &block.value {
+                    for item in block.value {
                         this.visit_component_value(item);
                     }
                 });
@@ -1785,7 +1949,7 @@ impl<'a> CssSemanticBuilder<'a> {
             ComponentValue::InterpolableStr(s) => self.visit_interpolable_str(s),
             ComponentValue::LayerName(layer) => self.visit_layer_name(layer),
             ComponentValue::LessAnonymousMixin(mixin) => {
-                for param in &mixin.params.params {
+                for param in mixin.params.params {
                     self.visit_less_mixin_parameter(param);
                 }
                 self.visit_simple_block(&mixin.block);
@@ -1809,7 +1973,7 @@ impl<'a> CssSemanticBuilder<'a> {
             }
             ComponentValue::LessJavaScriptSnippet(_) => {}
             ComponentValue::LessList(list) => {
-                for el in &list.elements {
+                for el in list.elements {
                     self.visit_component_value(el);
                 }
             }
@@ -1862,12 +2026,12 @@ impl<'a> CssSemanticBuilder<'a> {
                 self.visit_component_value(&kw.value);
             }
             ComponentValue::SassList(list) => {
-                for el in &list.elements {
+                for el in list.elements {
                     self.visit_component_value(el);
                 }
             }
             ComponentValue::SassMap(map) => {
-                for item in &map.items {
+                for item in map.items {
                     self.visit_component_value(&item.key);
                     self.visit_component_value(&item.value);
                 }
@@ -1907,7 +2071,7 @@ impl<'a> CssSemanticBuilder<'a> {
         });
     }
 
-    fn visit_percentage(&mut self, pct: &'a Percentage<'a>) {
+    fn visit_percentage(&mut self, pct: &'a Percentage) {
         let id = self.push_node(AstKind::Percentage(pct));
         self.with_parent(id, NodeFlags::EMPTY, |this| {
             this.push_node(AstKind::Number(&pct.value));
@@ -1924,7 +2088,7 @@ impl<'a> CssSemanticBuilder<'a> {
             if let FunctionName::Ident(ident) = &func.name {
                 this.visit_interpolable_ident(ident);
             }
-            for arg in &func.args {
+            for arg in func.args {
                 this.visit_component_value(arg);
             }
         });
@@ -1943,9 +2107,9 @@ impl<'a> CssSemanticBuilder<'a> {
                 match val {
                     UrlValue::Raw(_) => {}
                     UrlValue::SassInterpolated(interp) => {
-                        for el in &interp.elements {
-                            if let SassInterpolatedUrlElement::Expression(cv) = el {
-                                this.visit_component_value(cv);
+                        for el in interp.elements {
+                            if let SassInterpolatedUrlElement::Expression(expr) = el {
+                                this.visit_component_value(&expr.expr);
                             }
                         }
                     }
@@ -1955,7 +2119,7 @@ impl<'a> CssSemanticBuilder<'a> {
                     }
                 }
             }
-            for modifier in &url.modifiers {
+            for modifier in url.modifiers {
                 match modifier {
                     UrlModifier::Ident(id) => this.visit_interpolable_ident(id),
                     UrlModifier::Function(f) => this.visit_function(f),
@@ -1972,10 +2136,10 @@ impl<'a> CssSemanticBuilder<'a> {
                 this.push_node(AstKind::Ident(lit));
             }
             InterpolableIdent::SassInterpolated(sass) => {
-                for el in &sass.elements {
+                for el in sass.elements {
                     match el {
-                        SassInterpolatedIdentElement::Expression(cv) => {
-                            this.visit_component_value(cv);
+                        SassInterpolatedIdentElement::Expression(expr) => {
+                            this.visit_component_value(&expr.expr);
                         }
                         SassInterpolatedIdentElement::Placeholder(ph) => {
                             this.push_node_with_flags(
@@ -2002,9 +2166,9 @@ impl<'a> CssSemanticBuilder<'a> {
                 this.push_node(AstKind::Str(lit));
             }
             InterpolableStr::SassInterpolated(sass) => {
-                for el in &sass.elements {
-                    if let SassInterpolatedStrElement::Expression(cv) = el {
-                        this.visit_component_value(cv);
+                for el in sass.elements {
+                    if let SassInterpolatedStrElement::Expression(expr) = el {
+                        this.visit_component_value(&expr.expr);
                     }
                 }
             }
@@ -2013,7 +2177,7 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_sass_parameters(&mut self, params: &'a SassParameters<'a>) {
-        for param in &params.params {
+        for param in params.params {
             if let Some(default_val) = &param.default_value {
                 self.visit_component_value(&default_val.value);
             }
@@ -2022,7 +2186,7 @@ impl<'a> CssSemanticBuilder<'a> {
 
     fn visit_less_mixin_call(&mut self, call: &'a LessMixinCall<'a>) {
         if let Some(args) = &call.args {
-            for arg in &args.args {
+            for arg in args.args {
                 match arg {
                     LessMixinArgument::Named(named) => self.visit_component_value(&named.value),
                     LessMixinArgument::Value(cv) => self.visit_component_value(cv),
@@ -2050,12 +2214,16 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_less_conditions(&mut self, conds: &'a LessConditions<'a>) {
-        for cond in &conds.conditions {
+        for cond in conds.conditions {
             self.visit_less_condition(cond);
         }
     }
 
     fn visit_less_condition(&mut self, cond: &'a LessCondition<'a>) {
+        self.descend(|this| this.visit_less_condition_inner(cond));
+    }
+
+    fn visit_less_condition_inner(&mut self, cond: &'a LessCondition<'a>) {
         match cond {
             LessCondition::Binary(bin) => {
                 self.visit_less_condition(&bin.left);
@@ -2068,7 +2236,7 @@ impl<'a> CssSemanticBuilder<'a> {
     }
 
     fn visit_less_extend_list(&mut self, list: &'a LessExtendList<'a>) {
-        for ext in &list.elements {
+        for ext in list.elements {
             self.visit_complex_selector(&ext.selector);
         }
     }
@@ -2094,7 +2262,6 @@ impl CssSymbolTable {
     #[must_use]
     pub fn build(nodes: &AstNodes<'_>) -> Self {
         let mut table = Self::default();
-
         for node in nodes.iter() {
             match node.kind() {
                 AstKind::AtRule(at_rule) => {
@@ -2126,8 +2293,8 @@ impl CssSymbolTable {
                 }
                 AstKind::Declaration(decl) => {
                     if let InterpolableIdent::Literal(ident) = &decl.name
-                        && decl.name_prefix.is_none()
-                        && decl.name_suffix.is_none()
+                        && !decl.name_prefix
+                        && !decl.name_suffix
                         && ident.name.starts_with("--")
                     {
                         table
@@ -2140,11 +2307,11 @@ impl CssSymbolTable {
                 _ => {}
             }
         }
-
         table
     }
 
     /// Merges symbols from another `CssSymbolTable` (used for Stylelint `referenceFiles`).
+    #[allow(dead_code)]
     pub fn merge(&mut self, other: &Self) {
         for (k, spans) in &other.keyframes {
             self.keyframes
@@ -2168,6 +2335,7 @@ impl CssSymbolTable {
 
     /// Returns `true` if a `@keyframes` with `name` is declared.
     #[inline]
+    #[allow(dead_code)]
     #[must_use]
     pub fn has_keyframes(&self, name: &str) -> bool {
         self.keyframes.contains_key(name)
@@ -2175,6 +2343,7 @@ impl CssSymbolTable {
 
     /// Returns `true` if a `@custom-media` with `name` is declared.
     #[inline]
+    #[allow(dead_code)]
     #[must_use]
     pub fn has_custom_media(&self, name: &str) -> bool {
         self.custom_media.contains_key(name)
@@ -2182,6 +2351,7 @@ impl CssSymbolTable {
 
     /// Returns `true` if a `--custom-property` with `name` is declared.
     #[inline]
+    #[allow(dead_code)]
     #[must_use]
     pub fn has_custom_property(&self, name: &str) -> bool {
         self.custom_properties.contains_key(name)
@@ -2191,6 +2361,8 @@ impl CssSymbolTable {
 /// Complete semantic representation of a parsed CSS/SCSS/Less file.
 ///
 /// Exposed to rules via `Deref` on `LintContext`.
+// Remove the `allow` when `CssSemantic::build` is called by the engine (step 7).
+#[allow(dead_code)]
 pub struct CssSemantic<'a> {
     source_text: &'a str,
     syntax: Syntax,
@@ -2202,6 +2374,8 @@ pub struct CssSemantic<'a> {
     symbols: OnceCell<CssSymbolTable>,
 }
 
+// Remove the `allow` when `CssSemantic::build` is called by the engine (step 7).
+#[allow(dead_code)]
 impl<'a> CssSemantic<'a> {
     /// Builds `CssSemantic` from a parsed `Stylesheet`, source text, comments, and parser errors.
     #[must_use]
@@ -2214,7 +2388,6 @@ impl<'a> CssSemantic<'a> {
     ) -> Self {
         let nodes = CssSemanticBuilder::build_nodes(stylesheet);
         let line_index = LineIndex::new(source_text);
-
         Self {
             source_text,
             syntax,
@@ -2229,6 +2402,7 @@ impl<'a> CssSemantic<'a> {
 
     /// Builds `CssSemantic` reusing a precomputed `LineIndex`.
     #[must_use]
+    #[allow(dead_code)]
     pub fn with_line_index(
         source_text: &'a str,
         syntax: Syntax,
@@ -2273,6 +2447,7 @@ impl<'a> CssSemantic<'a> {
 
     /// Recoverable parser errors emitted by `oxc_css_parser`.
     #[inline]
+    #[allow(dead_code)]
     #[must_use]
     pub const fn recoverable_errors(&self) -> &'a [oxc_css_parser::error::Error] {
         self.recoverable_errors
@@ -2288,6 +2463,7 @@ impl<'a> CssSemantic<'a> {
     /// Returns all comments whose spans fall within `[start, end]` (`O(log comments)`).
     #[inline]
     #[must_use]
+    #[allow(dead_code)]
     pub fn comments_in_range(&self, start: u32, end: u32) -> &'a [Comment<'a>] {
         let start_idx = self.comments.partition_point(|c| c.span.start < start);
         let end_idx = self.comments.partition_point(|c| c.span.end <= end);
@@ -2315,6 +2491,7 @@ impl<'a> CssSemantic<'a> {
     /// Returns the source slice corresponding to `span`.
     #[inline]
     #[must_use]
+    #[allow(dead_code)]
     pub fn span_text(&self, span: Span) -> &'a str {
         let start = (span.start as usize).min(self.source_text.len());
         let end = (span.end as usize).min(self.source_text.len());
@@ -2327,6 +2504,7 @@ impl<'a> CssSemantic<'a> {
 
     /// Lazily builds and returns the file-level symbol table (`@keyframes`, `@custom-media`, `--custom-properties`).
     #[inline]
+    #[allow(dead_code)]
     #[must_use]
     pub fn symbols(&self) -> &CssSymbolTable {
         self.symbols
@@ -2550,7 +2728,6 @@ mod tests {
             .syntax(Syntax::Css)
             .build();
         let stylesheet = parser.parse::<Stylesheet>().unwrap();
-
         let semantic = CssSemantic::build(source, Syntax::Css, &stylesheet, &[], &[]);
 
         assert!(
@@ -2564,5 +2741,90 @@ mod tests {
         assert!(symbols.has_custom_property("--brand-color"));
         assert!(!symbols.has_keyframes("non-existent"));
         assert!(semantic.symbols.get().is_some());
+    }
+
+    #[test]
+    fn descendants_cover_exactly_the_subtree() {
+        let source = "a:not([x]) [y] { color: red } b[z] {}";
+        let allocator = Allocator::default();
+        let mut parser = ParserBuilder::new(&allocator, source)
+            .syntax(Syntax::Css)
+            .build();
+        let stylesheet = parser.parse::<Stylesheet>().unwrap();
+        let nodes = CssSemanticBuilder::build_nodes(&stylesheet);
+
+        let first_rule = nodes
+            .iter()
+            .find(|n| n.ty() == AstType::QualifiedRule)
+            .unwrap();
+        let attributes = nodes
+            .descendants(first_rule.id())
+            .filter(|n| n.ty() == AstType::AttributeSelector)
+            .count();
+        assert_eq!(attributes, 2, "`[z]` belongs to the next rule");
+
+        let last = nodes.as_slice().last().unwrap();
+        assert_eq!(nodes.descendants(last.id()).count(), 0);
+        assert_eq!(nodes.descendants(AstNodeId::ROOT).count(), nodes.len() - 1);
+    }
+
+    #[test]
+    fn rule_selector_covers_less_guards_and_skips_preludes() {
+        fn attribute_has_rule_selector(source: &str, syntax: Syntax) -> bool {
+            let allocator = Allocator::default();
+            let mut parser = ParserBuilder::new(&allocator, source)
+                .syntax(syntax)
+                .build();
+            let stylesheet = parser.parse::<Stylesheet>().unwrap();
+            let nodes = CssSemanticBuilder::build_nodes(&stylesheet);
+            let attribute = nodes
+                .iter()
+                .find(|n| n.ty() == AstType::AttributeSelector)
+                .unwrap();
+            nodes.rule_selector(attribute.id()).is_some()
+        }
+
+        assert!(attribute_has_rule_selector("a:not([x]) {}", Syntax::Css));
+        assert!(attribute_has_rule_selector(
+            "a[x] when (@mode = huge) {}",
+            Syntax::Less
+        ));
+        assert!(!attribute_has_rule_selector(
+            "@scope (.a[x]) {}",
+            Syntax::Css
+        ));
+    }
+
+    #[test]
+    fn ordinary_input_is_not_truncated() {
+        let source = "a:not(:is(.b, .c)) { color: calc(1px + 2px * 3) }";
+        let allocator = Allocator::default();
+        let mut parser = ParserBuilder::new(&allocator, source)
+            .syntax(Syntax::Css)
+            .build();
+        let stylesheet = parser.parse::<Stylesheet>().unwrap();
+        let nodes = CssSemanticBuilder::build_nodes(&stylesheet);
+        assert!(!nodes.is_truncated());
+    }
+
+    #[test]
+    fn declarations_inside_preludes_are_marked_as_prelude() {
+        // PostCSS sees these as at-rule `params`, not as `decl` nodes (S2).
+        let source = "@supports (opacity: 50%) {}\n\
+                      @container style(--x: 1) {}\n\
+                      @media print { a { color: red } }";
+        let allocator = Allocator::default();
+        let mut parser = ParserBuilder::new(&allocator, source)
+            .syntax(Syntax::Css)
+            .build();
+        let stylesheet = parser.parse::<Stylesheet>().unwrap();
+        let nodes = CssSemanticBuilder::build_nodes(&stylesheet);
+
+        let (in_prelude, real): (Vec<_>, Vec<_>) = nodes
+            .iter()
+            .filter(|n| n.ty() == AstType::Declaration)
+            .partition::<Vec<&AstNode<'_>>, _>(|n| n.flags().in_at_rule_prelude());
+        assert_eq!(in_prelude.len(), 2, "`opacity` and `--x` are prelude text");
+        assert_eq!(real.len(), 1, "`color: red` is a real declaration");
     }
 }

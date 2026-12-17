@@ -2,25 +2,44 @@
 //!
 //! Pass the same `source` the nodes were parsed from. Spans use zero-based UTF-8
 //! byte offsets into that source, with an exclusive end.
+//!
+//! Everything here works on bare nodes and text. Queries that need the lint
+//! context or the ancestor chain live in `crate::lint::standard`.
 
 use oxc_css_parser::{
     Span,
     ast::{
-        AtRule, Declaration, Function, FunctionName, Ident, InterpolableIdent, InterpolableStr,
-        QualifiedRule, Str,
+        AtRule, AttributeSelectorMatcherKind, Declaration, Function, FunctionName, Ident,
+        InterpolableIdent, InterpolableStr, QualifiedRule, SassVariableDeclaration, SelectorList,
+        Str,
     },
 };
 
-use crate::{
-    context::AstParent,
-    utils::{
-        reference::{NESTING_SUPPORTED_AT_KEYWORDS, in_set_ignore_case},
-        syntax::{has_interpolation, is_custom_property, is_standard_syntax_property},
-    },
+use crate::utils::syntax::{
+    has_interpolation, is_custom_property, is_standard_syntax_property, is_standard_syntax_selector,
 };
+
+/// Converts a byte count to a span offset, saturating at `u32::MAX`.
+///
+/// Spans hold `u32` offsets, so the parser cannot have produced a longer source.
+fn to_offset(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or(u32::MAX)
+}
+
+/// The text of `source` covered by `span`, or `None` if the range is out of
+/// bounds or splits a character.
+fn span_text(source: &str, span: Span) -> Option<&str> {
+    source.get(span.start as usize..span.end as usize)
+}
+
+/// Byte length of the whitespace at the start of `text`.
+fn leading_whitespace_len(text: &str) -> usize {
+    text.len() - text.trim_start().len()
+}
 
 /// Returns the source [`Span`] of a potentially interpolated identifier.
 #[inline]
+#[must_use]
 pub fn ident_span(ident: &InterpolableIdent<'_>) -> Span {
     match ident {
         InterpolableIdent::Literal(lit) => lit.span,
@@ -33,6 +52,7 @@ pub fn ident_span(ident: &InterpolableIdent<'_>) -> Span {
 /// Returns the parser's decoded name for a literal identifier, or `None`
 /// for an interpolated identifier or placeholder.
 #[inline]
+#[must_use]
 pub fn ident_name<'a>(ident: &'a InterpolableIdent<'a>) -> Option<&'a str> {
     match ident {
         InterpolableIdent::Literal(lit) => Some(lit.name),
@@ -51,6 +71,7 @@ pub fn ident_name<'a>(ident: &'a InterpolableIdent<'a>) -> Option<&'a str> {
 ///
 /// Panics if the identifier span is not a valid slice of `source`.
 #[inline]
+#[must_use]
 pub fn ident_raw<'a>(ident: &'a InterpolableIdent<'a>, source: &'a str) -> &'a str {
     let sp = ident_span(ident);
     &source[sp.start as usize..sp.end as usize]
@@ -58,6 +79,7 @@ pub fn ident_raw<'a>(ident: &'a InterpolableIdent<'a>, source: &'a str) -> &'a s
 
 /// Returns `true` if `ident` is a standard CSS identifier without preprocessor interpolation.
 #[inline]
+#[must_use]
 pub fn is_standard_syntax_ident(ident: &InterpolableIdent<'_>) -> bool {
     match ident {
         InterpolableIdent::Literal(lit) => !has_interpolation(lit.name),
@@ -69,6 +91,7 @@ pub fn is_standard_syntax_ident(ident: &InterpolableIdent<'_>) -> bool {
 
 /// Extracts the underlying [`Str`] node if `s` is a non-interpolated string literal.
 #[inline]
+#[must_use]
 pub fn str_literal<'a>(s: &'a InterpolableStr<'a>) -> Option<&'a Str<'a>> {
     match s {
         InterpolableStr::Literal(lit) => Some(lit),
@@ -79,6 +102,7 @@ pub fn str_literal<'a>(s: &'a InterpolableStr<'a>) -> Option<&'a Str<'a>> {
 /// Extracts the literal [`Ident`] of a function call. Returns `None` for
 /// interpolated or namespaced calls, such as `math.div(1, 2)`.
 #[inline]
+#[must_use]
 pub fn function_ident<'a>(func: &'a Function<'a>) -> Option<&'a Ident<'a>> {
     match &func.name {
         FunctionName::Ident(InterpolableIdent::Literal(ident)) => Some(ident),
@@ -92,19 +116,23 @@ pub fn function_ident<'a>(func: &'a Function<'a>) -> Option<&'a Ident<'a>> {
 /// The slices are not trimmed, and parentheses are not checked for balance.
 /// Returns `None` if `func_span` is not a valid slice of `source`, contains no
 /// `(`, or does not end in `)`.
+#[must_use]
 pub fn extract_function_name_and_args(source: &str, func_span: Span) -> Option<(&str, Span, Span)> {
-    let raw = source.get(func_span.start as usize..func_span.end as usize)?;
+    let raw = span_text(source, func_span)?;
     let open_rel = raw.find('(')?;
     if !raw.ends_with(')') {
         return None;
     }
     let name = &raw[..open_rel];
+    // The `)` that ends `raw` comes after the first `(`, so the argument span
+    // is never inverted.
+    let open = func_span.start + to_offset(open_rel);
     let name_span = Span {
         start: func_span.start,
-        end: func_span.start + open_rel as u32,
+        end: open,
     };
     let args_span = Span {
-        start: func_span.start + open_rel as u32 + 1,
+        start: open + 1,
         end: func_span.end - 1,
     };
     Some((name, name_span, args_span))
@@ -112,6 +140,7 @@ pub fn extract_function_name_and_args(source: &str, func_span: Span) -> Option<(
 
 /// Returns `true` if `decl` is a standard CSS declaration (excluding SCSS variables
 /// and interpolated property names).
+#[must_use]
 pub fn is_standard_syntax_declaration(decl: &Declaration<'_>) -> bool {
     let Some(name) = ident_name(&decl.name) else {
         return false;
@@ -124,21 +153,25 @@ pub fn is_standard_syntax_declaration(decl: &Declaration<'_>) -> bool {
 ///
 /// This does not check whether the at-rule name is known to CSS: SCSS
 /// `@include foo;` passes the check.
+#[must_use]
 pub fn is_standard_syntax_at_rule(source: &str, at_rule: &AtRule<'_>) -> bool {
     let name = at_rule.name.name;
     if has_interpolation(name) {
         return false;
     }
-    if let Some(prelude_sp) = at_rule_prelude_span(source, at_rule) {
-        let prelude_raw = &source[prelude_sp.start as usize..prelude_sp.end as usize];
+    if let Some(prelude_span) = at_rule_prelude_span(source, at_rule) {
+        let prelude_raw = span_text(source, prelude_span).unwrap_or("");
         if has_interpolation(prelude_raw) {
             return false;
         }
     }
     // Less detached rulesets / mixins calling `@foo();` without space after name
     if at_rule.prelude.is_none() && at_rule.block.is_none() {
-        let name_end = at_rule.name.span.end as usize;
-        let rest = &source[name_end..at_rule.span.end as usize];
+        let after_name = Span {
+            start: at_rule.name.span.end,
+            end: at_rule.span.end,
+        };
+        let rest = span_text(source, after_name).unwrap_or("");
         if rest.trim_start().starts_with('(') {
             return false;
         }
@@ -146,48 +179,30 @@ pub fn is_standard_syntax_at_rule(source: &str, at_rule: &AtRule<'_>) -> bool {
     true
 }
 
-/// Returns `true` if `rule` is a standard CSS qualified rule rather than a Less
-/// mixin definition, guard, or interpolated rule.
+/// Returns `true` if the source text of `list` is a standard selector
+/// (see [`is_standard_syntax_selector`]). An unsliceable span counts as empty text.
+#[must_use]
+pub fn is_standard_syntax_selector_list(source: &str, list: &SelectorList<'_>) -> bool {
+    is_standard_syntax_selector(span_text(source, list.span).unwrap_or(""))
+}
+
+/// Returns `true` if the selector of `rule` is standard syntax.
+#[must_use]
 pub fn is_standard_syntax_rule(source: &str, rule: &QualifiedRule<'_>) -> bool {
-    let prelude_span = rule.selector.span;
-    let raw = source
-        .get(prelude_span.start as usize..prelude_span.end as usize)
-        .unwrap_or("");
-    crate::utils::syntax::is_standard_syntax_selector(raw)
+    is_standard_syntax_selector_list(source, &rule.selector)
 }
 
-/// Returns `true` if a declaration with the given `ancestry` is an at-rule descriptor
-/// (e.g. inside `@font-face`, `@counter-style`, `@property`, `@page`, `@view-transition`)
-/// rather than a standard style property declaration.
-///
-/// Returns `true` if any ancestor at-rule is absent from the list of at-rules
-/// that support nesting. Intervening rules or blocks do not stop the search.
-pub fn is_descriptor_declaration(ancestry: &[AstParent<'_>]) -> bool {
-    for parent in ancestry.iter().rev() {
-        if let AstParent::AtRule(at) = parent
-            && !in_set_ignore_case(NESTING_SUPPORTED_AT_KEYWORDS, at.name.name)
-        {
-            return true;
-        }
+/// Source text of an attribute selector operator.
+#[must_use]
+pub fn attribute_operator(kind: &AttributeSelectorMatcherKind) -> &'static str {
+    match kind {
+        AttributeSelectorMatcherKind::Exact => "=",
+        AttributeSelectorMatcherKind::MatchWord => "~=",
+        AttributeSelectorMatcherKind::ExactOrPrefixThenHyphen => "|=",
+        AttributeSelectorMatcherKind::Prefix => "^=",
+        AttributeSelectorMatcherKind::Suffix => "$=",
+        AttributeSelectorMatcherKind::Substring => "*=",
     }
-    false
-}
-
-/// Checks that `prop_name` is `unicode-range` and the nearest at-rule ancestor
-/// is `@font-face`, comparing both names ASCII case-insensitively.
-///
-/// Pass `ancestry` from outermost to innermost. A nested `@media` inside
-/// `@font-face` prevents a match.
-pub fn is_unicode_range_descriptor(prop_name: &str, ancestry: &[AstParent<'_>]) -> bool {
-    if !prop_name.eq_ignore_ascii_case("unicode-range") {
-        return false;
-    }
-    for parent in ancestry.iter().rev() {
-        if let AstParent::AtRule(at) = parent {
-            return at.name.name.eq_ignore_ascii_case("font-face");
-        }
-    }
-    false
 }
 
 /// Computes the trimmed byte [`Span`] of a declaration's value from raw offsets,
@@ -195,12 +210,10 @@ pub fn is_unicode_range_descriptor(prop_name: &str, ancestry: &[AstParent<'_>]) 
 ///
 /// Pass the exclusive ends of the name and declaration as `name_end` and
 /// `decl_end`. If supplied, `important_start` replaces `decl_end` as the scan
-/// limit. Returns `None` if there is no colon before that limit or the value
-/// cannot be sliced. An empty value returns a zero-length span after the colon.
-///
-/// # Panics
-///
-/// May panic if the scan limit is beyond the end of `source`.
+/// limit. The limit is clamped to the length of `source`. Returns `None` if
+/// there is no colon before the limit or the value cannot be sliced. An empty
+/// value returns a zero-length span after the colon.
+#[must_use]
 pub fn declaration_value_span(
     source: &str,
     name_end: u32,
@@ -208,32 +221,25 @@ pub fn declaration_value_span(
     important_start: Option<u32>,
 ) -> Option<Span> {
     let bytes = source.as_bytes();
-    let end_limit = important_start.unwrap_or(decl_end) as usize;
-    let mut pos = name_end as usize;
-    while pos < end_limit && bytes[pos] != b':' {
-        pos += 1;
-    }
-    if pos >= end_limit || bytes[pos] != b':' {
-        return None;
-    }
-    pos += 1; // skip ':'
-
-    let slice = source.get(pos..end_limit)?;
-    let trimmed_start_rel = slice.len() - slice.trim_start().len();
+    let limit = (important_start.unwrap_or(decl_end) as usize).min(bytes.len());
+    let head = bytes.get(name_end as usize..limit)?;
+    let colon = name_end as usize + memchr::memchr(b':', head)?;
+    let pos = colon + 1;
+    let slice = source.get(pos..limit)?;
     let trimmed = slice.trim().trim_end_matches(';').trim_end();
     if trimmed.is_empty() {
-        return Some(Span {
-            start: pos as u32,
-            end: pos as u32,
-        });
+        let at = to_offset(pos);
+        return Some(Span { start: at, end: at });
     }
+    let start = to_offset(pos + leading_whitespace_len(slice));
     Some(Span {
-        start: (pos + trimmed_start_rel) as u32,
-        end: (pos + trimmed_start_rel + trimmed.len()) as u32,
+        start,
+        end: start + to_offset(trimmed.len()),
     })
 }
 
 /// Returns the byte [`Span`] of `decl`'s value (excluding `!important` and trailing `;`).
+#[must_use]
 pub fn decl_value_span(source: &str, decl: &Declaration<'_>) -> Option<Span> {
     let name_end = ident_span(&decl.name).end;
     let important_start = decl.important.as_ref().map(|imp| imp.span.start);
@@ -242,39 +248,69 @@ pub fn decl_value_span(source: &str, decl: &Declaration<'_>) -> Option<Span> {
 
 /// The value [`Span`] of a `$variable: value` declaration, trimmed and without the `;`.
 /// Returns `None` if the value is empty or the source range cannot be sliced.
-pub fn sass_variable_value_span(
-    source: &str,
-    decl: &oxc_css_parser::ast::SassVariableDeclaration<'_>,
-) -> Option<Span> {
-    let raw = source.get(decl.colon_span.end as usize..decl.span.end as usize)?;
+#[must_use]
+pub fn sass_variable_value_span(source: &str, decl: &SassVariableDeclaration<'_>) -> Option<Span> {
+    let after_colon = Span {
+        start: decl.colon_span.end,
+        end: decl.span.end,
+    };
+    let raw = span_text(source, after_colon)?;
     let value = raw.trim_end().trim_end_matches(';').trim();
-    let start = decl.colon_span.end + (raw.len() - raw.trim_start().len()) as u32;
+    let start = decl.colon_span.end + to_offset(leading_whitespace_len(raw));
     (!value.is_empty()).then(|| Span {
         start,
-        end: start + value.len() as u32,
+        end: start + to_offset(value.len()),
     })
 }
 
 /// Returns both the raw slice and [`Span`] of `decl`'s value (excluding `!important`).
+#[must_use]
 pub fn decl_value_raw<'a>(source: &'a str, decl: &Declaration<'a>) -> Option<(&'a str, Span)> {
     let span = decl_value_span(source, decl)?;
-    let raw = source.get(span.start as usize..span.end as usize)?;
+    let raw = span_text(source, span)?;
     Some((raw, span))
+}
+
+/// Length of the closing parentheses, and the whitespace between them, that
+/// follow `end_limit` and balance the unclosed `(` of `slice`.
+///
+/// `slice` is the text before `end_limit`. Returns 0 if nothing is unbalanced.
+fn swallowed_paren_len(source: &str, end_limit: usize, slice: &str) -> usize {
+    let open = memchr::memchr_iter(b'(', slice.as_bytes()).count();
+    let close = memchr::memchr_iter(b')', slice.as_bytes()).count();
+    let mut missing = open.saturating_sub(close);
+    if missing == 0 {
+        return 0;
+    }
+    let mut extra = 0;
+    for (i, b) in source.get(end_limit..).unwrap_or("").bytes().enumerate() {
+        match b {
+            b')' if missing > 0 => {
+                missing -= 1;
+                extra = i + 1;
+            }
+            b if b.is_ascii_whitespace() => {}
+            _ => break,
+        }
+    }
+    extra
 }
 
 /// Returns the trimmed byte [`Span`] of the text between `@name` and the block,
 /// semicolon, or end of the at-rule. Returns `None` if that text is empty or
 /// cannot be sliced. Internal whitespace and comments are preserved.
+#[must_use]
 pub fn at_rule_prelude_span(source: &str, at_rule: &AtRule<'_>) -> Option<Span> {
     let name_end = at_rule.name.span.end as usize;
+    let at_rule_end = at_rule.span.end as usize;
     let end_limit = if let Some(block) = &at_rule.block {
         block.span.start as usize
     } else {
-        let raw = source.get(name_end..at_rule.span.end as usize)?;
+        let raw = source.get(name_end..at_rule_end)?;
         if raw.ends_with(';') {
-            at_rule.span.end as usize - 1
+            at_rule_end - 1
         } else {
-            at_rule.span.end as usize
+            at_rule_end
         }
     };
     if name_end >= end_limit {
@@ -282,32 +318,20 @@ pub fn at_rule_prelude_span(source: &str, at_rule: &AtRule<'_>) -> Option<Span> 
     }
     let mut slice = source.get(name_end..end_limit)?;
     // oxc ends `url( x )` preludes before their `)`; take the missing parens back.
-    let open = slice.bytes().filter(|&b| b == b'(').count();
-    let close = slice.bytes().filter(|&b| b == b')').count();
-    if at_rule.block.is_none() && open > close {
-        let rest = &source[end_limit..];
-        let mut extra = 0;
-        let mut missing = open - close;
-        for (i, b) in rest.bytes().enumerate() {
-            match b {
-                b')' if missing > 0 => {
-                    missing -= 1;
-                    extra = i + 1;
-                }
-                b if b.is_ascii_whitespace() => {}
-                _ => break,
-            }
-        }
-        slice = &source[name_end..end_limit + extra];
+    // Only a block-less at-rule can be affected, so skip the counting otherwise.
+    if at_rule.block.is_none() {
+        let extra = swallowed_paren_len(source, end_limit, slice);
+        slice = source.get(name_end..end_limit + extra)?;
     }
     let trimmed = slice.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let lead = slice.len() - slice.trim_start().len();
-    let start = (name_end + lead) as u32;
-    let end = start + trimmed.len() as u32;
-    Some(Span { start, end })
+    let start = to_offset(name_end + leading_whitespace_len(slice));
+    Some(Span {
+        start,
+        end: start + to_offset(trimmed.len()),
+    })
 }
 
 #[cfg(test)]
@@ -321,12 +345,12 @@ mod tests {
 
     #[derive(Default)]
     struct Nodes<'a> {
-        decls: Vec<(&'a Declaration<'a>, Vec<AstParent<'a>>)>,
+        decls: Vec<&'a Declaration<'a>>,
         at_rules: Vec<&'a AtRule<'a>>,
         first_rule: Option<Option<&'a QualifiedRule<'a>>>,
     }
 
-    fn walk<'a>(stmts: &'a [Statement<'a>], anc: &mut Vec<AstParent<'a>>, out: &mut Nodes<'a>) {
+    fn walk<'a>(stmts: &'a [Statement<'a>], out: &mut Nodes<'a>) {
         for stmt in stmts {
             if out.first_rule.is_none() {
                 out.first_rule = Some(match stmt {
@@ -335,28 +359,18 @@ mod tests {
                 });
             }
             match stmt {
-                Statement::Declaration(d) => out.decls.push((d, anc.clone())),
-                Statement::QualifiedRule(r) => {
-                    anc.push(AstParent::QualifiedRule(r));
-                    walk(&r.block.statements, anc, out);
-                    anc.pop();
-                }
+                Statement::Declaration(d) => out.decls.push(d),
+                Statement::QualifiedRule(r) => walk(&r.block.statements, out),
                 Statement::AtRule(a) => {
                     out.at_rules.push(a);
-                    anc.push(AstParent::AtRule(a));
                     if let Some(b) = &a.block {
-                        walk(&b.statements, anc, out);
+                        walk(&b.statements, out);
                     }
-                    anc.pop();
                 }
-                Statement::KeyframeBlock(k) => {
-                    anc.push(AstParent::KeyframeBlock(k));
-                    walk(&k.block.statements, anc, out);
-                    anc.pop();
-                }
-                Statement::LessConditionalQualifiedRule(r) => walk(&r.block.statements, anc, out),
-                Statement::LessMixinDefinition(m) => walk(&m.block.statements, anc, out),
-                Statement::UnknownQualifiedRule(r) => walk(&r.block.statements, anc, out),
+                Statement::KeyframeBlock(k) => walk(&k.block.statements, out),
+                Statement::LessConditionalQualifiedRule(r) => walk(&r.block.statements, out),
+                Statement::LessMixinDefinition(m) => walk(&m.block.statements, out),
+                Statement::UnknownQualifiedRule(r) => walk(&r.block.statements, out),
                 _ => {}
             }
         }
@@ -372,18 +386,20 @@ mod tests {
             .parse::<Stylesheet>()
             .unwrap_or_else(|e| panic!("{syntax:?} parse failed for {src:?}: {e:?}"));
         let mut nodes = Nodes::default();
-        walk(&sheet.statements, &mut Vec::new(), &mut nodes);
+        walk(&sheet.statements, &mut nodes);
         f(&nodes)
     }
 
     fn first_decl<R>(src: &str, syntax: Syntax, f: impl FnOnce(&Declaration<'_>) -> R) -> R {
         with_nodes(src, syntax, |n| {
-            f(n.decls.first().expect("no declaration").0)
+            f(n.decls.first().copied().expect("no declaration"))
         })
     }
 
     fn first_at_rule<R>(src: &str, syntax: Syntax, f: impl FnOnce(&AtRule<'_>) -> R) -> R {
-        with_nodes(src, syntax, |n| f(n.at_rules.first().expect("no at-rule")))
+        with_nodes(src, syntax, |n| {
+            f(n.at_rules.first().copied().expect("no at-rule"))
+        })
     }
 
     fn first_value<R>(src: &str, syntax: Syntax, f: impl FnOnce(&ComponentValue<'_>) -> R) -> R {
@@ -439,10 +455,7 @@ mod tests {
                     panic!("not a string: {src:?}")
                 };
                 let lit = str_literal(s);
-                assert_eq!(lit.map(|l| l.raw), *raw, "{src:?}");
-                if let Some(l) = lit {
-                    assert_eq!(l.span.slice(src), l.raw);
-                }
+                assert_eq!(lit.map(|l| l.span.slice(src)), *raw, "{src:?}");
             });
         }
     }
@@ -501,6 +514,7 @@ mod tests {
                 "{src:?}"
             );
         }
+
         let src = "a { color: rgb(1 2 3) }";
         first_value(src, Css, |v| {
             let ComponentValue::Function(f) = v else {
@@ -518,7 +532,8 @@ mod tests {
         with_nodes(src, syntax, |n| {
             n.decls
                 .iter()
-                .map(|(d, _)| is_standard_syntax_declaration(d))
+                .copied()
+                .map(is_standard_syntax_declaration)
                 .collect()
         })
     }
@@ -559,9 +574,10 @@ mod tests {
         }
     }
 
+    /// Stylelint treats these as standard; here an interpolated property name
+    /// is never standard syntax.
     #[test]
-    #[ignore = "diverges from stylelint: interpolated property names are non-standard in STX"]
-    fn is_standard_syntax_declaration_interpolated_props() {
+    fn interpolated_property_names_are_not_standard_declarations() {
         let cases: &[(&str, Syntax)] = &[
             ("a { #{$var}: 10px; }", Scss),
             ("a { prop#{$var}: 10px; }", Scss),
@@ -569,31 +585,42 @@ mod tests {
             ("a { @{var}: 10px; }", Less),
             ("a { prop@{var}: 10px; }", Less),
             ("a { prop@{var}erty: 10px; }", Less),
-            ("a\n\t#{$var}: 10px", Sass),
-            ("a\n\tprop#{$var}: 10px", Sass),
-            ("a\n\tprop#{$var}erty: 10px", Sass),
         ];
-        let got: Vec<_> = cases
-            .iter()
-            .map(|(src, syntax)| decls_standard(src, *syntax))
-            .collect();
-        assert_eq!(got, vec![vec![true]; cases.len()]);
+        for (src, syntax) in cases {
+            assert_eq!(decls_standard(src, *syntax), [false], "{src:?}");
+        }
+        // The indented syntax may parse these lines differently; whatever
+        // declarations come out must still be non-standard.
+        for src in [
+            "a\n\t#{$var}: 10px",
+            "a\n\tprop#{$var}: 10px",
+            "a\n\tprop#{$var}erty: 10px",
+        ] {
+            assert!(
+                decls_standard(src, Sass).iter().all(|&standard| !standard),
+                "{src:?}"
+            );
+        }
     }
 
+    /// Stylelint rejects declarations inside a Less map; here they are standard.
     #[test]
-    #[ignore = "diverges from stylelint: declarations inside a Less map `#name()` are standard in STX"]
-    fn is_standard_syntax_declaration_less_map() {
-        assert_eq!(decls_standard("#my-map() { key: value; }", Less), [false]);
+    fn declarations_inside_a_less_map_are_standard() {
+        assert_eq!(decls_standard("#my-map() { key: value; }", Less), [true]);
     }
 
+    /// Stylelint rejects the parent of a Sass nested property; here it is a
+    /// standard declaration.
     #[test]
-    #[ignore = "diverges from stylelint: a sass nested property parent is a standard declaration in STX"]
-    fn is_standard_syntax_declaration_nested_property() {
-        let got = [
+    fn a_nested_property_parent_is_a_standard_declaration() {
+        assert_eq!(
             decls_standard("a { border: { style: solid; } }", Scss),
+            [true]
+        );
+        assert_eq!(
             decls_standard("a\n\tborder:\n\t\tstyle: solid", Sass),
-        ];
-        assert_eq!(got, [[false], [false]]);
+            [true]
+        );
     }
 
     fn at_rules_standard(src: &str, syntax: Syntax) -> Vec<(String, bool)> {
@@ -656,12 +683,12 @@ mod tests {
         }
     }
 
+    /// Stylelint rejects a bare `@content`; here it is a standard at-rule.
     #[test]
-    #[ignore = "diverges from stylelint: scss @content is standard in STX"]
-    fn is_standard_syntax_at_rule_content() {
+    fn scss_content_is_a_standard_at_rule() {
         assert_eq!(
             at_rules_standard("@mixin mixin() { @content; };", Scss),
-            [("mixin".to_string(), true), ("content".to_string(), false)]
+            [("mixin".to_string(), true), ("content".to_string(), true)]
         );
     }
 
@@ -722,72 +749,6 @@ mod tests {
         }
     }
 
-    fn descriptor_flags(src: &str) -> Vec<(bool, bool)> {
-        with_nodes(src, Css, |n| {
-            n.decls
-                .iter()
-                .map(|(d, anc)| {
-                    let name = ident_name(&d.name).unwrap();
-                    (
-                        is_descriptor_declaration(anc),
-                        is_unicode_range_descriptor(name, anc),
-                    )
-                })
-                .collect()
-        })
-    }
-
-    #[test]
-    fn is_descriptor_declaration_cases() {
-        let cases: &[(&str, bool)] = &[
-            ("@font-face { font-weight: 400; }", true),
-            (
-                "@position-try --custom-bottom-right { @supports (position-area: bottom right) { position-area: bottom right; } }",
-                true,
-            ),
-            ("@Counter-STYLE foo { system:\tcyclic; }", true),
-            ("a { color: red; }", false),
-            ("@media (min-width: 10px) { a { color: red; } }", false),
-            ("a { @media (min-width: 10px) { color: red; } }", false),
-            ("@property --x { syntax: '*'; }", true),
-            ("@page { margin: 0; }", true),
-        ];
-        for (src, expected) in cases {
-            let got: Vec<_> = descriptor_flags(src).into_iter().map(|(d, _)| d).collect();
-            assert_eq!(got, [*expected], "{src:?}");
-        }
-    }
-
-    #[test]
-    #[ignore = "diverges from stylelint: nearest rule/keyframe block does not stop the ancestor search"]
-    fn is_descriptor_declaration_keyframe_block() {
-        let got: Vec<_> = descriptor_flags("@keyframes foo { from { color: red; } }")
-            .into_iter()
-            .map(|(d, _)| d)
-            .collect();
-        assert_eq!(got, [false]);
-    }
-
-    #[test]
-    fn is_unicode_range_descriptor_cases() {
-        let cases: &[(&str, bool)] = &[
-            ("@font-face { unicode-range: U+0025-00FF; }", true),
-            ("@FONT-FACE { UNICODE-RANGE: U+0025; }", true),
-            ("@font-face { src: url(a.woff); }", false),
-            ("a { unicode-range: U+0025; }", false),
-            ("unicode-range: U+0025;", false),
-            ("@media print { a { unicode-range: U+0025; } }", false),
-            (
-                "@font-face { @media print { unicode-range: U+0025; } }",
-                false,
-            ),
-        ];
-        for (src, expected) in cases {
-            let got: Vec<_> = descriptor_flags(src).into_iter().map(|(_, u)| u).collect();
-            assert_eq!(got, [*expected], "{src:?}");
-        }
-    }
-
     #[test]
     fn declaration_value_span_cases() {
         let cases: &[(&str, u32, Option<u32>, Option<&str>)] = &[
@@ -806,6 +767,7 @@ mod tests {
             let got = declaration_value_span(src, *name_end, src.len() as u32, *imp);
             assert_eq!(got.map(|s| s.slice(src)), *expected, "{src:?}");
         }
+
         assert_eq!(
             declaration_value_span("color: red;", 5, 11, None),
             Some(sp(7, 10))
@@ -818,6 +780,25 @@ mod tests {
             declaration_value_span("color:   ", 5, 9, None),
             Some(sp(6, 6))
         );
+    }
+
+    #[test]
+    fn declaration_value_span_clamps_offsets_to_the_source() {
+        let src = "a: b";
+        // A declaration end beyond the source used to index out of bounds.
+        assert_eq!(
+            declaration_value_span(src, 1, 99, None).map(|s| s.slice(src)),
+            Some("b")
+        );
+        assert_eq!(
+            declaration_value_span(src, 1, 99, Some(99)).map(|s| s.slice(src)),
+            Some("b")
+        );
+        // A name end beyond the limit, or beyond the source, has no colon to find.
+        assert_eq!(declaration_value_span(src, 3, 2, None), None);
+        assert_eq!(declaration_value_span(src, 50, 99, None), None);
+        // A limit inside a multi-byte character cannot be sliced.
+        assert_eq!(declaration_value_span("a: é", 1, 4, None), None);
     }
 
     #[test]
@@ -888,5 +869,32 @@ mod tests {
         first_at_rule("@media all {}", Css, |a| {
             assert_eq!(at_rule_prelude_span("@media all {}", a), Some(sp(7, 10)))
         });
+    }
+
+    #[test]
+    fn to_offset_saturates() {
+        assert_eq!(to_offset(7), 7);
+        assert_eq!(to_offset(usize::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn swallowed_paren_len_cases() {
+        // (source, end_limit, text before the limit, expected)
+        let cases: &[(&str, usize, &str, usize)] = &[
+            ("url( x )", 6, "url( x", 2),
+            ("url( x ) ", 6, "url( x", 2),
+            ("url( x ) )", 6, "url( x", 2),
+            ("f(g(x ) )", 5, "f(g(x", 4),
+            ("url( x y)", 6, "url( x", 0),
+            ("a) b", 1, "a", 0),
+            ("(x", 2, "(x", 0),
+        ];
+        for (source, end_limit, slice, expected) in cases {
+            assert_eq!(
+                swallowed_paren_len(source, *end_limit, slice),
+                *expected,
+                "{source:?}"
+            );
+        }
     }
 }

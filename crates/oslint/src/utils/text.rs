@@ -2,6 +2,10 @@
 //! extraction, and normalization. Offsets are zero-based UTF-8 byte offsets;
 //! range ends are exclusive.
 
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use memchr::{memchr, memchr3};
 use regex::{Regex, RegexBuilder};
 
 const FONT_SIZE_KEYWORDS: &[&str] = &[
@@ -16,9 +20,25 @@ const FONT_SIZE_KEYWORDS: &[&str] = &[
     "larger",
     "smaller",
 ];
+
 const FONT_SIZE_UNITS: &[&str] = &[
     "px", "em", "rem", "%", "pt", "pc", "in", "cm", "mm", "vh", "vw", "ch", "ex",
 ];
+
+/// The keyword of an `!important` annotation, without the `!`.
+const IMPORTANT: &str = "important";
+
+/// Length of the shortest complete block comment, `/**/`.
+const MIN_COMMENT_LEN: usize = "/**/".len();
+
+/// Length of the shortest vendor prefix, such as `-o-`.
+const MIN_VENDOR_PREFIX_LEN: usize = "-o-".len();
+
+/// Numbers closer than this to a whole number print without decimals.
+const FLOAT_EPSILON: f64 = 1e-9;
+
+/// Most decimal places [`format_clean_float`] prints.
+const MAX_DECIMALS: usize = 4;
 
 /// Compiles a `/pattern/flags` regex literal into a [`Regex`].
 ///
@@ -49,133 +69,175 @@ pub fn compile_pattern(raw: &str) -> Option<Regex> {
     parse_regex_literal(raw).or_else(|| Regex::new(raw).ok())
 }
 
-/// Strips a vendor prefix (e.g. `-webkit-`, `-moz-`, `-ms-`, `-o-`) from an identifier.
+/// Strips a vendor prefix (e.g. `-webkit-`, `-moz-`) from an identifier.
 ///
-/// Returns the original slice if no vendor prefix is present.
+/// Same as [`unprefixed`].
+#[inline]
 #[must_use]
 pub fn strip_vendor_prefix(name: &str) -> &str {
-    extract_vendor_prefix(name).map_or(name, |prefix| &name[prefix.len()..])
+    unprefixed(name)
 }
 
-/// Returns `true` if `name` starts with a CSS vendor prefix (`-webkit-`, `-moz-`, `-ms-`, `-o-`, etc.).
+/// Returns `true` if `name` starts with a CSS vendor prefix.
 ///
 /// Custom properties (`--foo`) are NOT considered vendor-prefixed.
+#[inline]
 #[must_use]
 pub fn has_vendor_prefix(name: &str) -> bool {
-    extract_vendor_prefix(name).is_some()
+    vendor_prefix(name).is_some()
 }
 
-/// Extracts the vendor prefix (including leading and trailing `-`) from `name`, if any.
+/// Extracts the vendor prefix from `name`, if any.
+///
+/// Same as [`vendor_prefix`].
+#[inline]
 #[must_use]
 pub fn extract_vendor_prefix(name: &str) -> Option<&str> {
-    let bytes = name.as_bytes();
-    if bytes.len() < 3 || bytes[0] != b'-' || bytes[1] == b'-' {
+    vendor_prefix(name)
+}
+
+/// Returns the part of `value` before a trailing `!important`, or `None` if
+/// the value does not end with it. Whitespace around `!` is allowed.
+fn before_important(value: &str) -> Option<&str> {
+    let trimmed = value.trim_end();
+    let cut = trimmed.len().checked_sub(IMPORTANT.len())?;
+    // Compare bytes first: when the tail is ASCII `important`, `cut` is
+    // necessarily a character boundary, so the slice below cannot panic.
+    if !trimmed.as_bytes()[cut..].eq_ignore_ascii_case(IMPORTANT.as_bytes()) {
         return None;
     }
-    // Find the second '-'
-    if let Some(pos) = name[1..].find('-') {
-        let vendor = &name[1..=pos];
-        if !vendor.is_empty() && vendor.bytes().all(|b| b.is_ascii_alphabetic()) {
-            return Some(&name[..=pos + 1]);
-        }
-    }
-    None
+    trimmed[..cut]
+        .trim_end()
+        .strip_suffix('!')
+        .map(str::trim_end)
 }
 
 /// Strips a trailing `!important` (including optional whitespace around `!`) from a declaration value.
 #[must_use]
 pub fn strip_important(value: &str) -> &str {
-    let trimmed = value.trim_end();
-    if trimmed.len() < 9 {
-        return trimmed;
-    }
-    let (before_imp, imp) = trimmed.split_at(trimmed.len() - 9);
-    if imp.eq_ignore_ascii_case("important") {
-        let before_imp = before_imp.trim_end();
-        if let Some(before_bang) = before_imp.strip_suffix('!') {
-            return before_bang.trim_end();
-        }
-    }
-    trimmed
+    before_important(value).unwrap_or_else(|| value.trim_end())
 }
 
 /// Returns `true` if a declaration value ends with `!important` (ignoring case and whitespace).
 #[must_use]
 pub fn has_important(value: &str) -> bool {
-    let trimmed = value.trim_end();
-    if trimmed.len() < 9 {
-        return false;
+    before_important(value).is_some()
+}
+
+/// Start of the block comment that ends exactly at the end of `s`, if any.
+///
+/// Scans forward because comments do not nest: in `/* a /* b */` the comment
+/// starts at the first `/*`.
+fn trailing_comment_start(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            let end = skip_comment(bytes, i);
+            // A complete comment is at least `/**/`; this rejects `/*/`, whose
+            // `*` cannot open and close.
+            if end == bytes.len() && end >= i + MIN_COMMENT_LEN && bytes.ends_with(b"*/") {
+                return Some(i);
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
     }
-    let (before_imp, imp) = trimmed.split_at(trimmed.len() - 9);
-    if imp.eq_ignore_ascii_case("important") {
-        let before_imp = before_imp.trim_end();
-        return before_imp.ends_with('!');
-    }
-    false
+    None
 }
 
 /// Trims leading and trailing CSS block comments (`/* ... */`) and whitespace from `s`.
 #[must_use]
 pub fn trim_comments(mut s: &str) -> &str {
     loop {
-        let trimmed = s.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("/*")
-            && let Some(end) = rest.find("*/")
-        {
-            s = &rest[end + 2..];
-            continue;
+        s = s.trim_start();
+        match s.strip_prefix("/*").and_then(|rest| rest.split_once("*/")) {
+            Some((_, after)) => s = after,
+            None => break,
         }
-        s = trimmed;
-        break;
     }
     loop {
-        let trimmed = s.trim_end();
-        if trimmed.ends_with("*/")
-            && let Some(start) = trimmed.rfind("/*")
-        {
-            s = &trimmed[..start];
-            continue;
+        s = s.trim_end();
+        match trailing_comment_start(s) {
+            Some(start) => s = &s[..start],
+            None => break,
         }
-        s = trimmed;
-        break;
     }
     s
 }
 
-/// Replaces all CSS block comments (`/* ... */`) and quoted strings with spaces of the same byte length,
-/// preserving byte offsets and newlines.
+/// Replaces block comments, and optionally quoted strings, with ASCII spaces.
+///
+/// Byte offsets, `\n` and `\r` are preserved. Strings are always skipped
+/// as units so comment-like sequences inside them stay untouched unless
+/// `blank_strings` is set.
+fn blank_out(raw: &str, blank_strings: bool) -> String {
+    let bytes = raw.as_bytes();
+    let has_candidate = if blank_strings {
+        memchr3(b'/', b'"', b'\'', bytes)
+    } else {
+        memchr(b'/', bytes)
+    }
+    .is_some();
+    if !has_candidate {
+        return raw.to_owned();
+    }
+    let mut out = bytes.to_vec();
+    let mut i = 0;
+    while i < out.len() {
+        let end = match out[i] {
+            b'"' | b'\'' => {
+                let end = skip_quoted(&out, i);
+                if !blank_strings {
+                    i = end;
+                    continue;
+                }
+                end
+            }
+            b'/' if out.get(i + 1) == Some(&b'*') => skip_comment(&out, i),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        for b in &mut out[i..end] {
+            if *b != b'\n' && *b != b'\r' {
+                *b = b' ';
+            }
+        }
+        i = end;
+    }
+    // Only whole comments or strings were overwritten, and their delimiters are
+    // ASCII, so the result is valid UTF-8; the fallback is unreachable.
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+/// Replaces all CSS block comments (`/* ... */`) and quoted strings with spaces of the same
+/// byte length, preserving byte offsets, `\n` and `\r`.
 #[must_use]
 pub fn replace_comments_and_strings_with_spaces(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            let end = skip_comment(bytes, i);
-            for &b in &bytes[i..end] {
-                out.push(if b == b'\n' { b'\n' } else { b' ' });
-            }
-            i = end;
-        } else if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let end = skip_quoted(bytes, i);
-            for &b in &bytes[i..end] {
-                out.push(if b == b'\n' { b'\n' } else { b' ' });
-            }
-            i = end;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    // SAFETY: We only replaced ASCII comment/string characters with ASCII spaces/newlines,
-    // wait - if a comment or string contained multi-byte UTF-8, replacing individual bytes with ' ' is safe!
-    // Because ' ' (0x20) is valid UTF-8, and any untouched bytes outside comments/strings are complete UTF-8 sequences.
-    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+    blank_out(s, true)
+}
+
+/// Replaces block comments (`/* ... */`) with ASCII spaces while preserving exact byte offsets,
+/// `\n` and `\r`.
+///
+/// Strings (`'...'` and `"..."`) are respected so comment-like sequences inside string literals
+/// remain untouched.
+#[must_use]
+pub fn strip_comments_preserving_offsets(raw: &str) -> String {
+    blank_out(raw, false)
 }
 
 /// Advances past a quoted string starting at `open` (`"` or `'`), respecting backslash escapes.
 ///
 /// Returns the byte index immediately after the closing quote (or `bytes.len()` if unclosed).
+/// The result is always greater than `open`.
+///
+/// # Panics
+///
+/// Panics if `open` is not a valid index into `bytes`.
 #[inline]
 #[must_use]
 pub(crate) fn skip_quoted(bytes: &[u8], open: usize) -> usize {
@@ -210,146 +272,13 @@ pub(crate) fn skip_comment(bytes: &[u8], open: usize) -> usize {
     bytes.len()
 }
 
-/// Returns `true` if `s` contains at least one empty line (two newlines separated only by horizontal whitespace).
-#[must_use]
-pub fn has_empty_line(s: &str) -> bool {
-    let mut lines = s.lines();
-    // Skip text before the first newline
-    if lines.next().is_none() {
-        return false;
-    }
-    let newline_count = s.bytes().filter(|&b| b == b'\n').count();
-    if newline_count < 2 {
-        return false;
-    }
-    // Check lines between the first and last newline
-    for line in lines.take(newline_count - 1) {
-        if line.trim_matches([' ', '\t', '\r']).is_empty() {
-            return true;
-        }
-    }
-    false
-}
-
-/// Returns `true` if `s` is on a single line (contains no `\n` or `\r`).
-#[must_use]
-pub fn is_single_line(s: &str) -> bool {
-    !s.bytes().any(|b| b == b'\n' || b == b'\r')
-}
-
-/// Computes the 1-based `(line, column)` for a byte offset in `source`.
-#[must_use]
-pub fn line_col(source: &str, byte_offset: usize) -> (usize, usize) {
-    let offset = byte_offset.min(source.len());
-    let prefix = &source[..offset];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-    let last_nl = prefix.rfind('\n').map_or(0, |pos| pos + 1);
-    let col = prefix[last_nl..].chars().count() + 1;
-    (line, col)
-}
-
-/// Finds the end of the first font-size token in a raw `font` shorthand value.
-///
-/// Checks ASCII-whitespace-separated tokens for a recognized size keyword or
-/// a number with a supported unit, including `%`. Returns `None` when no token
-/// matches. The returned byte offset also skips a line height attached to the
-/// same token: `"bold 12px/1.5 serif"` returns `Some(13)`.
-pub fn font_size_end(value: &str) -> Option<usize> {
-    let bytes = value.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let start = i;
-        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let token = value[start..i]
-            .split('/')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if FONT_SIZE_KEYWORDS.contains(&token.as_str())
-            || FONT_SIZE_UNITS.iter().any(|unit| {
-                token
-                    .strip_suffix(unit)
-                    .is_some_and(|number| number.parse::<f64>().is_ok())
-            })
-        {
-            return Some(i);
-        }
-    }
-    None
-}
-
-/// Extracts a leading CSS vendor prefix (e.g., `"-webkit-"`, `"-moz-"`, `"-ms-"`, `"-o-"`).
-///
-/// The result includes both hyphens and preserves the original case. The text
-/// between them must contain only ASCII letters, digits, or underscores and need
-/// not name a known vendor. Returns `None` for custom properties (`--*`) or
-/// when the prefix shape does not match.
-pub fn vendor_prefix(s: &str) -> Option<&str> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 3 || bytes[0] != b'-' || bytes[1] == b'-' {
-        return None;
-    }
-    let mut i = 1;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'-' {
-            if i > 1 {
-                return Some(&s[..=i]);
-            }
-            return None;
-        }
-        if !b.is_ascii_alphanumeric() && b != b'_' {
-            return None;
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Returns `s` with its leading vendor prefix removed, if present.
-#[inline]
-pub fn unprefixed(s: &str) -> &str {
-    if let Some(prefix) = vendor_prefix(s) {
-        &s[prefix.len()..]
-    } else {
-        s
-    }
-}
-
-/// Replaces block comments (`/* ... */`) with ASCII spaces while preserving exact byte offsets
-/// and newline positions.
-///
-/// Strings (`'...'` and `"..."`) are respected so comment-like sequences inside string literals
-/// remain untouched.
-pub fn strip_comments_preserving_offsets(raw: &str) -> String {
-    let mut out = raw.as_bytes().to_vec();
-    let mut i = 0;
-    while i < out.len() {
-        match out[i] {
-            b'\'' | b'"' => i = skip_quoted(&out, i),
-            b'/' if out.get(i + 1) == Some(&b'*') => {
-                let end = skip_comment(&out, i);
-                for ch in &mut out[i..end] {
-                    if *ch != b'\n' && *ch != b'\r' {
-                        *ch = b' ';
-                    }
-                }
-                i = end;
-            }
-            _ => i += 1,
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
-}
-
 /// Removes block comments (`/* ... */`) from a CSS snippet while respecting string literals.
+#[must_use]
 pub fn strip_comments(raw: &str) -> String {
     let bytes = raw.as_bytes();
+    if memchr(b'/', bytes).is_none() {
+        return raw.to_owned();
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -368,16 +297,159 @@ pub fn strip_comments(raw: &str) -> String {
             }
         }
     }
-    String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
 }
 
-/// Splits `raw` by a top-level byte `delimiter`, ignoring occurrences nested inside parentheses,
-/// brackets, braces, string literals, or block comments.
+/// Returns `true` if `s` contains at least one empty line: a line made only of
+/// spaces, tabs and carriage returns, terminated by `\n` and preceded by another `\n`.
+#[must_use]
+pub fn has_empty_line(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let Some(first) = memchr(b'\n', bytes) else {
+        return false;
+    };
+    let mut line_start = first + 1;
+    loop {
+        let blank_len = bytes[line_start..]
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\r'))
+            .count();
+        let blank_end = line_start + blank_len;
+        if bytes.get(blank_end) == Some(&b'\n') {
+            return true;
+        }
+        match memchr(b'\n', &bytes[blank_end..]) {
+            Some(rel) => line_start = blank_end + rel + 1,
+            None => return false,
+        }
+    }
+}
+
+/// Returns `true` if `s` is on a single line (contains no `\n` or `\r`).
+#[must_use]
+pub fn is_single_line(s: &str) -> bool {
+    !s.bytes().any(|b| b == b'\n' || b == b'\r')
+}
+
+/// Computes the 1-based `(line, column)` for a byte offset in `source`.
 ///
-/// Use an ASCII separator such as `b','`. Each tuple contains `(start, end, slice)`
-/// in byte offsets relative to `raw`. Slices are untrimmed, and empty parts are
-/// retained: `"a,"` split on `b','` yields `(0, 1, "a")` and `(2, 2, "")`.
+/// Offsets past the end are clamped, and offsets inside a multi-byte character
+/// are moved back to the start of that character.
+#[must_use]
+pub fn line_col(source: &str, byte_offset: usize) -> (usize, usize) {
+    let mut offset = byte_offset.min(source.len());
+    while !source.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let last_nl = prefix.rfind('\n').map_or(0, |pos| pos + 1);
+    let col = prefix[last_nl..].chars().count() + 1;
+    (line, col)
+}
+
+/// Returns `true` if `s` is an unsigned or signed decimal number, optionally
+/// with an exponent. Unlike `str::parse::<f64>`, rejects `inf` and `nan`.
+fn is_plain_number(s: &str) -> bool {
+    s.bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-' | b'e' | b'E'))
+        && s.parse::<f64>().is_ok()
+}
+
+/// Returns `true` if a whitespace-separated token of a `font` shorthand is a font size.
+fn is_font_size(token: &str) -> bool {
+    let size = token.split_once('/').map_or(token, |(size, _)| size);
+    if FONT_SIZE_KEYWORDS
+        .iter()
+        .any(|keyword| size.eq_ignore_ascii_case(keyword))
+    {
+        return true;
+    }
+    FONT_SIZE_UNITS.iter().any(|unit| {
+        size.len() > unit.len()
+            && size
+                .get(size.len() - unit.len()..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(unit))
+            && is_plain_number(&size[..size.len() - unit.len()])
+    })
+}
+
+/// Finds the end of the first font-size token in a raw `font` shorthand value.
+///
+/// Checks ASCII-whitespace-separated tokens for a recognized size keyword or
+/// a number with a supported unit, including `%`. Returns `None` when no token
+/// matches. The returned byte offset also skips a line height attached to the
+/// same token: `"bold 12px/1.5 serif"` returns `Some(13)`.
+#[must_use]
+pub fn font_size_end(value: &str) -> Option<usize> {
+    let bytes = value.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if is_font_size(&value[start..i]) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Extracts a leading CSS vendor prefix (e.g., `"-webkit-"`, `"-moz-"`, `"-ms-"`, `"-o-"`).
+///
+/// The result includes both hyphens and preserves the original case. The text
+/// between them must contain only ASCII letters, digits, or underscores and need
+/// not name a known vendor. Returns `None` for custom properties (`--*`) or
+/// when the prefix shape does not match.
+#[must_use]
+pub fn vendor_prefix(s: &str) -> Option<&str> {
+    let bytes = s.as_bytes();
+    if bytes.len() < MIN_VENDOR_PREFIX_LEN || bytes[0] != b'-' || bytes[1] == b'-' {
+        return None;
+    }
+    let mut i = 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'-' {
+            return Some(&s[..=i]);
+        }
+        if !b.is_ascii_alphanumeric() && b != b'_' {
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Returns `s` with its leading vendor prefix removed, if present.
+#[inline]
+#[must_use]
+pub fn unprefixed(s: &str) -> &str {
+    vendor_prefix(s).map_or(s, |prefix| &s[prefix.len()..])
+}
+
+/// Splits `raw` by a top-level ASCII byte `delimiter`, ignoring occurrences nested inside
+/// parentheses, brackets, braces, string literals, or block comments.
+///
+/// Each tuple contains `(start, end, slice)` in byte offsets relative to `raw`.
+/// Slices are untrimmed, and empty parts are retained: `"a,"` split on `b','`
+/// yields `(0, 1, "a")` and `(2, 2, "")`.
+///
+/// # Panics
+///
+/// Panics in debug builds if `delimiter` is not ASCII. In release builds a
+/// non-ASCII delimiter that matches inside a multi-byte character panics when
+/// the part is sliced.
+#[must_use]
 pub fn split_top_level(raw: &str, delimiter: u8) -> Vec<(usize, usize, &str)> {
+    debug_assert!(
+        delimiter.is_ascii(),
+        "a non-ASCII delimiter can split a character"
+    );
     let bytes = raw.as_bytes();
     let mut parts = Vec::new();
     let mut start = 0usize;
@@ -418,6 +490,7 @@ pub fn split_top_level(raw: &str, delimiter: u8) -> Vec<(usize, usize, &str)> {
 /// # Panics
 ///
 /// Panics unless `start..end` is an in-bounds range on UTF-8 character boundaries.
+#[must_use]
 pub fn trim_subslice(raw: &str, start: usize, end: usize) -> (usize, usize, &str) {
     let bytes = raw.as_bytes();
     let mut s = start;
@@ -432,11 +505,15 @@ pub fn trim_subslice(raw: &str, start: usize, end: usize) -> (usize, usize, &str
 }
 
 /// Formats a floating-point number to at most 4 decimal places with trailing zeros stripped.
+///
+/// A value within `1e-9` of a whole number prints as that integer. Integers
+/// beyond the `i64` range saturate: `1e300` gives `9223372036854775807`.
+#[must_use]
 pub fn format_clean_float(val: f64) -> String {
-    if (val - val.round()).abs() < 1e-9 {
+    if (val - val.round()).abs() < FLOAT_EPSILON {
         return (val.round() as i64).to_string();
     }
-    let mut s = format!("{val:.4}");
+    let mut s = format!("{val:.prec$}", prec = MAX_DECIMALS);
     let len = s.trim_end_matches('0').trim_end_matches('.').len();
     s.truncate(len);
     if s == "-0" {
@@ -445,55 +522,44 @@ pub fn format_clean_float(val: f64) -> String {
     s
 }
 
-/// Returns `true` if `content` is a linter configuration directive comment
-/// (`stylelint-disable*`, `stylelint-enable*`, `oslint-disable*`, `oslint-enable*`).
-pub fn is_configuration_comment(content: &str) -> bool {
-    let trimmed = content.trim();
-    for prefix in ["stylelint-", "oslint-"] {
-        if let Some(rest) = trimmed.strip_prefix(prefix) {
-            let cmd = rest.split_whitespace().next().unwrap_or("");
-            if matches!(
-                cmd,
-                "disable" | "enable" | "disable-line" | "disable-next-line"
-            ) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 /// Returns `true` if `c` is a CSS whitespace character (`' '`, `'\n'`, `'\t'`, `'\r'`, `'\x0c'`).
 #[inline]
+#[must_use]
 pub fn is_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\n' | '\t' | '\r' | '\x0c')
 }
 
 /// Returns `true` if `input` contains only CSS whitespace characters.
 #[inline]
+#[must_use]
 pub fn is_only_whitespace(input: &str) -> bool {
     input.chars().all(is_whitespace)
 }
 
 /// Returns `true` if `input` contains no line feed (`\n`) or carriage return (`\r`) characters.
+///
+/// Same as [`is_single_line`].
 #[inline]
+#[must_use]
 pub fn is_single_line_string(input: &str) -> bool {
-    !input.contains(['\n', '\r'])
+    is_single_line(input)
 }
 
 /// Normalizes a pseudo-class or pseudo-element name by stripping leading colons and converting
 /// to ASCII lowercase.
 #[inline]
+#[must_use]
 pub fn normalize_pseudo_name(value: &str) -> String {
     value.trim_start_matches(':').to_ascii_lowercase()
 }
 
-/// Collapses contiguous runs of whitespace in a selector combinator into a single ASCII space.
+/// Collapses contiguous runs of CSS whitespace in a selector combinator into a single ASCII space.
+#[must_use]
 pub fn normalize_combinator(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut in_ws = false;
     for ch in value.chars() {
-        if ch.is_whitespace() {
+        if is_whitespace(ch) {
             if !in_ws {
                 out.push(' ');
                 in_ws = true;
@@ -517,6 +583,8 @@ pub enum StringOrRegex {
 
 impl StringOrRegex {
     /// Parses a string into either a slash-delimited regex or an exact string matcher.
+    ///
+    /// A pattern that fails to compile silently falls back to an exact match.
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
         if s.starts_with('/')
@@ -571,11 +639,97 @@ impl StringOrRegex {
     }
 }
 
+/// The escape sequences that Node's `util.stripVTControlCharacters` removes: OSC
+/// (up to the first BEL, ST or C1 ST, whatever the body) and the CSI forms. This is the
+/// `ansi` pattern of Node's `internal/util/inspect`, with `\d` spelled `[0-9]` because it is
+/// Unicode here.
+const VT_CONTROL_PATTERN: &str = concat!(
+    r"(?:\x1B\][\s\S]*?(?:\x07|\x1B\x5C|\x9C))",
+    r"|[\x1B\x9B][\[\]()#;?]*",
+    r"(?:[0-9]{1,4}(?:[;:][0-9]{0,4})*)?",
+    r"[0-9A-PR-TZcf-nq-uy=><~]",
+);
+
+static VT_CONTROL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(VT_CONTROL_PATTERN).expect("the VT control pattern is valid"));
+
+/// Removes the ANSI escape sequences that Node's `util.stripVTControlCharacters` removes.
+#[must_use]
+pub fn strip_vt_control_characters(text: &str) -> Cow<'_, str> {
+    VT_CONTROL.replace_all(text, "")
+}
+
+#[cfg(test)]
+mod strip_vt_tests {
+    use super::strip_vt_control_characters;
+
+    #[test]
+    fn strips_csi_ending_in_a_digit_and_keeps_introducers_without_a_final_character() {
+        let cases = [
+            ("%\u{9b}(\u{1b}\\<0\u{9b}9:\\1", "%\u{9b}(\u{1b}\\<0:\\1"),
+            ("\u{1b}A\u{7}z(KHBAH:#]/", "\u{7}z(KHBAH:#]/"),
+            ("\u{9b}\u{7})@:\u{9b}z", "\u{9b}\u{7})@:\u{9b}z"),
+            ("\u{e9}\u{1b})\u{9c}B30%", "\u{e9}\u{1b})\u{9c}B30%"),
+            (
+                "<9-?\u{1b}z.1--\u{e9}]\u{1b}\u{7}",
+                "<9-?\u{1b}z.1--\u{e9}]\u{1b}\u{7}",
+            ),
+            (
+                "m#0\u{9b}\u{9c}0:\u{9b}9&)1\u{1b}",
+                "m#0\u{9b}\u{9c}0:&)1\u{1b}",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(strip_vt_control_characters(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn strips_what_node_strips_and_keeps_what_it_keeps() {
+        let cases = [
+            ("\u{1b}[31mabc\u{1b}[39m", "abc"),
+            ("\u{1b}[2m\u{1b}[0m", ""),
+            ("ab\u{1b}]8;;http://x\u{7}link\u{1b}]8;;\u{7}", "ablink"),
+            ("\u{1b}[", "\u{1b}["),
+            ("\u{9b}31m", ""),
+            ("x\u{1b}", "x\u{1b}"),
+            ("\u{1b}[1;31;4mx\u{1b}[0m", "x"),
+            ("\u{1b}(Bx", "x"),
+            ("\u{1b}]0;title\u{1b}\\x", "x"),
+            ("\r\n", "\r\n"),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(strip_vt_control_characters(text), expected, "{text:?}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const VALUE: &str = "-1px -1px 1px rgba(0, 0, 0, 0.2) inset";
+
+    #[test]
+    fn regex_literal_parsing() {
+        assert!(parse_regex_literal("/^a+$/i").is_some_and(|re| re.is_match("AA")));
+        assert!(parse_regex_literal("/a/").is_some_and(|re| !re.is_match("A")));
+        assert!(parse_regex_literal("/a.b/s").is_some_and(|re| re.is_match("a\nb")));
+        assert!(parse_regex_literal("/^b/m").is_some_and(|re| re.is_match("a\nb")));
+        assert!(parse_regex_literal("/a/gi").is_some());
+        for bad in ["", "/", "a", "/a", "/a/x", "/(/"] {
+            assert!(parse_regex_literal(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn compile_pattern_accepts_literals_and_plain_regexes() {
+        assert!(compile_pattern("/a/i").is_some_and(|re| re.is_match("A")));
+        assert!(compile_pattern("^a+$").is_some_and(|re| re.is_match("aa")));
+        assert!(compile_pattern("(").is_none());
+        assert!(compile_pattern("/(/").is_none());
+    }
 
     #[test]
     fn vendor_prefix_upstream() {
@@ -618,21 +772,124 @@ mod tests {
     }
 
     #[test]
+    fn vendor_prefix_wrappers_agree_with_the_core() {
+        for input in [
+            "-webkit-box",
+            "-moz-",
+            "--custom",
+            "color",
+            "",
+            "-a_b-c",
+            "-é-x",
+        ] {
+            assert_eq!(
+                extract_vendor_prefix(input),
+                vendor_prefix(input),
+                "{input:?}"
+            );
+            assert_eq!(strip_vendor_prefix(input), unprefixed(input), "{input:?}");
+            assert_eq!(
+                has_vendor_prefix(input),
+                vendor_prefix(input).is_some(),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strip_important_cases() {
+        for (input, expected) in [
+            ("red !important", "red"),
+            ("red ! IMPORTANT ", "red"),
+            ("red!important", "red"),
+            ("red", "red"),
+            ("red  ", "red"),
+            ("important", "important"),
+            ("!important", ""),
+            ("", ""),
+            // Eleven bytes: the cut point for `important` is inside `é`.
+            ("ééééé", "ééééé"),
+            ("é !important", "é"),
+        ] {
+            assert_eq!(strip_important(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn has_important_cases() {
+        for (input, expected) in [
+            ("red !important", true),
+            ("red ! IMPORTANT ", true),
+            ("red!important", true),
+            ("!important", true),
+            ("red important", false),
+            ("important", false),
+            ("red", false),
+            ("", false),
+            ("ééééé", false),
+            ("é !important", true),
+        ] {
+            assert_eq!(has_important(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn trim_comments_cases() {
+        for (input, expected) in [
+            ("", ""),
+            ("  a  ", "a"),
+            ("/* c */ a", "a"),
+            ("a /* c */", "a"),
+            ("/* a */ /* b */ x /* c */ /* d */", "x"),
+            // Comments do not nest.
+            ("/* a /* b */", ""),
+            ("x /* a /* b */", "x"),
+            // Not closed comments stay.
+            ("/*/", "/*/"),
+            ("a */", "a */"),
+            ("/* open a", "/* open a"),
+            ("é /* ü */ é", "é /* ü */ é"),
+            ("/*/ x */ y", "y"),
+        ] {
+            assert_eq!(trim_comments(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
     fn strip_comments_preserving_offsets_cases() {
         for (input, expected) in [
             ("", ""),
             ("a b", "a b"),
+            ("a/b", "a/b"),
             ("a/* x */b", "a       b"),
             ("a/*\n*/b", "a  \n  b"),
             ("a/*\r\n*/b", "a  \r\n  b"),
             ("a/* x", "a    "),
             ("/**/", "    "),
             ("'/* x */'", "'/* x */'"),
+            ("'abc", "'abc"),
             ("\"a\\\"/*\"/*c*/", "\"a\\\"/*\"     "),
             ("é/*ü*/x", "é      x"),
             ("a /* 1 */ b /* 2 */", "a         b        "),
         ] {
             let out = strip_comments_preserving_offsets(input);
+            assert_eq!(out, expected, "{input:?}");
+            assert_eq!(out.len(), input.len(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn replace_comments_and_strings_with_spaces_cases() {
+        for (input, expected) in [
+            ("", ""),
+            ("a/b", "a/b"),
+            ("a 'b' c", "a     c"),
+            ("a/* x */b", "a       b"),
+            ("\"é\"", "    "),
+            ("a\n'b\nc'", "a\n  \n  "),
+            ("/* a\r\n */", "    \r\n   "),
+        ] {
+            let out = replace_comments_and_strings_with_spaces(input);
             assert_eq!(out, expected, "{input:?}");
             assert_eq!(out.len(), input.len(), "{input:?}");
         }
@@ -655,6 +912,114 @@ mod tests {
             ("a /* 1 */ b /* 2 */", "a  b "),
         ] {
             assert_eq!(strip_comments(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn skip_quoted_cases() {
+        // (input, index of the opening quote, expected end)
+        for (input, open, expected) in [
+            ("'ab' c", 0, 4),
+            ("\"a\\\"b\" c", 0, 6),
+            ("'abc", 0, 4),
+            ("'a\\", 0, 3),
+            ("'", 0, 1),
+            ("x 'a'", 2, 5),
+        ] {
+            let end = skip_quoted(input.as_bytes(), open);
+            assert_eq!(end, expected, "{input:?}");
+            assert!(end > open, "{input:?} must move forward");
+        }
+    }
+
+    #[test]
+    fn skip_comment_cases() {
+        for (input, open, expected) in [
+            ("/* a */x", 0, 7),
+            ("a/* x */", 1, 8),
+            ("/**/", 0, 4),
+            ("/*/", 0, 3),
+            ("/*", 0, 2),
+            ("/* open", 0, 7),
+        ] {
+            assert_eq!(skip_comment(input.as_bytes(), open), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn has_empty_line_cases() {
+        for (input, expected) in [
+            ("", false),
+            ("a", false),
+            ("\n", false),
+            ("a\nb", false),
+            ("a\nb\n", false),
+            ("a\n b\n", false),
+            ("a\n\nb", true),
+            ("a\n \t\nb", true),
+            ("a\r\n\r\nb", true),
+            ("a\n\n", true),
+            ("\n\n", true),
+            ("a\nb\n\nc", true),
+            // Form feed is not horizontal whitespace here.
+            ("a\n\x0c\nb", false),
+        ] {
+            assert_eq!(has_empty_line(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn is_single_line_cases() {
+        assert!(is_single_line(""));
+        assert!(is_single_line("a b"));
+        assert!(!is_single_line("a\nb"));
+        assert!(!is_single_line("a\rb"));
+    }
+
+    #[test]
+    fn line_col_cases() {
+        for (source, offset, expected) in [
+            ("", 0, (1, 1)),
+            ("ab", 0, (1, 1)),
+            ("ab", 2, (1, 3)),
+            ("ab", 99, (1, 3)),
+            ("a\n", 2, (2, 1)),
+            ("a\nbc", 3, (2, 2)),
+            ("é", 1, (1, 1)),
+            ("éa", 2, (1, 2)),
+            ("\n\n", 2, (3, 1)),
+        ] {
+            assert_eq!(line_col(source, offset), expected, "{source:?}@{offset}");
+        }
+    }
+
+    #[test]
+    fn font_size_end_cases() {
+        for (input, expected) in [
+            ("bold 12px/1.5 serif", Some(13)),
+            ("12px", Some(4)),
+            ("12PX", Some(4)),
+            ("50%", Some(3)),
+            ("medium", Some(6)),
+            ("x-large", Some(7)),
+            ("larger", Some(6)),
+            ("italic LARGE serif", Some(12)),
+            ("1.5e2em", Some(7)),
+            (".5rem/2 x", Some(7)),
+            ("é 12px", Some(7)),
+            ("bold serif", None),
+            ("inherit", None),
+            ("px", None),
+            ("", None),
+            ("  ", None),
+            // `f64::from_str` accepts these; CSS numbers do not.
+            ("infpx", None),
+            ("nanem", None),
+            ("infinityrem", None),
+            ("1é", None),
+            ("éé", None),
+        ] {
+            assert_eq!(font_size_end(input), expected, "{input:?}");
         }
     }
 
@@ -728,47 +1093,10 @@ mod tests {
         }
     }
 
+    /// Pins the saturating `as i64` cast.
     #[test]
-    fn is_configuration_comment_upstream() {
-        for (input, expected) in [
-            ("stylelint-disable", true),
-            ("stylelint-disable-line", true),
-            ("stylelint-disable-next-line", true),
-            ("stylelint-enable", true),
-            ("stylelint-", false),
-            ("stylelint-disable-", false),
-            ("stylelint-disable-lineee", false),
-            ("stylelint-disable-next", false),
-            ("stylelint-enable-", false),
-            ("", false),
-            (" ", false),
-            ("\t", false),
-            ("foo", false),
-        ] {
-            assert_eq!(is_configuration_comment(input), expected, "{input:?}");
-        }
-    }
-
-    #[test]
-    fn is_configuration_comment_extra() {
-        for (input, expected) in [
-            ("stylelint-disable ", true),
-            ("stylelint-disable\t", true),
-            ("stylelint-disable --", true),
-            ("stylelint-disable color-named -- reason", true),
-            ("stylelint-disable-next-line\nfoo", true),
-            ("oslint-disable", true),
-            ("oslint-enable", true),
-            ("oslint-disable-line", true),
-            ("oslint-disable-next-line", true),
-            ("oslint-", false),
-            ("oslint-disablee", false),
-            ("Stylelint-disable", false),
-            ("stylelint disable", false),
-            ("eslint-disable", false),
-        ] {
-            assert_eq!(is_configuration_comment(input), expected, "{input:?}");
-        }
+    fn format_clean_float_saturates_beyond_i64() {
+        assert_eq!(format_clean_float(1e300), "9223372036854775807");
     }
 
     #[test]
@@ -802,7 +1130,6 @@ mod tests {
         assert!(is_single_line_string("foo bar"));
         assert!(!is_single_line_string("foo\nbar"));
         assert!(!is_single_line_string("foo\rbar"));
-        assert!(!is_single_line_string("foo\nbar"));
     }
 
     #[test]
@@ -852,8 +1179,52 @@ mod tests {
             ("\r\n~\x0c", " ~ "),
             ("|| ", "|| "),
             (" >>> ", " >>> "),
+            // Only CSS whitespace collapses; U+00A0 is an identifier character.
+            ("a\u{a0}b", "a\u{a0}b"),
         ] {
             assert_eq!(normalize_combinator(input), expected, "{input:?}");
         }
+    }
+
+    #[test]
+    fn string_or_regex_parse() -> Result<(), &'static str> {
+        assert!(matches!(
+            StringOrRegex::parse("foo"),
+            Some(StringOrRegex::Exact(s)) if s == "foo"
+        ));
+        assert!(matches!(
+            StringOrRegex::parse("/"),
+            Some(StringOrRegex::Exact(_))
+        ));
+        let re = StringOrRegex::parse("/^a.c$/is").ok_or("parse returned None")?;
+        assert!(matches!(re, StringOrRegex::Regex(_)));
+        assert!(re.is_match("A\nC"));
+        assert!(!re.is_match("abd"));
+        Ok(())
+    }
+
+    #[test]
+    fn string_or_regex_falls_back_to_an_exact_match_for_an_invalid_pattern()
+    -> Result<(), &'static str> {
+        // Pins the silent fallback; see the config-error decision for invalid regexes.
+        let matcher = StringOrRegex::parse("/(/").ok_or("parse returned None")?;
+        assert!(matches!(&matcher, StringOrRegex::Exact(s) if s == "/(/"));
+        assert!(matcher.is_match("/(/"));
+        assert!(!matcher.is_match("("));
+        Ok(())
+    }
+
+    #[test]
+    fn string_or_regex_collects_strings_and_arrays_of_strings() {
+        let mut out = Vec::new();
+        StringOrRegex::collect_from_json(&json!(["a", 1, "/b/i", null]), &mut out);
+        assert_eq!(out.len(), 2);
+        StringOrRegex::collect_from_json(&json!("c"), &mut out);
+        assert_eq!(out.len(), 3);
+        StringOrRegex::collect_from_json(&json!(5), &mut out);
+        assert_eq!(out.len(), 3);
+        assert!(out[0].is_match("a"));
+        assert!(out[1].is_match("B"));
+        assert!(!out[2].is_match("C"));
     }
 }

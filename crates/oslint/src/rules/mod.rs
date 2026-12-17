@@ -3,167 +3,85 @@
 //! Each rule type documents its settings and examples. Search for the rule's
 //! kebab-case configuration key to go directly to its type. A rule is only active
 //! when selected by the configuration or a preset.
-mod meta;
-mod registry;
-mod rule;
 
-pub use meta::{RuleCategory, RuleFixMeta, RuleMeta};
-pub use registry::{build_rules, is_known_rule};
+use std::sync::Arc;
+
+mod executable;
+mod rule;
+mod rule_set;
+mod setting;
+#[cfg(test)]
+pub(crate) mod tester;
+mod validate;
+
+pub use executable::{CssRuleRunner, ExecutableRule};
+// `RuleMeta`, `RuleCategory` and `RuleFixMeta` are referenced by the rule macros.
 pub use rule::{
-    ConfiguredRule, CssRule, Rule, RuleEnum, RuleRunFunctionsImplemented, RuleRunner,
-    StaticConfiguredRule,
+    CssRule, RuleCategory, RuleEnum, RuleFixMeta, RuleMeta, RuleRunFunctionsImplemented, RuleRunner,
+};
+pub use setting::{
+    CommonOptions, RuleCustomMessage, RuleSetting, RuleSettings, parse_rule_setting,
 };
 
-pub mod alpha_value_notation;
-pub mod annotation_no_unknown;
-pub mod at_charset_rule_no_invalid;
-pub mod at_rule_allowed_list;
-pub mod at_rule_descriptor_no_unknown;
-pub mod at_rule_descriptor_value_no_unknown;
-pub mod at_rule_disallowed_list;
-pub mod at_rule_empty_line_before;
-pub mod at_rule_no_deprecated;
-pub mod at_rule_no_unknown;
-pub mod at_rule_no_vendor_prefix;
-pub mod at_rule_prelude_no_invalid;
-pub mod at_rule_property_required_list;
-pub mod block_no_empty;
-pub mod block_no_redundant_nested_style_rules;
-pub mod color_function_alias_notation;
-pub mod color_function_notation;
-pub mod color_hex_alpha;
-pub mod color_hex_length;
-pub mod color_named;
-pub mod color_no_hex;
-pub mod color_no_invalid_hex;
-pub mod comment_empty_line_before;
-pub mod comment_no_empty;
-pub mod comment_pattern;
-pub mod comment_whitespace_inside;
-pub mod comment_word_disallowed_list;
-pub mod container_name_pattern;
-pub mod custom_media_pattern;
-pub mod custom_property_empty_line_before;
-pub mod custom_property_no_missing_var_function;
-pub mod custom_property_pattern;
-pub mod declaration_block_no_duplicate_custom_properties;
-pub mod declaration_block_no_duplicate_properties;
-pub mod declaration_block_no_redundant_longhand_properties;
-pub mod declaration_block_no_shorthand_property_overrides;
-pub mod declaration_empty_line_before;
-pub mod declaration_no_important;
-pub mod declaration_property_custom_property_allowed_list;
-pub mod declaration_property_max_values;
-pub mod declaration_property_unit_allowed_list;
-pub mod declaration_property_unit_disallowed_list;
-pub mod declaration_property_value_allowed_list;
-pub mod declaration_property_value_disallowed_list;
-pub mod declaration_property_value_keyword_no_deprecated;
-pub mod declaration_property_value_no_unknown;
-pub mod display_notation;
-pub mod font_family_name_quotes;
-pub mod font_family_no_duplicate_names;
-pub mod font_family_no_missing_generic_family_keyword;
-pub mod font_weight_notation;
-pub mod function_allowed_list;
-pub mod function_calc_no_unspaced_operator;
-pub mod function_disallowed_list;
-pub mod function_linear_gradient_no_nonstandard_direction;
-pub mod function_name_case;
-pub mod function_no_unknown;
-pub mod function_url_no_scheme_relative;
-pub mod function_url_quotes;
-pub mod function_url_scheme_allowed_list;
-pub mod function_url_scheme_disallowed_list;
-pub mod hue_degree_notation;
-pub mod import_notation;
-pub mod keyframe_block_no_duplicate_selectors;
-pub mod keyframe_declaration_no_important;
-pub mod keyframe_selector_notation;
-pub mod keyframes_name_pattern;
-pub mod layer_name_pattern;
-pub mod length_zero_no_unit;
-pub mod lightness_notation;
-pub mod max_nesting_depth;
-pub mod media_feature_name_allowed_list;
-pub mod media_feature_name_disallowed_list;
-pub mod media_feature_name_no_unknown;
-pub mod media_feature_name_no_vendor_prefix;
-pub mod media_feature_name_unit_allowed_list;
-pub mod media_feature_name_value_allowed_list;
-pub mod media_feature_name_value_no_unknown;
-pub mod media_feature_range_notation;
-pub mod media_query_no_invalid;
-pub mod media_type_no_deprecated;
-pub mod named_grid_areas_no_invalid;
-pub mod nesting_selector_no_missing_scoping_root;
-pub mod no_descending_specificity;
-pub mod no_duplicate_at_import_rules;
-pub mod no_duplicate_selectors;
-pub mod no_empty_source;
-pub mod no_invalid_double_slash_comments;
-pub mod no_invalid_position_at_import_rule;
-pub mod no_invalid_position_declaration;
-pub mod no_irregular_whitespace;
-pub mod no_unknown_animations;
-pub mod no_unknown_custom_media;
-pub mod no_unknown_custom_properties;
-pub mod number_max_precision;
-pub mod property_allowed_list;
-pub mod property_disallowed_list;
-pub mod property_layout_mappings;
-pub mod property_no_deprecated;
-pub mod property_no_unknown;
-pub mod property_no_vendor_prefix;
-pub mod relative_selector_nesting_notation;
-pub mod rule_empty_line_before;
-pub mod rule_nesting_at_rule_required_list;
-pub mod rule_selector_property_disallowed_list;
-pub mod selector_anb_no_unmatchable;
-pub mod selector_attribute_name_disallowed_list;
-pub mod selector_attribute_operator_allowed_list;
-pub mod selector_attribute_operator_disallowed_list;
-pub mod selector_attribute_quotes;
-pub mod selector_class_pattern;
-pub mod selector_combinator_allowed_list;
-pub mod selector_combinator_disallowed_list;
-pub mod selector_disallowed_list;
-pub mod selector_id_pattern;
-pub mod selector_max_attribute;
-pub mod selector_max_class;
-pub mod selector_max_combinators;
-pub mod selector_max_compound_selectors;
-pub mod selector_max_id;
-pub mod selector_max_pseudo_class;
-pub mod selector_max_specificity;
-pub mod selector_max_type;
-pub mod selector_max_universal;
-pub mod selector_nested_pattern;
-pub mod selector_no_deprecated;
-pub mod selector_no_invalid;
-pub mod selector_no_qualifying_type;
-pub mod selector_no_unmatchable;
-pub mod selector_no_vendor_prefix;
-pub mod selector_not_notation;
-pub mod selector_pseudo_class_allowed_list;
-pub mod selector_pseudo_class_disallowed_list;
-pub mod selector_pseudo_class_no_unknown;
-pub mod selector_pseudo_element_allowed_list;
-pub mod selector_pseudo_element_colon_notation;
-pub mod selector_pseudo_element_disallowed_list;
-pub mod selector_pseudo_element_no_unknown;
-pub mod selector_type_case;
-pub mod selector_type_no_unknown;
-pub mod shorthand_property_no_redundant_values;
-pub mod string_no_newline;
-pub mod syntax_string_no_invalid;
-pub mod time_min_milliseconds;
-pub mod unit_allowed_list;
-pub mod unit_disallowed_list;
-pub mod unit_layout_mappings;
-pub mod unit_no_unknown;
-pub mod value_keyword_case;
-pub mod value_keyword_layout_mappings;
-pub mod value_no_invalid;
-pub mod value_no_vendor_prefix;
-pub mod value_type_custom_property_required_list;
+pub(crate) use rule_set::RuleSet;
+pub(crate) use setting::parse_severity;
+pub(crate) use validate::validate_setting;
+
+use rule_set::ActiveRule;
+
+pub mod less;
+pub use less::*;
+pub mod order;
+pub use order::*;
+pub mod scss;
+pub use scss::*;
+pub mod standard;
+pub use standard::*;
+
+/// Builds the active rules for a configuration, in deterministic name order.
+///
+/// A rule whose options disable it (or are invalid) is dropped.
+pub(crate) fn build_rule_set(settings: &RuleSettings) -> RuleSet {
+    let mut active = Vec::new();
+    for (name, setting) in settings {
+        if !RuleEnum::is_registered(name) {
+            continue;
+        }
+        let secondary = setting.secondary.clone().map(serde_json::Value::Object);
+        if let Some(rule) =
+            RuleEnum::from_rule_name(name, Some(&setting.primary), secondary.as_ref())
+        {
+            active.push(ActiveRule::new(
+                rule,
+                setting.severity.unwrap_or_default(),
+                custom_message(setting),
+            ));
+        }
+    }
+    RuleSet::new(active)
+}
+
+/// The single-string `message` option. Keyed messages are not applied yet.
+fn custom_message(setting: &RuleSetting) -> Option<Arc<str>> {
+    match &setting.meta.message {
+        Some(RuleCustomMessage::Single(message)) => Some(Arc::clone(message)),
+        _ => None,
+    }
+}
+
+/// Whether `name` is a rule this build knows.
+pub(crate) fn is_known_rule(name: &str) -> bool {
+    RuleEnum::is_registered(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_rules_are_found_by_name() {
+        assert!(is_known_rule("block-no-empty"));
+        assert!(is_known_rule("comment-no-empty"));
+        assert!(!is_known_rule("block-no-emptyy"));
+    }
+}

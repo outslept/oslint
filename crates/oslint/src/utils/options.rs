@@ -3,20 +3,31 @@
 //! [`PatternMatcher`] treats bare patterns as regular expressions; [`OptionMatcher`]
 //! treats bare strings as literals. The JSON accessors do not coerce value types.
 
+use oxc_css_parser::{Span, ast::Declaration};
 use regex::Regex;
 use serde_json::{Map, Value};
 
 /// Default kebab-case regular expression used by `*-pattern` rules in Stylelint.
 pub const DEFAULT_KEBAB_PATTERN: &str = "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$";
 
+/// Flags a `/regex/flags` literal may carry. `u` is Rust's default, and `g`
+/// and `y` do not affect a match test.
+const ACCEPTED_FLAGS: &str = "imsuyg";
+
+/// The accepted flags that change matching; they become inline `(?ims)` flags.
+const MATCHING_FLAGS: &str = "ims";
+
 /// Returns `true` if `s` is a valid `kebab-case` identifier (`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`).
+#[must_use]
 pub fn is_kebab_case(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() || !bytes[0].is_ascii_lowercase() {
+    let Some((&first, rest)) = s.as_bytes().split_first() else {
+        return false;
+    };
+    if !first.is_ascii_lowercase() {
         return false;
     }
     let mut prev_hyphen = false;
-    for &b in &bytes[1..] {
+    for &b in rest {
         if b == b'-' {
             if prev_hyphen {
                 return false;
@@ -61,6 +72,7 @@ impl PatternMatcher {
     /// With `None` or if both compilations fail, matching uses
     /// [`DEFAULT_KEBAB_PATTERN`]. If supplied, the original string remains in
     /// [`Self::raw_pattern`] even on fallback. A bare `foo` matches `afoob`.
+    #[must_use]
     pub fn new<S: AsRef<str>>(primary_str: Option<S>) -> Self {
         let Some(s_ref) = primary_str else {
             return Self::default();
@@ -83,6 +95,7 @@ impl PatternMatcher {
 
     /// Returns `true` if `s` matches the configured pattern.
     #[inline]
+    #[must_use]
     pub fn is_match(&self, s: &str) -> bool {
         match &self.kind {
             PatternKind::DefaultKebab => is_kebab_case(s),
@@ -108,6 +121,7 @@ impl OptionMatcher {
     /// Flags `i`, `m`, and `s` affect matching. `u`, `g`, and `y` are accepted
     /// but do not change matching. For example, `/a/x` matches the literal
     /// string `/a/x`, not `a`.
+    #[must_use]
     pub fn parse(raw: &str) -> Self {
         if let Some(re) = parse_slash_regex(raw) {
             Self::Regex(re)
@@ -118,136 +132,88 @@ impl OptionMatcher {
 
     /// Returns `true` if `s` matches this entry (case-sensitive for exact strings).
     #[inline]
+    #[must_use]
     pub fn is_match(&self, s: &str) -> bool {
         match self {
             Self::Exact(ex) => ex == s,
             Self::Regex(re) => re.is_match(s),
         }
     }
+}
 
-    /// Returns `true` if `s` matches this entry, using ASCII case-insensitive comparison
-    /// for [`OptionMatcher::Exact`] entries.
-    #[inline]
-    pub fn is_match_ignore_ascii_case(&self, s: &str) -> bool {
-        match self {
-            Self::Exact(ex) => ex.eq_ignore_ascii_case(s),
-            Self::Regex(re) => re.is_match(s),
-        }
-    }
+/// The strings held by a JSON value: the value itself if it is a string, the
+/// string elements if it is an array (nested arrays are ignored), nothing otherwise.
+fn strings(value: &Value) -> impl Iterator<Item = &str> {
+    let (single, many) = match value {
+        Value::String(s) => (Some(s.as_str()), None),
+        Value::Array(items) => (None, Some(items)),
+        _ => (None, None),
+    };
+    single
+        .into_iter()
+        .chain(many.into_iter().flatten().filter_map(Value::as_str))
+}
+
+/// Looks up `key` in an optional secondary options object.
+fn secondary_value<'a>(secondary: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a Value> {
+    secondary.and_then(|m| m.get(key))
 }
 
 /// Extracts a list of [`OptionMatcher`]s from `secondary[key]`, supporting both
 /// a single string value and an array of strings.
+#[must_use]
 pub fn parse_option_matchers(
     secondary: Option<&Map<String, Value>>,
     key: &str,
 ) -> Vec<OptionMatcher> {
-    let Some(val) = secondary.and_then(|m| m.get(key)) else {
-        return Vec::new();
-    };
-    parse_primary_option_matchers(val)
+    secondary_value(secondary, key).map_or_else(Vec::new, parse_primary_option_matchers)
 }
 
 /// Parses a primary or secondary [`Value`] (either a single string or an array of strings)
 /// into a vector of [`OptionMatcher`]s. Non-string array elements are ignored;
 /// other value types return an empty vector.
+#[must_use]
 pub fn parse_primary_option_matchers(val: &Value) -> Vec<OptionMatcher> {
-    match val {
-        Value::String(s) => vec![OptionMatcher::parse(s)],
-        Value::Array(arr) => arr
-            .iter()
-            .filter_map(|v| v.as_str())
-            .map(OptionMatcher::parse)
-            .collect(),
-        _ => Vec::new(),
-    }
+    strings(val).map(OptionMatcher::parse).collect()
 }
 
 /// Returns `true` if `input` matches any entry in `matchers` (case-sensitive for literal strings).
 #[inline]
+#[must_use]
 pub fn options_matches(matchers: &[OptionMatcher], input: &str) -> bool {
     matchers.iter().any(|m| m.is_match(input))
 }
 
-/// Returns `true` if `input` matches any entry in `matchers` (ASCII case-insensitive
-/// for literal strings).
-#[inline]
-pub fn options_matches_ignore_case(matchers: &[OptionMatcher], input: &str) -> bool {
-    matchers.iter().any(|m| m.is_match_ignore_ascii_case(input))
-}
-
-/// Checks whether a key-value pair `(input_name, input_value)` matches an object map under
-/// `secondary[property_name]`.
-///
-/// Returns `true` if an entry's key matches `input_name` and any matcher in
-/// its string or string-array value matches `input_value`. Literal comparisons
-/// are case-sensitive. A missing or non-object option returns `false`.
-pub fn options_matches_entry(
-    secondary: Option<&Map<String, Value>>,
-    property_name: &str,
-    input_name: &str,
-    input_value: &str,
-) -> bool {
-    let Some(map) = secondary
-        .and_then(|m| m.get(property_name))
-        .and_then(|v| v.as_object())
-    else {
-        return false;
-    };
-    for (k, v) in map {
-        let key_matcher = OptionMatcher::parse(k);
-        if key_matcher.is_match(input_name) {
-            let val_matchers = parse_primary_option_matchers(v);
-            if val_matchers.iter().any(|m| m.is_match(input_value)) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 /// Returns `true` if `secondary[list_key]` contains the string `flag` (either as a
 /// scalar string or as an element of an array).
+#[must_use]
 pub fn secondary_has_flag(
     secondary: Option<&Map<String, Value>>,
     list_key: &str,
     flag: &str,
 ) -> bool {
-    let Some(val) = secondary.and_then(|m| m.get(list_key)) else {
-        return false;
-    };
-    match val {
-        Value::String(s) => s == flag,
-        Value::Array(arr) => arr.iter().any(|v| v.as_str() == Some(flag)),
-        _ => false,
-    }
+    secondary_value(secondary, list_key).is_some_and(|val| strings(val).any(|s| s == flag))
 }
 
 /// Extracts all string elements from `secondary[key]` (supporting scalar string or array).
+#[must_use]
 pub fn secondary_str_list(secondary: Option<&Map<String, Value>>, key: &str) -> Vec<String> {
-    let Some(val) = secondary.and_then(|m| m.get(key)) else {
-        return Vec::new();
-    };
-    match val {
-        Value::String(s) => vec![s.clone()],
-        Value::Array(arr) => arr
-            .iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect(),
-        _ => Vec::new(),
-    }
+    secondary_value(secondary, key)
+        .map_or_else(Vec::new, |val| strings(val).map(String::from).collect())
 }
 
 /// Extracts a boolean option from `secondary[key]`.
 #[inline]
+#[must_use]
 pub fn secondary_bool(secondary: Option<&Map<String, Value>>, key: &str) -> Option<bool> {
-    secondary.and_then(|m| m.get(key)).and_then(|v| v.as_bool())
+    secondary_value(secondary, key).and_then(Value::as_bool)
 }
 
 /// Extracts a string slice option from `secondary[key]`.
 #[inline]
+#[must_use]
 pub fn secondary_str<'a>(secondary: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a str> {
-    secondary.and_then(|m| m.get(key)).and_then(|v| v.as_str())
+    secondary_value(secondary, key).and_then(Value::as_str)
 }
 
 /// Returns the first string in `comparison` that occurs literally in `input`,
@@ -256,26 +222,14 @@ pub fn secondary_str<'a>(secondary: Option<&'a Map<String, Value>>, key: &str) -
 ///
 /// Returns `None` if nothing matches. Empty strings and strings that start and
 /// end with `/` are skipped, but `/bar/i` is tested as literal text.
+#[must_use]
 pub fn contains_string<'a>(input: &str, comparison: &'a Value) -> Option<&'a str> {
     match comparison {
-        Value::String(s) => {
-            if !s.is_empty()
-                && !(s.starts_with('/') && s.ends_with('/'))
-                && input.contains(s.as_str())
-            {
-                Some(s.as_str())
-            } else {
-                None
-            }
-        }
-        Value::Array(arr) => {
-            for item in arr {
-                if let Some(matched) = contains_string(input, item) {
-                    return Some(matched);
-                }
-            }
-            None
-        }
+        Value::String(s) => (!s.is_empty()
+            && !(s.starts_with('/') && s.ends_with('/'))
+            && input.contains(s.as_str()))
+        .then_some(s.as_str()),
+        Value::Array(items) => items.iter().find_map(|item| contains_string(input, item)),
         _ => None,
     }
 }
@@ -285,78 +239,51 @@ pub fn contains_string<'a>(input: &str, comparison: &'a Value) -> Option<&'a str
 /// Uses the primary option if it is an object, even if empty; otherwise uses
 /// `secondary`. Each value may be a string or an array of strings. Ignores
 /// non-string values and omits entries with no strings. Does not deduplicate.
+#[must_use]
 pub fn parse_string_set_map(
     primary: &Value,
     secondary: Option<&Map<String, Value>>,
 ) -> Vec<(String, Vec<String>)> {
-    let mut out = Vec::new();
-    let obj_opt = primary.as_object().or(secondary);
-    let Some(obj) = obj_opt else {
-        return out;
+    let Some(obj) = primary.as_object().or(secondary) else {
+        return Vec::new();
     };
-    for (k, v) in obj {
-        let mut set = Vec::new();
-        match v {
-            Value::String(s) => set.push(s.to_ascii_lowercase()),
-            Value::Array(arr) => {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        set.push(s.to_ascii_lowercase());
-                    }
-                }
-            }
-            _ => {}
-        }
-        if !set.is_empty() {
-            out.push((k.to_ascii_lowercase(), set));
-        }
-    }
-    out
+    obj.iter()
+        .filter_map(|(key, value)| {
+            let set: Vec<String> = strings(value).map(str::to_ascii_lowercase).collect();
+            (!set.is_empty()).then(|| (key.to_ascii_lowercase(), set))
+        })
+        .collect()
 }
 
+/// Compiles a `/pattern/flags` literal. Returns `None` if `raw` is not a slash
+/// literal, carries a flag outside [`ACCEPTED_FLAGS`], or does not compile.
 fn parse_slash_regex(raw: &str) -> Option<Regex> {
-    if raw.starts_with('/')
-        && raw.len() >= 2
-        && let Some(last_slash) = raw.rfind('/')
-        && last_slash > 0
-    {
-        let pattern = &raw[1..last_slash];
-        let flags = &raw[last_slash + 1..];
-        // `u` is Rust's default and `g`/`y` do not affect a match test.
-        if !flags.chars().all(|f| "imsuyg".contains(f)) {
-            return None;
-        }
-        let inline: String = flags.chars().filter(|f| "ims".contains(*f)).collect();
-        let final_pat = if inline.is_empty() {
-            pattern.to_string()
-        } else {
-            format!("(?{inline}){pattern}")
-        };
-        return Regex::new(&final_pat).ok();
+    let rest = raw.strip_prefix('/')?;
+    let last_slash = rest.rfind('/')?;
+    let pattern = &rest[..last_slash];
+    let flags = &rest[last_slash + 1..];
+    if !flags.chars().all(|f| ACCEPTED_FLAGS.contains(f)) {
+        return None;
     }
-    None
+    let inline: String = flags
+        .chars()
+        .filter(|f| MATCHING_FLAGS.contains(*f))
+        .collect();
+    let full_pattern = if inline.is_empty() {
+        pattern.to_string()
+    } else {
+        format!("(?{inline}){pattern}")
+    };
+    Regex::new(&full_pattern).ok()
 }
 
 fn compile_js_regex_or_plain(raw: &str) -> Option<Regex> {
-    if let Some(re) = parse_slash_regex(raw) {
-        return Some(re);
-    }
-    Regex::new(raw).ok()
+    parse_slash_regex(raw).or_else(|| Regex::new(raw).ok())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn slash_regex_accepts_js_flags() {
-        assert!(OptionMatcher::parse("/^ignore/u").is_match("ignore-at-start"));
-        assert!(OptionMatcher::parse("/^IGN/iu").is_match("ignore"));
-        assert!(matches!(
-            OptionMatcher::parse("/a/x"),
-            OptionMatcher::Exact(_)
-        ));
-    }
     use serde_json::json;
 
     fn obj(v: Value) -> Map<String, Value> {
@@ -370,6 +297,16 @@ mod tests {
     fn msr(inputs: &[&str], comparison: Value) -> bool {
         let matchers = parse_primary_option_matchers(&comparison);
         inputs.iter().any(|i| options_matches(&matchers, i))
+    }
+
+    #[test]
+    fn slash_regex_accepts_js_flags() {
+        assert!(OptionMatcher::parse("/^ignore/u").is_match("ignore-at-start"));
+        assert!(OptionMatcher::parse("/^IGN/iu").is_match("ignore"));
+        assert!(matches!(
+            OptionMatcher::parse("/a/x"),
+            OptionMatcher::Exact(_)
+        ));
     }
 
     #[test]
@@ -484,14 +421,16 @@ mod tests {
         assert!(options_matches(&foo_end, "bar .foo"));
         assert!(!options_matches(&foo_end, "bar .foo bar"));
         assert!(!options_matches(&foo_end, "foo"));
+
         let both = [re(".foo$"), re("^bar")];
         assert!([".foo", "ebarz"].iter().any(|i| options_matches(&both, i)));
+
         assert!(!options_matches(&[re("FOO")], "foobar"));
         assert!(options_matches(&[re("FOO")], "FOOBAR"));
     }
 
     #[test]
-    fn option_matcher_parse_and_case() {
+    fn option_matcher_parse_and_match() {
         assert!(matches!(OptionMatcher::parse("foo"), OptionMatcher::Exact(s) if s == "foo"));
         assert!(matches!(OptionMatcher::parse("/"), OptionMatcher::Exact(_)));
         assert!(matches!(
@@ -515,26 +454,25 @@ mod tests {
 
         let exact = OptionMatcher::parse("Foo");
         assert!(exact.is_match("Foo") && !exact.is_match("foo"));
-        assert!(exact.is_match_ignore_ascii_case("foo") && exact.is_match_ignore_ascii_case("FOO"));
-        assert!(!exact.is_match_ignore_ascii_case("fooo"));
-
-        let regex = OptionMatcher::parse("/^Foo/");
-        assert!(regex.is_match_ignore_ascii_case("Foobar"));
-        assert!(!regex.is_match_ignore_ascii_case("foobar"));
 
         let matchers = parse_primary_option_matchers(&json!(["Foo", "/^bar/"]));
-        assert!(options_matches_ignore_case(&matchers, "FOO"));
-        assert!(options_matches_ignore_case(&matchers, "barx"));
-        assert!(!options_matches_ignore_case(&matchers, "BARX"));
+        assert!(options_matches(&matchers, "Foo"));
+        assert!(options_matches(&matchers, "barx"));
         assert!(!options_matches(&matchers, "FOO"));
-        assert!(!options_matches_ignore_case(&[], "foo"));
+        assert!(!options_matches(&matchers, "BARX"));
+        assert!(!options_matches(&[], "foo"));
     }
 
     #[test]
     fn option_matcher_only_accepts_supported_regex_flags() {
+        // An unsupported flag keeps the whole input as a literal string.
         assert!(OptionMatcher::parse("/a/b").is_match("/a/b"));
         assert!(!OptionMatcher::parse("/a/b").is_match("a"));
-        assert!(OptionMatcher::parse("/a/g").is_match("/a/g"));
+        // `g` is accepted and ignored, so the input is a regex, not a literal.
+        let global = OptionMatcher::parse("/a/g");
+        assert!(matches!(global, OptionMatcher::Regex(_)));
+        assert!(global.is_match("a"));
+        assert!(!global.is_match("b"));
     }
 
     #[test]
@@ -545,6 +483,7 @@ mod tests {
             2
         );
         assert!(parse_primary_option_matchers(&json!([])).is_empty());
+        assert!(parse_primary_option_matchers(&json!([["a"]])).is_empty());
         assert!(parse_primary_option_matchers(&json!(true)).is_empty());
         assert!(parse_primary_option_matchers(&json!(1)).is_empty());
         assert!(parse_primary_option_matchers(&json!({"a": "b"})).is_empty());
@@ -570,7 +509,6 @@ mod tests {
         assert!(!opts_match(json!({"foo": "baz"}), "foo", "bar"));
         assert!(opts_match(json!({"foo": ["baz", "bar"]}), "foo", "bar"));
         assert!(!opts_match(json!({"foo": ["baz", "qux"]}), "foo", "bar"));
-
         assert!(opts_match(json!({"foo": "/\\.bar/"}), "foo", ".bar"));
         assert!(!opts_match(json!({"foo": "/\\.baz$/"}), "foo", ".bar"));
         assert!(!opts_match(json!({"foo": "/[a-z]+/"}), "foo", "BAR"));
@@ -592,54 +530,8 @@ mod tests {
             "foo",
             ".baz"
         ));
-
         assert!(!opts_match(json!({}), "foo", "bar"));
         assert!(!opts_match(json!({"foo": []}), "foo", "bar"));
-    }
-
-    #[test]
-    fn options_matches_entry_upstream() {
-        let ome =
-            |o: Value, p: &str, n: &str, v: &str| options_matches_entry(o.as_object(), p, n, v);
-        assert!(ome(json!({"foo": {"bar": "baz"}}), "foo", "bar", "baz"));
-        assert!(!ome(json!({"foo": {"bar": "baz"}}), "foo", "bar", "qux"));
-        assert!(ome(
-            json!({"foo": {"bar": ["baz", "qux"]}}),
-            "foo",
-            "bar",
-            "qux"
-        ));
-        assert!(!ome(
-            json!({"foo": {"bar": ["baz", "qux"]}}),
-            "foo",
-            "bar",
-            "nope"
-        ));
-        assert!(ome(json!({"foo": {"/^ba/": "baz"}}), "foo", "bar", "baz"));
-        assert!(ome(json!({"foo": {"bar": "/^ba/"}}), "foo", "bar", "baz"));
-        assert!(!ome(
-            json!({"foo": {"/^ba/": "/^qux/"}}),
-            "foo",
-            "bar",
-            "baz"
-        ));
-        let options = json!({"foo": {"/^ba/": "baz", "bar": "qux"}});
-        assert!(ome(options.clone(), "foo", "bar", "baz"));
-        assert!(ome(options, "foo", "bar", "qux"));
-        assert!(!ome(json!({}), "foo", "bar", "baz"));
-        assert!(!options_matches_entry(None, "foo", "bar", "baz"));
-    }
-
-    #[test]
-    fn options_matches_entry_extra() {
-        let sec = obj(json!({"foo": {"bar": "baz"}, "str": "bar", "arr": ["bar"]}));
-        assert!(!options_matches_entry(Some(&sec), "str", "bar", "baz"));
-        assert!(!options_matches_entry(Some(&sec), "arr", "bar", "baz"));
-        assert!(!options_matches_entry(Some(&sec), "foo", "BAR", "baz"));
-        assert!(!options_matches_entry(Some(&sec), "foo", "bar", "BAZ"));
-        let sec = obj(json!({"foo": {"/^BA/i": "/Z$/i", "x": 1}}));
-        assert!(options_matches_entry(Some(&sec), "foo", "bar", "baz"));
-        assert!(!options_matches_entry(Some(&sec), "foo", "x", "1"));
     }
 
     #[test]
@@ -709,7 +601,6 @@ mod tests {
         assert_eq!(contains_string("/bar/ something", &json!("/bar/")), None);
         assert_eq!(contains_string("bar", &json!("")), None);
         assert_eq!(contains_string("bar", &Value::Null), None);
-
         assert_eq!(contains_string("bar", &json!(["foo", "bar"])), Some("bar"));
         assert_eq!(
             contains_string("foo baz something", &json!(["bar", "baz"])),
@@ -767,6 +658,7 @@ mod tests {
                 ("page".to_string(), vec!["margin".to_string()]),
             ]
         );
+
         let sec = obj(json!({"Property": ["Syntax"]}));
         assert_eq!(
             parse_string_set_map(&json!(true), Some(&sec)),
@@ -783,5 +675,181 @@ mod tests {
         assert!(parse_string_set_map(&json!({}), Some(&sec)).is_empty());
         assert!(parse_string_set_map(&json!(null), None).is_empty());
         assert!(parse_string_set_map(&json!(["a"]), None).is_empty());
+    }
+}
+
+/// Extracts a list of strings from a primary JSON string or array of strings option.
+#[must_use]
+pub fn parse_primary_strings(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Extracts a list of lowercase strings from a JSON string or array of strings.
+#[must_use]
+pub fn parse_primary_strings_lower(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::String(s) => vec![s.to_ascii_lowercase()],
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_ascii_lowercase))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Parses a secondary option object mapping lowercase unit names to [`crate::utils::OptionMatcher`] lists.
+#[must_use]
+pub fn parse_unit_ignore_map(
+    secondary: Option<&serde_json::Map<String, serde_json::Value>>,
+    key: &str,
+) -> Vec<(String, Vec<crate::utils::OptionMatcher>)> {
+    let Some(obj) = secondary
+        .and_then(|m| m.get(key))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(obj.len());
+    for (unit, val) in obj {
+        let mut matchers = Vec::new();
+        match val {
+            serde_json::Value::String(s) => {
+                matchers.push(crate::utils::OptionMatcher::parse(s));
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    if let Some(s) = item.as_str() {
+                        matchers.push(crate::utils::OptionMatcher::parse(s));
+                    }
+                }
+            }
+            _ => {}
+        }
+        out.push((unit.to_ascii_lowercase(), matchers));
+    }
+    out
+}
+
+/// Returns `true` if `target` matches any pattern configured for `unit` (case-insensitively) in `map`.
+#[must_use]
+pub fn unit_ignore_map_matches(
+    map: &[(String, Vec<crate::utils::OptionMatcher>)],
+    unit: &str,
+    target: &str,
+) -> bool {
+    map.iter()
+        .filter(|(u, _)| u.eq_ignore_ascii_case(unit))
+        .any(|(_, ms)| crate::utils::options_matches(ms, target))
+}
+
+/// Parses a primary option object mapping property patterns to lowercase unit lists.
+#[must_use]
+pub fn parse_property_unit_entries(
+    primary: &serde_json::Value,
+) -> Option<Vec<(crate::utils::OptionMatcher, Vec<String>)>> {
+    let object = primary.as_object()?;
+    let mut entries = Vec::with_capacity(object.len());
+    for (key, value) in object {
+        let mut units = Vec::new();
+        match value {
+            serde_json::Value::String(s) => units.push(s.to_ascii_lowercase()),
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    let s = item.as_str()?;
+                    units.push(s.to_ascii_lowercase());
+                }
+            }
+            _ => return None,
+        }
+        entries.push((crate::utils::OptionMatcher::parse(key), units));
+    }
+    Some(entries)
+}
+
+/// Parses a primary option object mapping property names or `/regex/` patterns
+/// to one or more `OptionMatcher` values (`String` or `Array` of `String`s).
+#[must_use]
+pub fn parse_property_matcher_entries(
+    primary: &serde_json::Value,
+) -> Option<
+    Vec<(
+        crate::utils::OptionMatcher,
+        Vec<crate::utils::OptionMatcher>,
+    )>,
+> {
+    let object = primary.as_object()?;
+    let mut entries = Vec::with_capacity(object.len());
+    for (key, value) in object {
+        let mut matchers = Vec::new();
+        match value {
+            serde_json::Value::String(s) => matchers.push(crate::utils::OptionMatcher::parse(s)),
+            serde_json::Value::Array(items) => {
+                matchers.reserve(items.len());
+                for item in items {
+                    let s = item.as_str()?;
+                    matchers.push(crate::utils::OptionMatcher::parse(s));
+                }
+            }
+            _ => return None,
+        }
+        entries.push((crate::utils::OptionMatcher::parse(key), matchers));
+    }
+    Some(entries)
+}
+
+/// Evaluates a declaration's property and value against configured
+/// `(property_matcher, value_matchers)` entries.
+///
+/// When `is_allowed_list` is `true`, returns `Some((prop, value, value_span))`
+/// if at least one property entry matches `prop` and none of the matching
+/// entries' value matchers match `value`.
+/// When `is_allowed_list` is `false`, returns `Some((prop, value, value_span))`
+/// if any matching property entry has a value matcher that matches `value`.
+#[must_use]
+pub fn check_declaration_property_value<'a>(
+    source: &'a str,
+    decl: &'a Declaration<'a>,
+    entries: &[(
+        crate::utils::OptionMatcher,
+        Vec<crate::utils::OptionMatcher>,
+    )],
+    is_allowed_list: bool,
+) -> Option<(&'a str, &'a str, Span)> {
+    let prop = crate::utils::ident_name(&decl.name)?;
+    let mut cached_value = None;
+    let mut matched_prop = false;
+    for (key, values) in entries {
+        if !key.is_match(prop) {
+            continue;
+        }
+        matched_prop = true;
+        let (value_span, value) = match cached_value {
+            Some(pair) => pair,
+            None => {
+                let span = crate::utils::decl_value_span(source, decl)?;
+                let pair = (span, &source[span.start as usize..span.end as usize]);
+                cached_value = Some(pair);
+                pair
+            }
+        };
+        if values.iter().any(|matcher| matcher.is_match(value)) {
+            return if is_allowed_list {
+                None
+            } else {
+                Some((prop, value, value_span))
+            };
+        }
+    }
+    if is_allowed_list && matched_prop {
+        cached_value.map(|(value_span, value)| (prop, value, value_span))
+    } else {
+        None
     }
 }

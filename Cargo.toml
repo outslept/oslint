@@ -12,14 +12,18 @@ license = "MIT"
 [workspace.dependencies]
 oslint = { path = "crates/oslint", version = "0.1.0" }
 clap = { version = "4.6.8", features = ["derive"] }
+criterion2 = { version = "3.2.0", default-features = false } # Benchmarking
 globset = "0.4.21"
 ignore = "0.4.34"
 memchr = "2.8.3"
-oxc-css-parser = "0.0.24"
+oxc-css-parser = "0.0.29"
 rayon = "1.12.0"
 regex = "1.13.2"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+# Object keys keep their insertion order and numbers are parsed exactly, as in JavaScript
+# (option objects are printed in error texts).
+serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip"] }
+ureq = { version = "3.3.0", default-features = false } # Benchmark fixture downloads
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -84,3 +88,26 @@ impl_trait_in_params = "allow"
 byte_char_slices = "allow"
 question_mark = "allow"
 multiple_crate_versions = "allow"
+
+# Fast local builds: keep line tables for backtraces, skip dependency debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Optimized release binary. No `panic = "abort"`: the conformance runner
+# catches parser panics with `catch_unwind` and must keep running.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = false
+
+# Release optimizations with symbols for profiling and debugging:
+# `cargo build --profile=release-with-debug`.
+[profile.release-with-debug]
+inherits = "release"
+strip = false
+debug = true

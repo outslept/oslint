@@ -10,9 +10,32 @@
 [default.extend-identifiers]
 Nd = "Nd"
 thr = "thr"
+# Abbreviation for "ancestors" in the AST walker.
+anc = "anc"
 
 # Match Inside a Word - Case Insensitive
+# Malformed CSS tokens and short identifiers used as fixtures by rule tests.
 [default.extend-words]
+abd = "abd"
+ba = "ba"
+blok = "blok"
+emptyy = "emptyy"
+fle = "fle"
+fo = "fo"
+imprtant = "imprtant"
+ine = "ine"
+inlin = "inlin"
+lenght = "lenght"
+mport = "mport"
+namd = "namd"
+ome = "ome"
+ot = "ot"
+sytnax = "sytnax"
+ue = "ue"
+uper = "uper"
+wdth = "wdth"
+widht = "widht"
+witdh = "witdh"
 
 [files]
 # Include .github, .cargo, etc.

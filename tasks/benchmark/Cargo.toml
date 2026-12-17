@@ -1,0 +1,34 @@
+[package]
+name = "oslint-benchmark"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+description = "Criterion benchmarks for oslint"
+readme = "README.md"
+keywords = ["css", "scss", "less", "linter", "benchmark"]
+categories = ["development-tools::testing"]
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+[[bench]]
+name = "linter"
+harness = false
+
+[[bench]]
+name = "fix"
+harness = false
+
+[dependencies]
+criterion2 = { workspace = true }
+oslint = { workspace = true }
+serde_json = { workspace = true }
+ureq = { workspace = true, features = ["rustls"] }

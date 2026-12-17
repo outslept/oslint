@@ -50,6 +50,10 @@ conformance *args:
 conformance-check:
     cargo run --locked --release -p oslint-conformance -- --check
 
+# Run benchmarks (or filter: `just benchmark --bench linter`).
+benchmark *args:
+    cargo bench --locked -p oslint-benchmark {{args}}
+
 # The full CI Rust quality gate, runnable locally.
 check: check-versions fmt-check clippy-strict test conformance-check shear typos
 
@@ -83,6 +87,10 @@ napi: napi-install napi-build napi-test
 example:
     pnpm --dir example install
     pnpm --dir example run lint
+
+# Run the local playground dev server.
+playground:
+    pnpm --dir playground dev
 
 # --- Release hygiene ---------------------------------------------------------
 
