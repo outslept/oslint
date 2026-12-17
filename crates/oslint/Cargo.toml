@@ -6,7 +6,7 @@ rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 description = "CSS, SCSS, Sass, and Less linter with stylelint-compatible rules"
-readme = "../../README.md"
+readme = "README.md"
 keywords = ["css", "scss", "lint", "stylelint", "linter"]
 categories = ["command-line-utilities", "development-tools", "web-programming"]
 

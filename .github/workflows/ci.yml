@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ !inputs.release }}
 
 env:
@@ -31,6 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Cache Cargo registry
+        if: ${{ !inputs.release }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -56,6 +57,8 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-targets --all-features
       - run: cargo test --locked --workspace --doc --all-features
+      - name: Check publishable crate
+        run: cargo package --locked --no-verify -p oslint
       - name: Check docs
         env:
           RUSTDOCFLAGS: -D warnings
@@ -81,6 +84,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Cache Cargo registry
+        if: ${{ !inputs.release }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -104,6 +108,7 @@ jobs:
           node-version: '24.24.0'
           package-manager-cache: false
       - name: Cache Cargo release build
+        if: ${{ !inputs.release }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -141,20 +146,35 @@ jobs:
         shell: bash
     env:
       TARGET: ${{ matrix.target }}
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            run_tests: true
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
+            run_tests: true
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            run_tests: false
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-musl
+            run_tests: false
           - runner: macos-15
             target: aarch64-apple-darwin
+            run_tests: true
           - runner: macos-15-intel
             target: x86_64-apple-darwin
+            run_tests: true
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
+            run_tests: true
+          - runner: windows-2025
+            target: aarch64-pc-windows-msvc
+            run_tests: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -163,7 +183,24 @@ jobs:
         with:
           node-version: '24.24.0'
           package-manager-cache: false
+      - name: Add Rust target
+        shell: bash
+        run: rustup target add "$TARGET"
+      - name: Install musl toolchain
+        if: contains(matrix.target, 'musl')
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+          {
+            if [[ $TARGET == aarch64-* ]]; then
+              echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc"
+            else
+              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc"
+            fi
+          } >> "$GITHUB_ENV"
       - name: Cache Cargo registry
+        if: ${{ !inputs.release }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -172,22 +209,29 @@ jobs:
           key: cargo-registry-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-registry-${{ matrix.target }}-
-      - name: Build and test Node-API
+      - name: Build Node-API
         working-directory: napi
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
-          npm test
+      - name: Test Node-API
+        if: matrix.run_tests
+        working-directory: napi
+        run: npm test
       - name: Run system tests
+        if: matrix.run_tests
         run: node --test "system-tests/**/*.test.*js"
       - name: Build and test CLI
         env:
           RELEASE: ${{ inputs.release }}
+          RUN_TESTS: ${{ matrix.run_tests }}
         run: |
           cargo build --locked --release --bin oslint --target "$TARGET"
           executable=oslint
           if [[ "$RUNNER_OS" == Windows ]]; then executable=oslint.exe; fi
-          "target/$TARGET/release/$executable" --version
+          if [[ $RUN_TESTS == true ]]; then
+            "target/$TARGET/release/$executable" --version
+          fi
           if [[ "$RELEASE" == true ]]; then
             tar -czf "oslint-$TARGET.tar.gz" -C "target/$TARGET/release" "$executable"
           fi

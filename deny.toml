@@ -9,14 +9,17 @@
 # than 0.18 it may ask for `version = 2` under [advisories] and [licenses].
 
 [graph]
-# oslint ships exactly these five targets (see napi/package.json), so a dependency
+# oslint ships exactly these targets (see napi/package.json), so a dependency
 # that is only compiled elsewhere cannot break a release and should not fail CI.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
     "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
 ]
 # Check the graph as it ships, not every optional feature. Run
 # `cargo deny check --all-features` when you want the wider picture.

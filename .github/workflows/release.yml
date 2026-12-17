@@ -2,8 +2,14 @@ name: Release
 
 on:
   push:
+    branches: [dev, main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Build and package without publishing"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -13,19 +19,157 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  changesets:
+    name: Changesets
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # creates the release commit and pull request
+      pull-requests: write # creates or updates the release pull request
+    outputs:
+      has-changesets: ${{ steps.changesets.outputs.has-changesets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Install npm dependencies
+        working-directory: napi
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Create or update release pull request
+        id: changesets
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          cwd: napi
+          version-script: npm run version
+          commit-message: 'ci: release'
+          pr-title: 'ci: release'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  check:
+    name: Check release
+    needs: changesets
+    if: |
+      always() && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && github.ref_type == 'tag') ||
+        (github.event_name == 'push' && github.ref_type == 'branch' && needs.changesets.outputs.has-changesets == 'false')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      run: ${{ steps.release.outputs.run }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Decide version and publish mode
+        id: release
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+
+          version=$(jq -er .version napi/package.json)
+          cargo_version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "oslint") | .version')
+          if [[ $version != "$cargo_version" ]]; then
+            printf '::error::napi/package.json version %s does not match Cargo version %s\n' \
+              "$version" "$cargo_version" >&2
+            exit 1
+          fi
+
+          if [[ $EVENT_NAME == push && $REF_TYPE == tag && $REF_NAME != "v$version" ]]; then
+            printf '::error::Expected release tag v%s, got %s\n' "$version" "$REF_NAME" >&2
+            exit 1
+          fi
+
+          run=true
+          if [[ $EVENT_NAME == push && $REF_TYPE == branch ]]; then
+            previous_version=""
+            if [[ $BEFORE_SHA =~ ^[0-9a-f]{40}$ && $BEFORE_SHA != 0000000000000000000000000000000000000000 ]] &&
+              git cat-file -e "${BEFORE_SHA}^{commit}" 2> /dev/null; then
+              previous_version=$(git show "${BEFORE_SHA}:napi/package.json" 2> /dev/null |
+                jq -r '.version // empty' || true)
+            fi
+            if [[ -n $previous_version && $previous_version == "$version" ]]; then
+              echo "Version $version was not bumped in this push; skipping release."
+              run=false
+            fi
+            if [[ $run == true ]] &&
+              git rev-parse --verify --quiet "refs/tags/v$version" > /dev/null; then
+              echo "Tag v$version already exists; skipping release."
+              run=false
+            fi
+          fi
+
+          dry_run=false
+          if [[ $EVENT_NAME == workflow_dispatch && ${DRY_RUN:-false} == true ]]; then
+            dry_run=true
+          fi
+
+          publish=false
+          if [[ $run == true && $dry_run == false ]]; then
+            publish=true
+          fi
+
+          {
+            echo "version=$version"
+            echo "run=$run"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: Build
+    needs: check
+    if: needs.check.outputs.run == 'true'
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint does not yet accept the $/... form
     with:
       release: true
 
   security:
     name: Security
+    needs: check
+    if: needs.check.outputs.run == 'true'
     uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] actionlint does not yet accept the $/... form
+
+  attest:
+    name: Attest CLI artifacts
+    needs: [check, build]
+    if: needs.check.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # checks out the CLI artifacts for attestation
+      id-token: write # OIDC token for the build provenance attestation
+      attestations: write # stores the build provenance attestation
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: cli-*
+          path: cli
+          merge-multiple: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: cli/oslint-*.tar.gz
 
   pack:
     name: Pack npm packages
-    needs: [build, security]
+    needs: [check, build, security]
+    if: needs.check.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -75,15 +219,18 @@ jobs:
 
   npm:
     name: Publish npm packages
-    needs: pack
-    if: github.event_name == 'push' && github.repository == 'outslept/oslint'
+    needs: [check, pack]
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: npm
     permissions:
-      contents: read
+      contents: read # checks out the npm publication helpers
       id-token: write # npm trusted publishing
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24.24.0'
@@ -95,39 +242,115 @@ jobs:
           path: packages
       - name: Publish bindings then wrapper
         shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
+          set -euo pipefail
           tag=latest
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then tag=next; fi
-          for tarball in packages/bindings/*.tgz packages/*.tgz; do
+          if [[ $VERSION == *-* ]]; then tag=next; fi
+
+          publish_tarball() {
+            local tarball=$1 spec integrity
             if ! npm publish "$tarball" --access public --ignore-scripts --tag "$tag"; then
               spec=$(tar -xOf "$tarball" package/package.json | jq -er '.name + "@" + .version')
               integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
               test "$(npm view "$spec" dist.integrity)" = "$integrity"
             fi
-          done
+          }
+
+          for tarball in packages/bindings/*.tgz; do publish_tarball "$tarball"; done
+          bash .github/scripts/wait-for-npm-packages.sh packages/bindings/*.tgz
+          for tarball in packages/*.tgz; do publish_tarball "$tarball"; done
+
+  crates:
+    name: Publish crate
+    needs: [check, build, security]
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: crates
+    permissions:
+      contents: read # checks out the crate sources
+      id-token: write # crates.io trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
+        id: auth
+      - name: Publish oslint
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            -H 'User-Agent: oslint-release' \
+            "https://crates.io/api/v1/crates/oslint/$VERSION")
+          if [[ $status == 200 ]]; then
+            echo "oslint $VERSION is already published on crates.io; skipping."
+            exit 0
+          fi
+          if [[ $status != 404 ]]; then
+            echo "crates.io API returned HTTP $status for oslint $VERSION" >&2
+            exit 1
+          fi
+          cargo publish --locked -p oslint
 
   github-release:
     name: Publish GitHub release
-    needs: [build, security]
-    if: github.event_name == 'push'
+    needs: [check, attest, npm, crates]
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # create the GitHub release
+      contents: write # creates the release tag and uploads CLI assets
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: cli-*
           path: cli
           merge-multiple: true
+      - name: Generate release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: node .github/scripts/changelog-notes.mjs "$VERSION" "$RUNNER_TEMP/release-notes.md"
       - name: Publish standalone CLI
+        shell: bash
+        working-directory: cli
         env:
           GH_TOKEN: ${{ github.token }}
-        working-directory: cli
-        shell: bash
+          REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          TARGET_SHA: ${{ github.sha }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
+          set -euo pipefail
           sha256sum oslint-*.tar.gz > SHA256SUMS
+          tag="v${VERSION}"
           flags=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            "${flags[@]}" oslint-*.tar.gz SHA256SUMS
+          if [[ $VERSION == *-* ]]; then flags+=(--prerelease); fi
+
+          if gh release view "$tag" --repo "$REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$tag" --repo "$REPOSITORY" --clobber oslint-*.tar.gz SHA256SUMS
+            gh release edit "$tag" --repo "$REPOSITORY" --title "oslint $tag" \
+              --notes-file "$NOTES_FILE" "${flags[@]}"
+          elif [[ $REF_TYPE == tag ]]; then
+            gh release create "$tag" --repo "$REPOSITORY" --title "oslint $tag" \
+              --notes-file "$NOTES_FILE" "${flags[@]}" oslint-*.tar.gz SHA256SUMS
+          else
+            gh release create "$tag" --repo "$REPOSITORY" --title "oslint $tag" \
+              --notes-file "$NOTES_FILE" --target "$TARGET_SHA" "${flags[@]}" \
+              oslint-*.tar.gz SHA256SUMS
+          fi

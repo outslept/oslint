@@ -17,7 +17,13 @@
   "bin": {
     "oslint": "cli.cjs"
   },
-  "files": ["index.js", "index.d.ts", "api.cjs", "api.d.ts", "cli.cjs"],
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "api.cjs",
+    "api.d.ts",
+    "cli.cjs"
+  ],
   "engines": {
     "node": ">=22.14.0"
   },
@@ -27,19 +33,26 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test.mjs"
+    "changeset": "changeset",
+    "test": "node --test test.mjs",
+    "version": "changeset version && node ../.github/scripts/sync-cargo-version.mjs"
   },
   "napi": {
     "binaryName": "oslint",
     "targets": [
       "aarch64-apple-darwin",
+      "aarch64-pc-windows-msvc",
       "aarch64-unknown-linux-gnu",
+      "aarch64-unknown-linux-musl",
       "x86_64-apple-darwin",
       "x86_64-pc-windows-msvc",
-      "x86_64-unknown-linux-gnu"
+      "x86_64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl"
     ]
   },
   "devDependencies": {
+    "@changesets/changelog-github": "2.0.1",
+    "@changesets/cli": "3.2.0",
     "@napi-rs/cli": "3.11.1"
   }
 }

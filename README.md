@@ -377,6 +377,44 @@ inherits `release` with symbols (`cargo build --profile=release-with-debug`).
 `just check` expects the workspace tools listed in `justfile` (including Node,
 `cargo-shear`, `typos` and optionally `cargo-deny`).
 
+## Releasing
+
+Versions and `napi/CHANGELOG.md` are managed by Changesets in `napi/`:
+
+```sh
+cd napi
+npx changeset          # add a changeset for your change and commit it with the PR
+```
+
+A push to `dev` or `main` makes `changesets/action` create or update a release pull
+request (`ci: release`). The release pull request bumps `napi/package.json`, updates
+`napi/package-lock.json` and `napi/CHANGELOG.md`, and syncs the version into
+`Cargo.toml` and `Cargo.lock`. Merging it runs the release workflow: it checks the
+repository, builds and tests all targets, attests the CLI archives, publishes the npm
+packages (trusted publishing through the `npm` environment), publishes the `oslint`
+crate to crates.io (trusted publishing through the `crates` environment), and creates
+the `v<version>` tag and GitHub release from the changelog. Creating the release pull
+request requires the repository setting "Allow GitHub Actions to create and approve pull
+requests" to be enabled.
+
+Prereleases use Changesets pre mode:
+
+```sh
+cd napi
+npx changeset pre enter beta   # commit napi/.changeset/pre.json and merge it through a PR
+npx changeset pre exit         # leave pre mode before the final release
+```
+
+While pre mode is active, the release pull request produces versions such as
+`0.2.0-beta.0`. They are published to npm under the `next` tag, to crates.io as
+prereleases, and as GitHub prereleases.
+
+Manual runs are dry-runs by default (`workflow_dispatch` with `dry-run: true`): they
+build and pack everything without publishing. Set `dry-run` to `false` to retry or
+publish manually. Pushing a matching `v<version>` tag also releases that version.
+Only the `oslint` crate is published to crates.io; the report, CLI, LSP and benchmark
+crates are `publish = false`.
+
 ## License
 
 MIT.
