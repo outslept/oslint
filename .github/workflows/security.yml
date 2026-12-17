@@ -2,6 +2,7 @@ name: Security
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [dev, main]
   schedule:
@@ -60,8 +61,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Detect Cargo.lock changes
-        id: cargo_lock
+      - name: Detect dependency policy changes
+        id: dependency_policy
         shell: bash
         env:
           BEFORE_SHA: ${{ github.event.before }}
@@ -89,17 +90,18 @@ jobs:
 
           if [[ "${changed}" == "false" && -n "${base_sha}" ]]; then
             git fetch --no-tags --depth=1 origin "${base_sha}"
-            if ! git diff --quiet "${base_sha}" HEAD -- Cargo.lock; then
+            if ! git diff --quiet "${base_sha}" HEAD -- \
+              Cargo.lock Cargo.toml deny.toml .github/workflows/security.yml; then
               changed=true
             fi
           fi
 
           echo "changed=${changed}" >> "${GITHUB_OUTPUT}"
-          echo "Cargo.lock changed: ${changed}"
+          echo "Dependency policy changed: ${changed}"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        if: steps.cargo_lock.outputs.changed == 'true'
+        if: steps.dependency_policy.outputs.changed == 'true'
         with:
           tool: cargo-deny@0.22.3
           fallback: none
       - run: cargo deny check
-        if: steps.cargo_lock.outputs.changed == 'true'
+        if: steps.dependency_policy.outputs.changed == 'true'
