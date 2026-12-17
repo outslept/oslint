@@ -775,12 +775,12 @@ dependencies = [
  "ignore",
  "memchr",
  "oxc-css-parser",
+ "oxc-yaml-parser",
  "rayon",
  "regex",
  "regress",
  "serde",
  "serde_json",
- "serde_yaml_ng",
  "terminal_size",
  "unicode-properties",
  "unicode-segmentation",
@@ -826,6 +826,15 @@ checksum = "31355068b867702f0f8bc5c376fd54fc40daa8ea0cd4b349eb400ba274837e18"
 dependencies = [
  "oxc_allocator",
  "serde",
+]
+
+[[package]]
+name = "oxc-yaml-parser"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc01004cb7510c55ca63cacff6222877f1a9e57af40f2bf08a1b125f887504ee"
+dependencies = [
+ "oxc_allocator",
 ]
 
 [[package]]
@@ -1038,12 +1047,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ryu"
-version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
-
-[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1101,19 +1104,6 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
-]
-
-[[package]]
-name = "serde_yaml_ng"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
-dependencies = [
- "indexmap",
- "itoa",
- "ryu",
- "serde",
- "unsafe-libyaml",
 ]
 
 [[package]]
@@ -1216,12 +1206,6 @@ name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
-
-[[package]]
-name = "unsafe-libyaml"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"

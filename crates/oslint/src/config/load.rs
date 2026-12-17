@@ -196,14 +196,10 @@ fn parse_json(text: &str) -> Result<Value, String> {
     serde_json::from_str::<Value>(text).map_err(|error| error.to_string())
 }
 
-fn parse_yaml(text: &str) -> Result<Value, String> {
-    serde_yaml_ng::from_str::<Value>(text).map_err(|error| error.to_string())
-}
-
 fn parse_config(path: &Path, format: Format, text: &str) -> Result<Value, ConfigError> {
     let parsed = match format {
         Format::Json => parse_json(text),
-        Format::Yaml => parse_yaml(text),
+        Format::Yaml => super::yaml::parse_yaml(text),
         Format::Unsupported => {
             return Err(ConfigError::Unsupported {
                 path: path.to_path_buf(),
@@ -384,7 +380,7 @@ fn stops_search(path: &Path) -> bool {
             // The file exists and is not empty: return it so `from_file` reports the error.
             Err(_) => true,
         },
-        Format::Yaml => match parse_yaml(&text) {
+        Format::Yaml => match super::yaml::parse_yaml(&text) {
             Ok(value) => extract_config(path, value).is_some(),
             Err(_) => true,
         },

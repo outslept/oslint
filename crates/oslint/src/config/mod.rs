@@ -7,6 +7,7 @@ mod overrides;
 mod presets;
 mod raw;
 mod store;
+mod yaml;
 
 pub use model::{Config, ConfigError};
 pub use store::{ConfigStore, ResolvedConfig};
