@@ -281,6 +281,182 @@ fn compile_js_regex_or_plain(raw: &str) -> Option<Regex> {
     parse_slash_regex(raw).or_else(|| Regex::new(raw).ok())
 }
 
+/// Extracts a list of strings from a primary JSON string or array of strings option.
+#[must_use]
+pub fn parse_primary_strings(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Extracts a list of lowercase strings from a JSON string or array of strings.
+#[must_use]
+pub fn parse_primary_strings_lower(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::String(s) => vec![s.to_ascii_lowercase()],
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_ascii_lowercase))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Parses a secondary option object mapping lowercase unit names to [`crate::utils::OptionMatcher`] lists.
+#[must_use]
+pub fn parse_unit_ignore_map(
+    secondary: Option<&serde_json::Map<String, serde_json::Value>>,
+    key: &str,
+) -> Vec<(String, Vec<crate::utils::OptionMatcher>)> {
+    let Some(obj) = secondary
+        .and_then(|m| m.get(key))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(obj.len());
+    for (unit, val) in obj {
+        let mut matchers = Vec::new();
+        match val {
+            serde_json::Value::String(s) => {
+                matchers.push(crate::utils::OptionMatcher::parse(s));
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    if let Some(s) = item.as_str() {
+                        matchers.push(crate::utils::OptionMatcher::parse(s));
+                    }
+                }
+            }
+            _ => {}
+        }
+        out.push((unit.to_ascii_lowercase(), matchers));
+    }
+    out
+}
+
+/// Returns `true` if `target` matches any pattern configured for `unit` (case-insensitively) in `map`.
+#[must_use]
+pub fn unit_ignore_map_matches(
+    map: &[(String, Vec<crate::utils::OptionMatcher>)],
+    unit: &str,
+    target: &str,
+) -> bool {
+    map.iter()
+        .filter(|(u, _)| u.eq_ignore_ascii_case(unit))
+        .any(|(_, ms)| crate::utils::options_matches(ms, target))
+}
+
+/// Parses a primary option object mapping property patterns to lowercase unit lists.
+#[must_use]
+pub fn parse_property_unit_entries(
+    primary: &serde_json::Value,
+) -> Option<Vec<(crate::utils::OptionMatcher, Vec<String>)>> {
+    let object = primary.as_object()?;
+    let mut entries = Vec::with_capacity(object.len());
+    for (key, value) in object {
+        let mut units = Vec::new();
+        match value {
+            serde_json::Value::String(s) => units.push(s.to_ascii_lowercase()),
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    let s = item.as_str()?;
+                    units.push(s.to_ascii_lowercase());
+                }
+            }
+            _ => return None,
+        }
+        entries.push((crate::utils::OptionMatcher::parse(key), units));
+    }
+    Some(entries)
+}
+
+/// Parses a primary option object mapping property names or `/regex/` patterns
+/// to one or more `OptionMatcher` values (`String` or `Array` of `String`s).
+#[must_use]
+pub fn parse_property_matcher_entries(
+    primary: &serde_json::Value,
+) -> Option<
+    Vec<(
+        crate::utils::OptionMatcher,
+        Vec<crate::utils::OptionMatcher>,
+    )>,
+> {
+    let object = primary.as_object()?;
+    let mut entries = Vec::with_capacity(object.len());
+    for (key, value) in object {
+        let mut matchers = Vec::new();
+        match value {
+            serde_json::Value::String(s) => matchers.push(crate::utils::OptionMatcher::parse(s)),
+            serde_json::Value::Array(items) => {
+                matchers.reserve(items.len());
+                for item in items {
+                    let s = item.as_str()?;
+                    matchers.push(crate::utils::OptionMatcher::parse(s));
+                }
+            }
+            _ => return None,
+        }
+        entries.push((crate::utils::OptionMatcher::parse(key), matchers));
+    }
+    Some(entries)
+}
+
+/// Evaluates a declaration's property and value against configured
+/// `(property_matcher, value_matchers)` entries.
+///
+/// When `is_allowed_list` is `true`, returns `Some((prop, value, value_span))`
+/// if at least one property entry matches `prop` and none of the matching
+/// entries' value matchers match `value`.
+/// When `is_allowed_list` is `false`, returns `Some((prop, value, value_span))`
+/// if any matching property entry has a value matcher that matches `value`.
+#[must_use]
+pub fn check_declaration_property_value<'a>(
+    source: &'a str,
+    decl: &'a Declaration<'a>,
+    entries: &[(
+        crate::utils::OptionMatcher,
+        Vec<crate::utils::OptionMatcher>,
+    )],
+    is_allowed_list: bool,
+) -> Option<(&'a str, &'a str, Span)> {
+    let prop = crate::utils::ident_name(&decl.name)?;
+    let mut cached_value = None;
+    let mut matched_prop = false;
+    for (key, values) in entries {
+        if !key.is_match(prop) {
+            continue;
+        }
+        matched_prop = true;
+        let (value_span, value) = match cached_value {
+            Some(pair) => pair,
+            None => {
+                let span = crate::utils::decl_value_span(source, decl)?;
+                let pair = (span, &source[span.start as usize..span.end as usize]);
+                cached_value = Some(pair);
+                pair
+            }
+        };
+        if values.iter().any(|matcher| matcher.is_match(value)) {
+            return if is_allowed_list {
+                None
+            } else {
+                Some((prop, value, value_span))
+            };
+        }
+    }
+    if is_allowed_list && matched_prop {
+        cached_value.map(|(value_span, value)| (prop, value, value_span))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,181 +851,5 @@ mod tests {
         assert!(parse_string_set_map(&json!({}), Some(&sec)).is_empty());
         assert!(parse_string_set_map(&json!(null), None).is_empty());
         assert!(parse_string_set_map(&json!(["a"]), None).is_empty());
-    }
-}
-
-/// Extracts a list of strings from a primary JSON string or array of strings option.
-#[must_use]
-pub fn parse_primary_strings(value: &serde_json::Value) -> Vec<String> {
-    match value {
-        serde_json::Value::String(s) => vec![s.clone()],
-        serde_json::Value::Array(items) => items
-            .iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Extracts a list of lowercase strings from a JSON string or array of strings.
-#[must_use]
-pub fn parse_primary_strings_lower(value: &serde_json::Value) -> Vec<String> {
-    match value {
-        serde_json::Value::String(s) => vec![s.to_ascii_lowercase()],
-        serde_json::Value::Array(items) => items
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_ascii_lowercase))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Parses a secondary option object mapping lowercase unit names to [`crate::utils::OptionMatcher`] lists.
-#[must_use]
-pub fn parse_unit_ignore_map(
-    secondary: Option<&serde_json::Map<String, serde_json::Value>>,
-    key: &str,
-) -> Vec<(String, Vec<crate::utils::OptionMatcher>)> {
-    let Some(obj) = secondary
-        .and_then(|m| m.get(key))
-        .and_then(serde_json::Value::as_object)
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::with_capacity(obj.len());
-    for (unit, val) in obj {
-        let mut matchers = Vec::new();
-        match val {
-            serde_json::Value::String(s) => {
-                matchers.push(crate::utils::OptionMatcher::parse(s));
-            }
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    if let Some(s) = item.as_str() {
-                        matchers.push(crate::utils::OptionMatcher::parse(s));
-                    }
-                }
-            }
-            _ => {}
-        }
-        out.push((unit.to_ascii_lowercase(), matchers));
-    }
-    out
-}
-
-/// Returns `true` if `target` matches any pattern configured for `unit` (case-insensitively) in `map`.
-#[must_use]
-pub fn unit_ignore_map_matches(
-    map: &[(String, Vec<crate::utils::OptionMatcher>)],
-    unit: &str,
-    target: &str,
-) -> bool {
-    map.iter()
-        .filter(|(u, _)| u.eq_ignore_ascii_case(unit))
-        .any(|(_, ms)| crate::utils::options_matches(ms, target))
-}
-
-/// Parses a primary option object mapping property patterns to lowercase unit lists.
-#[must_use]
-pub fn parse_property_unit_entries(
-    primary: &serde_json::Value,
-) -> Option<Vec<(crate::utils::OptionMatcher, Vec<String>)>> {
-    let object = primary.as_object()?;
-    let mut entries = Vec::with_capacity(object.len());
-    for (key, value) in object {
-        let mut units = Vec::new();
-        match value {
-            serde_json::Value::String(s) => units.push(s.to_ascii_lowercase()),
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    let s = item.as_str()?;
-                    units.push(s.to_ascii_lowercase());
-                }
-            }
-            _ => return None,
-        }
-        entries.push((crate::utils::OptionMatcher::parse(key), units));
-    }
-    Some(entries)
-}
-
-/// Parses a primary option object mapping property names or `/regex/` patterns
-/// to one or more `OptionMatcher` values (`String` or `Array` of `String`s).
-#[must_use]
-pub fn parse_property_matcher_entries(
-    primary: &serde_json::Value,
-) -> Option<
-    Vec<(
-        crate::utils::OptionMatcher,
-        Vec<crate::utils::OptionMatcher>,
-    )>,
-> {
-    let object = primary.as_object()?;
-    let mut entries = Vec::with_capacity(object.len());
-    for (key, value) in object {
-        let mut matchers = Vec::new();
-        match value {
-            serde_json::Value::String(s) => matchers.push(crate::utils::OptionMatcher::parse(s)),
-            serde_json::Value::Array(items) => {
-                matchers.reserve(items.len());
-                for item in items {
-                    let s = item.as_str()?;
-                    matchers.push(crate::utils::OptionMatcher::parse(s));
-                }
-            }
-            _ => return None,
-        }
-        entries.push((crate::utils::OptionMatcher::parse(key), matchers));
-    }
-    Some(entries)
-}
-
-/// Evaluates a declaration's property and value against configured
-/// `(property_matcher, value_matchers)` entries.
-///
-/// When `is_allowed_list` is `true`, returns `Some((prop, value, value_span))`
-/// if at least one property entry matches `prop` and none of the matching
-/// entries' value matchers match `value`.
-/// When `is_allowed_list` is `false`, returns `Some((prop, value, value_span))`
-/// if any matching property entry has a value matcher that matches `value`.
-#[must_use]
-pub fn check_declaration_property_value<'a>(
-    source: &'a str,
-    decl: &'a Declaration<'a>,
-    entries: &[(
-        crate::utils::OptionMatcher,
-        Vec<crate::utils::OptionMatcher>,
-    )],
-    is_allowed_list: bool,
-) -> Option<(&'a str, &'a str, Span)> {
-    let prop = crate::utils::ident_name(&decl.name)?;
-    let mut cached_value = None;
-    let mut matched_prop = false;
-    for (key, values) in entries {
-        if !key.is_match(prop) {
-            continue;
-        }
-        matched_prop = true;
-        let (value_span, value) = match cached_value {
-            Some(pair) => pair,
-            None => {
-                let span = crate::utils::decl_value_span(source, decl)?;
-                let pair = (span, &source[span.start as usize..span.end as usize]);
-                cached_value = Some(pair);
-                pair
-            }
-        };
-        if values.iter().any(|matcher| matcher.is_match(value)) {
-            return if is_allowed_list {
-                None
-            } else {
-                Some((prop, value, value_span))
-            };
-        }
-    }
-    if is_allowed_list && matched_prop {
-        cached_value.map(|(value_span, value)| (prop, value, value_span))
-    } else {
-        None
     }
 }

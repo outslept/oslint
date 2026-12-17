@@ -218,6 +218,7 @@ fn cross_check<'a, R: ExecutableRule>(
     }
 }
 
+#[allow(clippy::missing_const_for_thread_local)]
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

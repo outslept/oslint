@@ -360,17 +360,17 @@ mod tests {
             }
             match stmt {
                 Statement::Declaration(d) => out.decls.push(d),
-                Statement::QualifiedRule(r) => walk(&r.block.statements, out),
+                Statement::QualifiedRule(r) => walk(r.block.statements, out),
                 Statement::AtRule(a) => {
                     out.at_rules.push(a);
                     if let Some(b) = &a.block {
-                        walk(&b.statements, out);
+                        walk(b.statements, out);
                     }
                 }
-                Statement::KeyframeBlock(k) => walk(&k.block.statements, out),
-                Statement::LessConditionalQualifiedRule(r) => walk(&r.block.statements, out),
-                Statement::LessMixinDefinition(m) => walk(&m.block.statements, out),
-                Statement::UnknownQualifiedRule(r) => walk(&r.block.statements, out),
+                Statement::KeyframeBlock(k) => walk(k.block.statements, out),
+                Statement::LessConditionalQualifiedRule(r) => walk(r.block.statements, out),
+                Statement::LessMixinDefinition(m) => walk(m.block.statements, out),
+                Statement::UnknownQualifiedRule(r) => walk(r.block.statements, out),
                 _ => {}
             }
         }
@@ -386,7 +386,7 @@ mod tests {
             .parse::<Stylesheet>()
             .unwrap_or_else(|e| panic!("{syntax:?} parse failed for {src:?}: {e:?}"));
         let mut nodes = Nodes::default();
-        walk(&sheet.statements, &mut nodes);
+        walk(sheet.statements, &mut nodes);
         f(&nodes)
     }
 
