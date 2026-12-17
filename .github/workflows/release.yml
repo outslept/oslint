@@ -19,9 +19,13 @@ jobs:
     with:
       release: true
 
+  security:
+    name: Security
+    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] actionlint does not yet accept the $/... form
+
   pack:
     name: Pack npm packages
-    needs: build
+    needs: [build, security]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -104,7 +108,7 @@ jobs:
 
   github-release:
     name: Publish GitHub release
-    needs: build
+    needs: [build, security]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -48,7 +48,7 @@ typos:
 # Lint GitHub Actions workflows.
 workflows:
     actionlint
-    zizmor --pedantic --format=github .github/workflows
+    zizmor --pedantic --strict-collection --show-audit-urls=always --format=github .github/workflows
 
 # Run Stylelint conformance suite and update snapshots (or filter: `just conformance color -v`).
 conformance *args:
