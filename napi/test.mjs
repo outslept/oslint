@@ -106,6 +106,23 @@ test('reports syntax errors, invalidOptionWarnings, and rejects bad options', as
   await assert.rejects(() => lint({ code, files: '*.css' }), /Cannot use both/)
 })
 
+test('maps typed errors to node error codes', async (t) => {
+  await assert.rejects(
+    () => lint({ code, customSyntax: 'html' }),
+    (error) => error.code === 'InvalidArg' && /Unsupported customSyntax/.test(error.message),
+  )
+  await assert.rejects(
+    () => lint({ code, config: [] }),
+    (error) => error.code === 'InvalidArg' && /config must be an object/.test(error.message),
+  )
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oslint-errors-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  await assert.rejects(
+    () => lint({ cwd, files: 'missing/**/*.css' }),
+    (error) => error.code === 'GenericFailure' && /No files matching/.test(error.message),
+  )
+})
+
 const cliPath = join(dirname(createRequire(import.meta.url).resolve('oslint')), 'cli.cjs')
 
 function cliProject(t, files) {

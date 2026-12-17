@@ -18,9 +18,9 @@ use std::{
 use clap::{CommandFactory, Parser, ValueEnum};
 
 use oslint::{
-    ConfigPool, LintFlags, LintPatch, LintSettings, RunCache, RunConfig, RunConfigIssue,
-    RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, SourceText, absolute,
-    file_kind::syntax_from_name, runner::FixMode,
+    ConfigPool, LintFlags, LintPatch, LintSettings, ProjectError, RunCache, RunConfig,
+    RunConfigIssue, RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, SourceText,
+    UsageError, absolute, file_kind::syntax_from_name, runner::FixMode,
 };
 use oslint_report::{ColorChoice, Formatter, Report, Terminal, color_enabled};
 
@@ -374,7 +374,7 @@ fn finish(
     io::stderr()
         .lock()
         .write_all(text.as_bytes())
-        .map_err(CliError::failure)?;
+        .map_err(CliError::io)?;
     // The output file is written once there is a report or printed code.
     if let Some(path) = &cli.output_file
         && has_output(&text, code_printed)
@@ -415,7 +415,7 @@ fn print_config(cli: &Cli) -> CliResult<Exit> {
             "The --print-config option does not support globs.",
         ));
     }
-    let cwd = std::env::current_dir().map_err(CliError::failure)?;
+    let cwd = std::env::current_dir().map_err(CliError::io)?;
     let file = absolute(&cwd, &cli.paths[0]);
     let config_basedir = cli.config_basedir.as_deref().map(|dir| absolute(&cwd, dir));
     let mut pool = ConfigPool::with_config_basedir(
@@ -441,7 +441,9 @@ fn lint(cli: Cli) -> CliResult<Exit> {
     if let Some(name) = cli.custom_syntax.as_deref()
         && syntax_from_name(name).is_none()
     {
-        return Err(CliError::usage(format!("Unsupported customSyntax: {name}")));
+        return Err(
+            ProjectError::Usage(UsageError::UnsupportedCustomSyntax(name.to_owned())).into(),
+        );
     }
     if cli.lsp {
         return run_lsp(&cli);
@@ -450,18 +452,16 @@ fn lint(cli: Cli) -> CliResult<Exit> {
         if cli.stdin {
             return Err(CliError::failure("No piped input for --stdin"));
         }
-        Cli::command().print_help().map_err(CliError::failure)?;
+        Cli::command().print_help().map_err(CliError::io)?;
         return Ok(Exit::Ok);
     }
-    let cwd = std::env::current_dir().map_err(CliError::failure)?;
+    let cwd = std::env::current_dir().map_err(CliError::io)?;
     let config_basedir = cli.config_basedir.as_deref().map(|dir| absolute(&cwd, dir));
     let (input, stdin_source) = if cli.paths.is_empty() {
         // Decode like a file: invalid UTF-8 is replaced and a BOM is stripped, so a stray
         // byte on stdin does not abort the run and positions match the file case.
         let mut bytes = Vec::new();
-        io::stdin()
-            .read_to_end(&mut bytes)
-            .map_err(CliError::failure)?;
+        io::stdin().read_to_end(&mut bytes).map_err(CliError::io)?;
         let source = SourceText::from_bytes(bytes);
         let text = source.text().to_owned();
         (

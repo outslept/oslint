@@ -18,12 +18,16 @@ use super::file_kind::FileKind;
 pub(crate) enum WalkError {
     /// A path or glob from the command line is malformed.
     Usage(String),
-    /// A file system error, or nothing matched.
-    Failed(String),
-}
-
-fn failed(error: impl ToString) -> WalkError {
-    WalkError::Failed(error.to_string())
+    /// Nothing matched the inputs and empty input was not allowed.
+    NoFilesMatched,
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
+    IoMessage {
+        path: Option<PathBuf>,
+        message: String,
+    },
 }
 
 fn is_lintable(path: &Path) -> bool {
@@ -181,7 +185,12 @@ pub(crate) fn resolve_files(
             {
                 continue;
             }
-            Err(error) => return Err(failed(format!("{}: {error}", pattern.root.display()))),
+            Err(error) => {
+                return Err(WalkError::Io {
+                    path: pattern.root,
+                    source: error,
+                });
+            }
         };
         if metadata.is_file() {
             if pattern.matcher.is_none() {
@@ -197,9 +206,7 @@ pub(crate) fn resolve_files(
     });
 
     if files.is_empty() && !allow_empty_input {
-        return Err(failed(
-            "No files matching the given paths or globs were found",
-        ));
+        return Err(WalkError::NoFilesMatched);
     }
     Ok(files)
 }
@@ -220,7 +227,10 @@ fn walk_directory(
         })
         .build();
     for entry in walk {
-        let entry = entry.map_err(failed)?;
+        let entry = entry.map_err(|error| WalkError::IoMessage {
+            path: None,
+            message: error.to_string(),
+        })?;
         // The file type comes from the directory listing; only symlinks need a `stat`.
         let is_file = match entry.file_type() {
             Some(kind) if kind.is_symlink() => entry.path().is_file(),
@@ -340,7 +350,7 @@ mod tests {
         let dir = TempDir::new("empty");
         let paths = [PathBuf::from("none")];
         let strict = resolve_files(&paths, &dir.0, &Gitignore::empty(), true, false);
-        assert!(matches!(strict, Err(WalkError::Failed(_))));
+        assert!(matches!(strict, Err(WalkError::NoFilesMatched)));
         let lenient = resolve_files(&paths, &dir.0, &Gitignore::empty(), true, true);
         assert!(lenient.unwrap().is_empty());
     }

@@ -7,6 +7,7 @@
 //! lint-run service over those primitives for the CLI and Node API. Printing, exit codes
 //! and the shape of the results belong to the callers.
 
+mod error;
 mod execute;
 pub mod file_kind;
 pub(crate) mod fix;
@@ -15,9 +16,12 @@ mod run;
 pub mod runner;
 pub mod walk;
 
-pub use self::run::{
-    Formatter, MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores,
-    RunInput, RunOutput, RunOverrides, RunRequest, UnknownFormatter, run,
+pub use self::{
+    error::{CacheError, ConfigFailure, ErrorKind, IoError, LintError, ProjectError, UsageError},
+    run::{
+        Formatter, MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores,
+        RunInput, RunOutput, RunOverrides, RunRequest, UnknownFormatter, run,
+    },
 };
 
 use self::{
@@ -27,8 +31,6 @@ use self::{
 };
 use std::{
     collections::HashMap,
-    error::Error,
-    fmt::{self, Display},
     fs, io,
     path::{Component, Path, PathBuf},
     time::UNIX_EPOCH,
@@ -50,57 +52,13 @@ const PARSE_ERROR_RULE: &str = "CssSyntaxError";
 /// Characters PostCSS treats as a byte order mark when they lead the text.
 const BOM_CHARS: [char; 2] = ['\u{feff}', '\u{fffe}'];
 
-/// A failure that ends the run. The caller decides how to present it.
-#[derive(Debug)]
-pub enum ProjectError {
-    /// Bad arguments (for example, a glob that matches nothing).
-    Usage(String),
-    /// A runtime failure (I/O and the like).
-    Failure(String),
-    /// A configuration that is missing or cannot be loaded.
-    Config(String),
-}
-
-impl ProjectError {
-    fn failure(error: impl Display) -> Self {
-        Self::Failure(error.to_string())
-    }
-
-    fn config(error: impl Display) -> Self {
-        Self::Config(error.to_string())
-    }
-
-    fn io(path: &Path, error: io::Error) -> Self {
-        Self::Failure(format!("{}: {error}", path.display()))
-    }
-
-    /// No config file applies to `subject`, and discovery has nothing to fall back to.
-    ///
-    /// The wording follows Stylelint's `No configuration provided for <path>`. Whether
-    /// Stylelint prints the file or the search directory is unverified; this is the
-    /// single place to change if it turns out to be the latter.
-    fn no_config(subject: &Path) -> Self {
-        Self::Config(format!(
-            "No configuration provided for {}",
-            subject.display()
-        ))
-    }
-}
-
-impl Display for ProjectError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (Self::Usage(message) | Self::Failure(message) | Self::Config(message)) = self;
-        f.write_str(message)
-    }
-}
-
-impl Error for ProjectError {}
-
 impl From<WalkError> for ProjectError {
     fn from(error: WalkError) -> Self {
         match error {
-            WalkError::Usage(message) => Self::Usage(message),
-            WalkError::Failed(message) => Self::Failure(message),
+            WalkError::Usage(message) => Self::Usage(UsageError::InvalidGlob(message)),
+            WalkError::NoFilesMatched => Self::Lint(LintError::NoFilesMatched),
+            WalkError::Io { path, source } => Self::Io(IoError::File { path, source }),
+            WalkError::IoMessage { path, message } => Self::Io(IoError::Message { path, message }),
         }
     }
 }
@@ -265,8 +223,12 @@ impl LoadedConfig {
         basedir: Option<&Path>,
         patch: LintPatch,
     ) -> Result<Self, ProjectError> {
-        let (config, issues) = Config::from_file_with_basedir(path, basedir)
-            .map_err(|error| ProjectError::config(format!("{}: {error}", path.display())))?;
+        let (config, issues) = Config::from_file_with_basedir(path, basedir).map_err(|error| {
+            ProjectError::Config(ConfigFailure::Load {
+                path: path.to_path_buf(),
+                error,
+            })
+        })?;
         Self::from_config(config, Some(path.to_path_buf()), issues, patch)
     }
 
@@ -276,7 +238,8 @@ impl LoadedConfig {
         base_dir: &Path,
         patch: LintPatch,
     ) -> Result<Self, ProjectError> {
-        let (config, issues) = Config::from_json(value, base_dir).map_err(ProjectError::config)?;
+        let (config, issues) = Config::from_json(value, base_dir)
+            .map_err(|error| ProjectError::Config(ConfigFailure::Inline(error)))?;
         Self::from_config(config, None, issues, patch)
     }
 
@@ -287,7 +250,7 @@ impl LoadedConfig {
         patch: LintPatch,
     ) -> Result<Self, ProjectError> {
         let ignores = ignore_matcher(config.base_dir(), &[], config.ignore_files())
-            .map_err(ProjectError::config)?;
+            .map_err(|message| ProjectError::Config(ConfigFailure::IgnoreFiles(message)))?;
         Ok(Self {
             store: ConfigStore::new(config, patch),
             ignores,
@@ -405,8 +368,8 @@ impl ConfigPool {
     ///
     /// # Errors
     ///
-    /// [`ProjectError::Config`] when no config file applies, or when the one that does
-    /// cannot be loaded.
+    /// A [`ProjectError::Config`] error when no config file applies, or when the one
+    /// that does cannot be loaded.
     pub fn config_index(
         &mut self,
         directory: &Path,
@@ -464,7 +427,8 @@ impl Ignores {
         } else {
             files
         };
-        let matcher = ignore_matcher(cwd, files, patterns).map_err(ProjectError::failure)?;
+        let matcher = ignore_matcher(cwd, files, patterns)
+            .map_err(|message| ProjectError::Lint(LintError::IgnoreMatcher(message)))?;
         Ok(Self {
             matcher,
             default_ignores,
@@ -637,7 +601,7 @@ pub fn lint_source(
 ///
 /// # Errors
 ///
-/// [`ProjectError::Failure`] when the file cannot be read or written.
+/// A [`ProjectError::Io`] error when the file cannot be read or written.
 pub fn lint_file(
     path: &Path,
     config: &LoadedConfig,
@@ -743,19 +707,17 @@ impl FileCache {
     ///
     /// # Errors
     ///
-    /// A message when `cache_strategy` is neither `"metadata"` nor `"content"`.
+    /// A [`CacheError`] when `cache_strategy` is neither `"metadata"` nor `"content"`.
     pub fn new(
         cache_location: Option<&str>,
         cache_strategy: &str,
         cwd: &Path,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, CacheError> {
         let strategy = match cache_strategy {
             "metadata" => CacheStrategy::Metadata,
             "content" => CacheStrategy::Content,
             other => {
-                return Err(format!(
-                    "\"{other}\" cache strategy is unsupported. Specify either \"metadata\" or \"content\""
-                ));
+                return Err(CacheError::UnsupportedStrategy(other.to_owned()));
             }
         };
         let default_name = format!(".stylelintcache_{}", short_hash(&cwd.to_string_lossy()));
@@ -1107,7 +1069,7 @@ mod tests {
         let dir = TempDir::new("cache-strategy");
         let error = super::FileCache::new(None, "foo", &dir.0).unwrap_err();
         assert_eq!(
-            error,
+            error.to_string(),
             "\"foo\" cache strategy is unsupported. Specify either \"metadata\" or \"content\""
         );
     }

@@ -401,13 +401,14 @@ fn compute_validation(
     let messages: Vec<(MessageType, String)> = notices
         .into_iter()
         .map(|notice| {
-            let text = if notice.error {
+            let is_error = notice.is_error();
+            let text = if is_error {
                 format!("Stylelint: {}", notice.message)
             } else {
                 notice.message
             };
             (
-                if notice.error {
+                if is_error {
                     MessageType::Error
                 } else {
                     MessageType::Warning
@@ -1325,14 +1326,15 @@ impl LanguageServer for Backend {
                     .await
                     .map_err(|_| Error::internal_error())?;
                     for notice in notices {
-                        let text = if notice.error {
+                        let is_error = notice.is_error();
+                        let text = if is_error {
                             format!("Stylelint: {}", notice.message)
                         } else {
                             notice.message
                         };
                         self.client
                             .show_message(
-                                if notice.error {
+                                if is_error {
                                     MessageType::Error
                                 } else {
                                     MessageType::Warning

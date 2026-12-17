@@ -1,4 +1,7 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use super::output::{has_output, max_warnings_exceeded_text, write_output_file};
 use super::{CacheChoice, Cli, FixMode, checked_formatter, lint_settings};
@@ -42,6 +45,42 @@ fn terminal() -> Terminal {
         hyperlinks: false,
         unicode: true,
     }
+}
+
+#[test]
+fn cli_exit_codes_follow_error_kinds() {
+    use super::error::CliError;
+    use oslint::{
+        CacheError, ConfigFailure, ErrorKind, IoError, LintError, ProjectError, UsageError,
+    };
+
+    let exit_code = |error: ProjectError| CliError::from(error).exit_code();
+    assert_eq!(
+        exit_code(ProjectError::Usage(UsageError::InvalidGlob("bad".into()))),
+        64
+    );
+    assert_eq!(
+        exit_code(ProjectError::Config(ConfigFailure::NoConfig {
+            subject: PathBuf::from("a.css"),
+        })),
+        78
+    );
+    assert_eq!(
+        exit_code(ProjectError::Io(IoError::from_source(
+            std::io::Error::other("boom")
+        ))),
+        1
+    );
+    assert_eq!(
+        exit_code(ProjectError::Lint(LintError::InvalidCacheStrategy(
+            CacheError::UnsupportedStrategy("foo".into()),
+        ))),
+        1
+    );
+    assert_eq!(
+        ProjectError::Lint(LintError::NoFilesMatched).kind(),
+        ErrorKind::Lint
+    );
 }
 
 #[test]

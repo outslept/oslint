@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use oslint::{
-    ConfigPool, Ignores, LintFlags, LintPatch, LintSettings, LoadedConfig, SourceText, Syntax,
-    diagnostic::LineIndex,
+    ConfigPool, ErrorKind, Ignores, LintFlags, LintPatch, LintSettings, LoadedConfig, ProjectError,
+    SourceText, Syntax, UsageError,
+    diagnostic::{Issue, LineIndex},
     file_kind::{FileKind, syntax_from_name},
     lint_source,
     runner::FixMode,
@@ -21,24 +22,49 @@ use crate::{
     settings::Settings,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoticeLevel {
+    Error,
+    Warning,
+}
+
+#[derive(Clone)]
 pub(crate) struct Notice {
-    pub error: bool,
+    pub kind: ErrorKind,
+    pub level: NoticeLevel,
     pub message: String,
 }
 
 impl Notice {
-    fn error(message: impl Into<String>) -> Self {
+    fn error(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
-            error: true,
+            kind,
+            level: NoticeLevel::Error,
             message: message.into(),
         }
     }
 
-    fn warning(message: impl Into<String>) -> Self {
+    fn from_error(error: &ProjectError) -> Self {
+        Self::error(error.kind(), error.to_string())
+    }
+
+    fn from_issue(issue: &Issue) -> Self {
         Self {
-            error: false,
-            message: message.into(),
+            kind: ErrorKind::Config,
+            level: if issue.is_error() {
+                NoticeLevel::Error
+            } else {
+                NoticeLevel::Warning
+            },
+            message: issue.to_string(),
+        }
+    }
+
+    pub(crate) fn is_error(&self) -> bool {
+        match self.kind {
+            ErrorKind::Usage | ErrorKind::Config | ErrorKind::Io | ErrorKind::Lint => {
+                self.level == NoticeLevel::Error
+            }
         }
     }
 }
@@ -133,7 +159,9 @@ impl CachedWorkspace {
             Some(name) => match syntax_from_name(name) {
                 Some(syntax) => Some(syntax),
                 None => {
-                    notices.push(Notice::error(format!("Unsupported customSyntax: {name}")));
+                    let error =
+                        ProjectError::Usage(UsageError::UnsupportedCustomSyntax(name.to_owned()));
+                    notices.push(Notice::from_error(&error));
                     options.custom_syntax
                 }
             },
@@ -174,7 +202,7 @@ impl CachedWorkspace {
             Some(value) => match LoadedConfig::from_json(value.clone(), folder, patch.clone()) {
                 Ok(config) => InlineConfig::Ready(Box::new(config)),
                 Err(error) => {
-                    notices.push(Notice::error(error.to_string()));
+                    notices.push(Notice::from_error(&error));
                     InlineConfig::Failed
                 }
             },
@@ -207,7 +235,7 @@ impl CachedWorkspace {
         ) {
             Ok(ignores) => Some(ignores),
             Err(error) => {
-                notices.push(Notice::error(error.to_string()));
+                notices.push(Notice::from_error(&error));
                 None
             }
         };
@@ -233,8 +261,8 @@ impl CachedWorkspace {
         let subject = path.unwrap_or(&self.folder);
         match self.pool.maybe_config_index(directory, subject) {
             Ok(Some(index)) => Ok(ConfigSource::Pool(index)),
-            Ok(None) => Err(ConfigError::NoConfig(subject.to_path_buf())),
-            Err(error) => Err(ConfigError::Load(error.to_string())),
+            Ok(None) => Err(ConfigError::Report(ProjectError::no_config(subject))),
+            Err(error) => Err(ConfigError::Report(error)),
         }
     }
 
@@ -256,8 +284,7 @@ enum ConfigSource {
 
 enum ConfigError {
     InlineFailed,
-    NoConfig(PathBuf),
-    Load(String),
+    Report(ProjectError),
 }
 
 fn syntax_for_language_id(language_id: &str) -> Option<Syntax> {
@@ -309,17 +336,9 @@ pub(crate) fn lint_text(
             output.fatal = true;
             return output;
         }
-        Err(ConfigError::NoConfig(subject)) => {
+        Err(ConfigError::Report(error)) => {
             output.fatal = true;
-            output.notices.push(Notice::error(format!(
-                "No configuration provided for {}",
-                subject.display()
-            )));
-            return output;
-        }
-        Err(ConfigError::Load(message)) => {
-            output.fatal = true;
-            output.notices.push(Notice::error(message));
+            output.notices.push(Notice::from_error(&error));
             return output;
         }
     };
@@ -332,10 +351,8 @@ pub(crate) fn lint_text(
     for issue in config.issues() {
         if issue.is_error() {
             has_error_issue = true;
-            output.notices.push(Notice::error(issue.to_string()));
-        } else {
-            output.notices.push(Notice::warning(issue.to_string()));
         }
+        output.notices.push(Notice::from_issue(issue));
     }
     if has_error_issue && validate {
         output.fatal = true;
@@ -476,7 +493,7 @@ pub(crate) fn lint_files(
         Some(ignores) => match ignores.list_files(&[pattern], folder, true) {
             Ok(files) => files,
             Err(error) => {
-                notices.push(Notice::error(error.to_string()));
+                notices.push(Notice::from_error(&error));
                 return (Vec::new(), notices);
             }
         },
@@ -528,4 +545,28 @@ pub(crate) fn range_from_utf16_offsets(
         end_pos = start_pos;
     }
     Range::new(start_pos, end_pos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_preserve_the_domain_kind_and_level() {
+        let config = Notice::from_error(&ProjectError::no_config(Path::new("a.css")));
+        assert_eq!(config.kind, ErrorKind::Config);
+        assert!(config.is_error());
+        assert_eq!(config.message, "No configuration provided for a.css");
+
+        let usage = Notice::from_error(&ProjectError::Usage(UsageError::UnsupportedCustomSyntax(
+            "postcss-scss".into(),
+        )));
+        assert_eq!(usage.kind, ErrorKind::Usage);
+        assert!(usage.is_error());
+
+        let warning = Notice::from_issue(&Issue::warning("rules.x", "deprecated"));
+        assert_eq!(warning.kind, ErrorKind::Config);
+        assert!(!warning.is_error());
+        assert_eq!(warning.message, "rules.x: deprecated");
+    }
 }

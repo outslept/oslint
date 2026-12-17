@@ -10,7 +10,7 @@ use super::{
 };
 
 pub(super) fn run_lsp(cli: &Cli) -> CliResult<Exit> {
-    let cwd = std::env::current_dir().map_err(CliError::failure)?;
+    let cwd = std::env::current_dir().map_err(CliError::io)?;
     oslint_language_server::run_stdio(options(cli, &cwd)).map_err(CliError::failure)?;
     Ok(Exit::Ok)
 }

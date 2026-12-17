@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{
-    ConfigPool, FileCache, Ignores, LintSettings, Linted, LoadedConfig, ProjectError, absolute,
-    lint_files_cached, lint_source,
+    ConfigPool, FileCache, Ignores, LintError, LintSettings, Linted, LoadedConfig, ProjectError,
+    UsageError, absolute, lint_files_cached, lint_source,
 };
 use crate::{diagnostic::Issue, lint::LintPatch};
 
@@ -274,7 +274,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
     let (inline, config_file, config_basedir) = match config {
         RunConfig::Inline { value, basedir } => {
             if !value.is_object() {
-                return Err(ProjectError::Usage("config must be an object".into()));
+                return Err(ProjectError::Usage(UsageError::ConfigNotObject));
             }
             let base = basedir.map_or_else(|| cwd.clone(), |dir| absolute(&cwd, &dir));
             let loaded = LoadedConfig::from_json(value, &base, patch.clone())?;
@@ -299,8 +299,9 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
     };
 
     let formatter = match overrides.formatter.or(globals.formatter) {
-        Some(name) => Formatter::from_name(&name)
-            .ok_or_else(|| ProjectError::Failure(Formatter::invalid_option_message().into()))?,
+        Some(name) => {
+            Formatter::from_name(&name).ok_or(ProjectError::Lint(LintError::UnknownFormatter))?
+        }
         None => default_formatter,
     };
     let max_warnings = overrides.max_warnings.or(globals.max_warnings);
@@ -314,8 +315,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
         .strategy
         .as_deref()
         .unwrap_or(DEFAULT_CACHE_STRATEGY);
-    let mut file_cache = FileCache::new(cache_options.location.as_deref(), cache_strategy, &cwd)
-        .map_err(ProjectError::Failure)?;
+    let mut file_cache = FileCache::new(cache_options.location.as_deref(), cache_strategy, &cwd)?;
     if !use_cache {
         file_cache.destroy();
     }
@@ -374,9 +374,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
         RunInput::Files(paths) => {
             if paths.is_empty() {
                 if !allow_empty_input {
-                    return Err(ProjectError::Failure(
-                        "You must pass stylelint a `files` glob or a `code` string".into(),
-                    ));
+                    return Err(ProjectError::Usage(UsageError::MissingInput));
                 }
                 lint_files_cached(&[], &[], settings, &mut file_cache, use_cache)?;
                 reported_issues = config_issues(inline.as_ref(), &pool);
@@ -567,6 +565,55 @@ mod tests {
         let linted = file("a.css").linted.as_ref().unwrap();
         assert_eq!(linted.warnings.len(), 1);
         assert_eq!(linted.warnings[0].rule, "color-no-hex");
+    }
+
+    #[test]
+    fn run_errors_carry_the_domain_kind() {
+        use crate::ErrorKind;
+
+        let dir = TempDir::new("error-kinds");
+        let code = || RunInput::Code {
+            text: "a {}".into(),
+            filename: None,
+        };
+        let inline = || RunConfig::Inline {
+            value: json!({}),
+            basedir: None,
+        };
+
+        let error = run(request(
+            dir.path(),
+            code(),
+            RunConfig::Inline {
+                value: json!([]),
+                basedir: None,
+            },
+        ))
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Usage);
+
+        let error = run(request(dir.path(), RunInput::Files(Vec::new()), inline())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Usage);
+
+        let mut unknown_formatter = request(dir.path(), code(), inline());
+        unknown_formatter.overrides.formatter = Some("nope".into());
+        let error = run(unknown_formatter).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Lint);
+        assert_eq!(
+            error.to_string(),
+            crate::project::Formatter::invalid_option_message()
+        );
+
+        let error = run(request(
+            dir.path(),
+            code(),
+            RunConfig::File {
+                path: None,
+                basedir: None,
+            },
+        ))
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Config);
     }
 
     #[test]

@@ -11,10 +11,8 @@ pub(super) const LINE_ENDING: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 
 pub(super) fn write_stdout(text: &str) -> CliResult<()> {
     let mut stdout = io::stdout().lock();
-    stdout
-        .write_all(text.as_bytes())
-        .map_err(CliError::failure)?;
-    stdout.flush().map_err(CliError::failure)
+    stdout.write_all(text.as_bytes()).map_err(CliError::io)?;
+    stdout.flush().map_err(CliError::io)
 }
 
 /// Whether the output file should be written. It returns early when there is neither a
@@ -51,8 +49,8 @@ pub(super) fn write_output_file(path: &Path, report: &str) -> CliResult<()> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        fs::create_dir_all(parent).map_err(|error| CliError::io(parent, error))?;
+        fs::create_dir_all(parent).map_err(|error| CliError::io_path(parent, error))?;
     }
     fs::write(path, strip_terminal_sequences(report).as_bytes())
-        .map_err(|error| CliError::io(path, error))
+        .map_err(|error| CliError::io_path(path, error))
 }

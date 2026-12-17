@@ -123,6 +123,10 @@ Workspace crates above the core library:
   `lint/options.rs`. `file_kind`, `runner`, `pass`, `fix`, `walk` and `run` live under
   `project`.
 - The CLI prints issues and picks exit codes. Nothing in `oslint` prints or exits.
+- Domain errors are typed in `project/error.rs`: `ProjectError::kind()` returns
+  `Usage`, `Config`, `Io` or `Lint`; the CLI maps the kind to its exit code, NAPI to its
+  node error status, and LSP notices keep the kind. Never recover a category from message
+  text.
 - `fs` / `env` access in the core library only in `project::{mod, walk}` and `config/load.rs`;
   the CLI crate may use them in its `lib`/`main` modules. Everything else takes text and values.
 - `lint` is the rule-facing API and has no `crate::rules|project|config` imports.

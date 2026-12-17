@@ -4,9 +4,9 @@ use napi::{
 };
 use napi_derive::napi;
 use oslint::{
-    ConfigPool, LintFlags, LintSettings, LoadedConfig, RunCache, RunConfig, RunIgnores, RunInput,
-    RunOutput, RunOverrides, RunRequest, Syntax, absolute, file_kind::syntax_from_name, run,
-    runner::FixMode,
+    ConfigPool, ErrorKind, IoError, LintError, LintFlags, LintSettings, LoadedConfig, ProjectError,
+    RunCache, RunConfig, RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, Syntax,
+    UsageError, absolute, file_kind::syntax_from_name, run, runner::FixMode,
 };
 use oslint_report::{
     ColorChoice, Deprecation, Fixable, FixedRule, Formatter,
@@ -18,7 +18,6 @@ use serde_json::{Map, Value};
 use std::{
     collections::HashMap,
     ffi::OsString,
-    fmt::Display,
     path::{Path, PathBuf},
 };
 
@@ -182,20 +181,32 @@ pub struct LinterResult {
     pub rule_metadata: HashMap<String, RuleMeta>,
 }
 
-fn invalid_arg(error: impl Display) -> Error {
-    Error::new(Status::InvalidArg, error.to_string())
+fn napi_error(error: ProjectError) -> Error {
+    let status = match error.kind() {
+        ErrorKind::Usage | ErrorKind::Config => Status::InvalidArg,
+        ErrorKind::Io | ErrorKind::Lint => Status::GenericFailure,
+    };
+    Error::new(status, error.to_string())
+}
+
+fn usage_error(error: UsageError) -> Error {
+    napi_error(ProjectError::Usage(error))
+}
+
+fn io_error(error: std::io::Error) -> Error {
+    napi_error(ProjectError::Io(IoError::from_source(error)))
 }
 
 fn parse_custom_syntax(name: &str) -> Result<Syntax> {
     syntax_from_name(&name.trim().to_ascii_lowercase())
-        .ok_or_else(|| invalid_arg(format!("Unsupported customSyntax: {name}")))
+        .ok_or_else(|| usage_error(UsageError::UnsupportedCustomSyntax(name.to_owned())))
 }
 
 fn parse_fix_mode(mode: &str) -> Result<FixMode> {
     match mode {
         "strict" => Ok(FixMode::Strict),
         "lax" => Ok(FixMode::Lax),
-        other => Err(invalid_arg(format!("Invalid fix mode: {other}"))),
+        other => Err(usage_error(UsageError::InvalidFixMode(other.to_owned()))),
     }
 }
 
@@ -279,7 +290,7 @@ fn config_string(map: &Option<Map<String, Value>>, key: &str) -> Option<String> 
 }
 
 fn run_lint(options: LinterOptions) -> Result<LinterResult> {
-    let process_cwd = std::env::current_dir().map_err(invalid_arg)?;
+    let process_cwd = std::env::current_dir().map_err(io_error)?;
     let cwd = match options.cwd.as_deref() {
         Some(dir) => absolute(&process_cwd, Path::new(dir)),
         None => process_cwd,
@@ -287,17 +298,15 @@ fn run_lint(options: LinterOptions) -> Result<LinterResult> {
 
     let config_map = match options.config {
         Some(Value::Object(map)) => Some(map),
-        Some(_) => return Err(invalid_arg("config must be an object")),
+        Some(_) => return Err(usage_error(UsageError::ConfigNotObject)),
         None => None,
     };
 
     if options.code.is_some() && options.files.is_some() {
-        return Err(invalid_arg("Cannot use both `code` and `files` options"));
+        return Err(usage_error(UsageError::ConflictingInput));
     }
     if options.code.is_none() && options.files.is_none() {
-        return Err(invalid_arg(
-            "You must pass stylelint a `files` glob or a `code` string",
-        ));
+        return Err(usage_error(UsageError::MissingInput));
     }
 
     let basedir_override = options
@@ -404,7 +413,7 @@ fn run_lint(options: LinterOptions) -> Result<LinterResult> {
         },
         abort_on_config_error: false,
     })
-    .map_err(invalid_arg)?;
+    .map_err(napi_error)?;
 
     let RunOutput {
         formatter,
@@ -481,7 +490,7 @@ pub fn resolve_config_json(
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
-    let process_cwd = std::env::current_dir().map_err(invalid_arg)?;
+    let process_cwd = std::env::current_dir().map_err(io_error)?;
     let cwd = get_string("cwd").map_or_else(
         || process_cwd.clone(),
         |dir| absolute(&process_cwd, Path::new(&dir)),
@@ -496,7 +505,7 @@ pub fn resolve_config_json(
     let patch = oslint::LintPatch::default();
     let value = if let Some(config) = inline {
         let base = config_basedir.clone().unwrap_or_else(|| cwd.clone());
-        let loaded = LoadedConfig::from_json(config, &base, patch).map_err(invalid_arg)?;
+        let loaded = LoadedConfig::from_json(config, &base, patch).map_err(napi_error)?;
         loaded.config().print_value(&file)
     } else {
         let mut pool = ConfigPool::with_config_basedir(
@@ -508,13 +517,17 @@ pub fn resolve_config_json(
         let directory = file.parent().map_or_else(|| cwd.clone(), Path::to_path_buf);
         let Some(index) = pool
             .maybe_config_index(&directory, &file)
-            .map_err(invalid_arg)?
+            .map_err(napi_error)?
         else {
             return Ok(None);
         };
         pool.configs()[index].config().print_value(&file)
     };
-    serde_json::to_string(&value).map(Some).map_err(invalid_arg)
+    serde_json::to_string(&value).map(Some).map_err(|error| {
+        napi_error(ProjectError::Lint(LintError::Serialization(
+            error.to_string(),
+        )))
+    })
 }
 
 fn json_number(value: &Value, key: &str) -> Option<usize> {
@@ -530,10 +543,10 @@ pub fn format_lint_report(
     return_value: Value,
 ) -> Result<String> {
     let formatter = Formatter::from_name(&formatter)
-        .ok_or_else(|| invalid_arg(Formatter::invalid_option_message()))?;
+        .ok_or_else(|| napi_error(ProjectError::Lint(LintError::UnknownFormatter)))?;
     let results = results
         .as_array()
-        .ok_or_else(|| invalid_arg("results must be an array"))?;
+        .ok_or_else(|| usage_error(UsageError::InvalidResults))?;
 
     let mut parsed = Vec::with_capacity(results.len());
     for result in results {
@@ -705,7 +718,7 @@ pub fn format_lint_report(
         .and_then(Value::as_str)
         .filter(|cwd| !cwd.is_empty())
         .map(PathBuf::from);
-    let process_cwd = std::env::current_dir().map_err(invalid_arg)?;
+    let process_cwd = std::env::current_dir().map_err(io_error)?;
     let cwd_path = cwd.as_deref().unwrap_or(&process_cwd);
     let color = return_value
         .get("color")

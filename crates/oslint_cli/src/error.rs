@@ -2,71 +2,56 @@
 
 use std::{fmt, io, path::Path};
 
-use oslint::ProjectError;
+use oslint::{ErrorKind, ProjectError};
 
 use super::{EXIT_CONFIG, EXIT_FAILURE, EXIT_USAGE};
 
 /// A failure that ends the run after printing its message to stderr.
 #[derive(Debug)]
 pub(super) struct CliError {
-    kind: CliErrorKind,
+    kind: ErrorKind,
     message: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CliErrorKind {
-    Failure,
-    Usage,
-    Config,
-}
-
-impl CliErrorKind {
-    const fn exit_code(self) -> u8 {
-        match self {
-            Self::Failure => EXIT_FAILURE,
-            Self::Usage => EXIT_USAGE,
-            Self::Config => EXIT_CONFIG,
-        }
-    }
-}
-
 impl CliError {
-    pub(super) fn failure(error: impl fmt::Display) -> Self {
+    fn new(kind: ErrorKind, error: impl fmt::Display) -> Self {
         Self {
-            kind: CliErrorKind::Failure,
+            kind,
             message: error.to_string(),
         }
     }
 
-    pub(super) fn usage(error: impl fmt::Display) -> Self {
-        Self {
-            kind: CliErrorKind::Usage,
-            message: error.to_string(),
-        }
+    /// Runtime failures that are not I/O (exit 1).
+    pub(super) fn failure(error: impl fmt::Display) -> Self {
+        Self::new(ErrorKind::Lint, error)
     }
 
     pub(super) fn config(error: impl fmt::Display) -> Self {
-        Self {
-            kind: CliErrorKind::Config,
-            message: error.to_string(),
-        }
+        Self::new(ErrorKind::Config, error)
     }
 
-    pub(super) fn io(path: &Path, error: io::Error) -> Self {
-        Self::failure(format!("{}: {error}", path.display()))
+    pub(super) fn io(error: impl fmt::Display) -> Self {
+        Self::new(ErrorKind::Io, error)
+    }
+
+    pub(super) fn io_path(path: &Path, error: io::Error) -> Self {
+        Self::io(format!("{}: {error}", path.display()))
     }
 
     pub(super) fn exit_code(&self) -> u8 {
-        self.kind.exit_code()
+        match self.kind {
+            ErrorKind::Usage => EXIT_USAGE,
+            ErrorKind::Config => EXIT_CONFIG,
+            ErrorKind::Io | ErrorKind::Lint => EXIT_FAILURE,
+        }
     }
 }
 
 impl From<ProjectError> for CliError {
     fn from(error: ProjectError) -> Self {
-        match error {
-            ProjectError::Usage(message) => Self::usage(message),
-            ProjectError::Failure(message) => Self::failure(message),
-            ProjectError::Config(message) => Self::config(message),
+        Self {
+            kind: error.kind(),
+            message: error.to_string(),
         }
     }
 }
