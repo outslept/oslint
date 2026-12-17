@@ -27,8 +27,14 @@ harness = false
 name = "fix"
 harness = false
 
+[[bin]]
+name = "oslint-bench"
+path = "src/bin/oslint-bench/main.rs"
+
 [dependencies]
+clap = { workspace = true }
 criterion2 = { workspace = true }
 oslint = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 ureq = { workspace = true, features = ["rustls"] }

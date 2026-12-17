@@ -1,4 +1,5 @@
 /target
+tasks/benchmark/.workspaces/
 /napi/node_modules/
 /napi/npm/
 /napi/artifacts/

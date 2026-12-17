@@ -62,6 +62,15 @@ conformance-check:
 benchmark *args:
     cargo bench --locked -p oslint-benchmark {{args}}
 
+# Run system benchmarks over synthetic workspaces (API and CLI modes).
+benchmark-system *args:
+    cargo build --locked --release --bin oslint
+    cargo run --locked --release -p oslint-benchmark --bin oslint-bench -- system {{args}}
+
+# Run a single-rule benchmark: `just benchmark-rule value-keyword-case lower`.
+benchmark-rule *args:
+    cargo run --locked --release -p oslint-benchmark --bin oslint-bench -- rule {{args}}
+
 # The full CI quality gate, runnable locally.
 check: check-versions fmt-check clippy-strict test conformance-check shear typos deny workflows
 

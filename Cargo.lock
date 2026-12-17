@@ -879,8 +879,10 @@ dependencies = [
 name = "oslint-benchmark"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "criterion2",
  "oslint",
+ "serde",
  "serde_json",
  "ureq",
 ]

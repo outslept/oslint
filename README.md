@@ -359,6 +359,8 @@ just check          # formatting, clippy, tests, conformance check, dependency a
 just build          # release binary
 just conformance    # run the conformance suite and refresh snapshots
 just benchmark      # run the Criterion benchmarks
+just benchmark-system # generated-workspace API/CLI benchmarks
+just benchmark-rule value-keyword-case lower # single-rule benchmark
 just napi           # install, build and test the Node-API package
 just example        # lint the example project
 just playground     # run the local playground dev server
