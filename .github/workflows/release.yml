@@ -14,11 +14,13 @@ concurrency:
 
 jobs:
   build:
-    uses: ./.github/workflows/ci.yml
+    name: Build
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint does not yet accept the $/... form
     with:
       release: true
 
   pack:
+    name: Pack npm packages
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -51,7 +53,7 @@ jobs:
           npm pack --ignore-scripts --pack-destination "$packages/bindings" ./npm/*
           npm pack --ignore-scripts --pack-destination "$packages"
       - name: Test clean install from tarballs
-        run: |
+        run: | # zizmor: ignore[adhoc-packages] installs local release tarballs offline for the smoke test
           smoke="$RUNNER_TEMP/oslint-smoke"
           packages="$RUNNER_TEMP/packages"
           npm install --offline --ignore-scripts --no-package-lock --no-audit --no-fund --prefix "$smoke" \
@@ -68,6 +70,7 @@ jobs:
           compression-level: 0
 
   npm:
+    name: Publish npm packages
     needs: pack
     if: github.event_name == 'push' && github.repository == 'outslept/oslint'
     runs-on: ubuntu-24.04
@@ -75,7 +78,7 @@ jobs:
     environment: npm
     permissions:
       contents: read
-      id-token: write
+      id-token: write # npm trusted publishing
     steps:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -100,12 +103,13 @@ jobs:
           done
 
   github-release:
+    name: Publish GitHub release
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: write # create the GitHub release
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:

@@ -30,10 +30,12 @@ clippy-strict:
 test:
     cargo test --locked --workspace --all-targets --all-features
 
-# Install hygiene tools used by CI (one-time local setup; needs Cargo).
+# Install hygiene tools used by CI (one-time local setup; needs Cargo and Go).
 hygiene-install:
     cargo install --locked cargo-shear typos-cli
     cargo install --locked cargo-deny --version 0.22.3
+    cargo install --locked zizmor --version 1.33.1
+    go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 # Check for unused Rust dependencies.
 shear:
@@ -42,6 +44,11 @@ shear:
 # Check spelling while preserving intentional malformed CSS fixtures.
 typos:
     typos --config .typos.toml
+
+# Lint GitHub Actions workflows.
+workflows:
+    actionlint
+    zizmor --pedantic --format=github .github/workflows
 
 # Run Stylelint conformance suite and update snapshots (or filter: `just conformance color -v`).
 conformance *args:
@@ -55,8 +62,8 @@ conformance-check:
 benchmark *args:
     cargo bench --locked -p oslint-benchmark {{args}}
 
-# The full CI Rust quality gate, runnable locally.
-check: check-versions fmt-check clippy-strict test conformance-check shear typos deny
+# The full CI quality gate, runnable locally.
+check: check-versions fmt-check clippy-strict test conformance-check shear typos deny workflows
 
 # --- Build and run -----------------------------------------------------------
 
