@@ -56,6 +56,10 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-targets --all-features
       - run: cargo test --locked --workspace --doc --all-features
+      - name: Check docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --lib --all-features --no-deps
 
   rust-platforms:
     name: Rust (${{ matrix.target }})
