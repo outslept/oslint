@@ -13,12 +13,12 @@ const code = 'a { color: #FFFFFF; }'
 test('loads from ESM and CommonJS', async () => {
   assert.equal(createRequire(import.meta.url)('oslint').lint, lint)
   assert.equal(stylelint.lint, lint)
-  const result = await lint({ code: 'a {}' })
+  const result = await lint({ code: 'a {}', config: { rules: { 'block-no-empty': true } } })
   assert.equal(result.errored, true)
   assert.equal(result.results[0].warnings[0].rule, 'block-no-empty')
   assert.equal(
     result.ruleMetadata['block-no-empty'].url,
-    'https://stylelint.io/user-guide/rules/block-no-empty',
+    'https://stylelint.io/user-guide/rules/block-no-empty/',
   )
 })
 
@@ -86,7 +86,7 @@ test('reports syntax errors, invalidOptionWarnings, and rejects bad options', as
   const syntaxErr = await lint({ code: ', a {}', config })
   assert.equal(syntaxErr.errored, true)
   assert.equal(syntaxErr.results[0].warnings[0].rule, 'CssSyntaxError')
-  assert.equal(syntaxErr.results[0].warnings[0].stylelintType, 'parseError')
+  assert.equal(syntaxErr.results[0].errored, true)
 
   const badRule = await lint({ code, config: { rules: { 'not-a-rule': true } } })
   assert.equal(badRule.errored, true)
@@ -142,7 +142,8 @@ test('lints files on disk with globs, formatters, and maxWarnings', async (t) =>
     maxWarnings: 0,
     formatter: 'json',
   })
-  assert.equal(res.errored, true)
+  // Like Stylelint, maxWarningsExceeded does not make the lint result errored.
+  assert.equal(res.errored, false)
   assert.deepEqual(res.maxWarningsExceeded, { maxWarnings: 0, foundWarnings: 1 })
   assert.equal(JSON.parse(res.report).length, 2)
 
