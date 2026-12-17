@@ -11,6 +11,10 @@ description = "Command line interface and language server entry point for oslint
 [lints]
 workspace = true
 
+[lib]
+name = "oslint_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "oslint"
 path = "src/main.rs"

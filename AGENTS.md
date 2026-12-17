@@ -103,8 +103,10 @@ Workspace crates above the core library:
 - `crates/oslint_language_server` — library with no `main.rs`; depends on `oslint` and owns
   the Stylelint-compatible LSP surface (settings under `stylelint`, diagnostics, code
   actions, completions, formatting, commands).
-- `crates/oslint_cli` — the `oslint` binary and CLI (argument parsing, printing issues, exit
-  codes, `--lsp`); depends on `oslint` and `oslint_language_server`.
+- `crates/oslint_cli` - the `oslint` binary and CLI app crate (`src/lib.rs` plus a thin
+  `src/main.rs`, with flat `error`, `lsp`, `output` and `report` modules); owns argument
+  parsing, printing issues, exit codes and `--lsp`; depends on `oslint` and
+  `oslint_language_server`.
 - `crates/oslint` — the linter library only. The root of `crates/oslint/src` stays flat and
   small: `lib.rs`, `format.rs` and the module directories `config`, `lint`, `project`, `rules`,
   `utils`. `diagnostic` (with `LineIndex` and `Issue`) is part of `lint`; `LintPatch` lives
@@ -112,7 +114,7 @@ Workspace crates above the core library:
   under `project`. The old root-level paths are kept as `pub use` re-exports in `lib.rs`.
 - The CLI prints issues and picks exit codes. Nothing in `oslint` prints or exits.
 - `fs` / `env` access in the core library only in `project::{mod, walk}` and `config/load.rs`;
-  the CLI crate may use them in its `main`/`cli` modules. Everything else takes text and values.
+  the CLI crate may use them in its `lib`/`main` modules. Everything else takes text and values.
 - `lint` is the rule-facing API and has no `crate::rules|project|config` imports.
   `config` has no `crate::project` imports. Rules touch `project`/`config` only under
   `#[cfg(test)]` (the `rules::tester` module).
