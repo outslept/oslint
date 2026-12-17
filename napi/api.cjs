@@ -62,3 +62,9 @@ const api = {
 api.default = api
 
 module.exports = api
+// Static assignments let Node's CommonJS lexer expose named ESM imports.
+module.exports.version = version
+module.exports.lint = lint
+module.exports.resolveConfig = resolveConfig
+module.exports.formatters = formatters
+module.exports.__runCli = binding.__runCli
