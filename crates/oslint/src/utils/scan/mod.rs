@@ -28,10 +28,8 @@ mod value;
 
 pub use at_rule::*;
 pub use declaration::*;
-pub use gap::*;
 pub use media::*;
 pub use nesting::*;
 pub use selector::*;
 pub use skip::*;
-pub use unsorted::*;
 pub use value::*;

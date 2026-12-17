@@ -27,9 +27,6 @@ use crate::{
     },
 };
 
-/// Type alias for the [`R`] rule struct.
-pub type SelectorMaxPseudoClass = R;
-
 /// Formats the diagnostic message when a selector exceeds the maximum pseudo-class count.
 #[must_use]
 pub fn expected_message(selector: &str, max: u64) -> String {

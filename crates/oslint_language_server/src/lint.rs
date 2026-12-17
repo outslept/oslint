@@ -3,12 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use oslint::{
-    LintPatch, Syntax,
+    ConfigPool, Ignores, LintFlags, LintPatch, LintSettings, LoadedConfig, SourceText, Syntax,
+    custom_url,
     diagnostic::{EditInfo, LineIndex, StylelintWarning},
     file_kind::{FileKind, syntax_from_name},
-    project::{
-        self, ConfigPool, Ignores, LintFlags, LintSettings, LoadedConfig, SourceText, custom_url,
-    },
+    lint_source,
     runner::FixMode,
 };
 use serde_json::Value;
@@ -360,7 +359,7 @@ pub(crate) fn lint_text(
     } else {
         language_syntax
     };
-    let mut linted = project::lint_source(
+    let mut linted = lint_source(
         source,
         path,
         config,

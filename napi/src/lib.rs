@@ -4,7 +4,8 @@ use napi::{
 };
 use napi_derive::napi;
 use oslint::{
-    Syntax,
+    ConfigPool, FileCache, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, RunRule, Syntax,
+    absolute, custom_url,
     diagnostic::StylelintWarning,
     file_kind::syntax_from_name,
     format::{
@@ -12,10 +13,7 @@ use oslint::{
         InvalidOptionWarning as ReportInvalidOption, Item, ItemFix, ParseError as ReportParseError,
         RuleMetadata, Severity, Terminal, render,
     },
-    project::{
-        ConfigPool, FileCache, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, absolute,
-        lint_files_cached, lint_source,
-    },
+    lint_files_cached, lint_source,
     runner::FixMode,
 };
 use serde_json::{Map, Value};
@@ -193,7 +191,7 @@ struct FileOutcome {
     result: LintResult,
     raw: Vec<StylelintWarning>,
     /// The rules that ran, for `ruleMetadata`.
-    rules: Vec<oslint::project::RunRule>,
+    rules: Vec<RunRule>,
     fixed_rules: Vec<(String, usize)>,
 }
 
@@ -373,7 +371,7 @@ fn file_outcome(
                 rule: w.rule.to_owned(),
                 severity: w.severity.to_owned(),
                 text: w.text.clone(),
-                url: oslint::project::custom_url(&rules, w.rule).map(str::to_owned),
+                url: custom_url(&rules, w.rule).map(str::to_owned),
                 stylelint_type: None,
             }
         })
@@ -744,7 +742,7 @@ impl Task for LintTask {
 
 #[napi(js_name = "__runCli", skip_typescript, strict, catch_unwind)]
 pub fn run_cli(args: Vec<String>) -> u32 {
-    u32::from(oslint::cli::run(args.into_iter().map(OsString::from)))
+    u32::from(oslint_cli::run(args.into_iter().map(OsString::from)))
 }
 
 /// Resolves the effective configuration for a file as JSON, backing `resolveConfig`

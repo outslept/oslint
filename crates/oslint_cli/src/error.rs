@@ -2,7 +2,7 @@
 
 use std::{fmt, io, path::Path};
 
-use oslint::project::ProjectError;
+use oslint::ProjectError;
 
 use super::{EXIT_CONFIG, EXIT_FAILURE, EXIT_USAGE};
 

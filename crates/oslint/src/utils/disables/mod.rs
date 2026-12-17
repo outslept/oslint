@@ -9,10 +9,7 @@ mod assign;
 
 use std::fmt;
 
-pub(crate) use assign::{
-    CommentKind, DisableComment, DisabledRange, DisabledRanges, RULE_NAME_ALL,
-    assign_disabled_ranges,
-};
+pub(crate) use assign::{DisableComment, DisabledRanges, RULE_NAME_ALL, assign_disabled_ranges};
 
 /// The ordering mistake a configuration comment made, without its position.
 ///
@@ -64,6 +61,7 @@ impl DisableError {
 
     /// The ordering mistake that aborted the file.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn kind(&self) -> &DisableErrorKind {
         &self.kind
     }
@@ -73,6 +71,7 @@ impl DisableError {
     /// 0-based and measured in UTF-8 bytes; the line numbers in disabled ranges
     /// are 1-based.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn offset(&self) -> u32 {
         self.offset
     }

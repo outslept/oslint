@@ -1,21 +1,19 @@
 //! Declaration-level scanners: direct declarations, statement heads, custom properties, hex colours.
 
-use super::{
-    at_rule::*, gap::*, media::*, nesting::*, selector::*, skip::*, unsorted::*, value::*,
-};
-use crate::utils::{
-    at_rule_prelude_span, decl_value_span, has_important, is_valid_hex,
-    reference::{LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, in_set_ignore_case},
-    text::{skip_comment, skip_quoted, trim_subslice},
-};
+use super::skip::*;
+#[cfg(test)]
+use super::unsorted::*;
+use crate::utils::text::{skip_comment, skip_quoted};
+#[cfg(test)]
+use crate::utils::{has_important, text::trim_subslice};
 use oxc_css_parser::{
     Span,
-    ast::{AtRule, Declaration, QualifiedRule, Statement},
-    token::Comment,
+    ast::{Declaration, Statement},
 };
 
 /// A declaration-like statement found by [`scan_direct_declarations`].
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub struct ScannedDecl<'a> {
     /// Trimmed property text before the first colon, as written in the source.
     pub prop: &'a str,
@@ -32,6 +30,7 @@ pub struct ScannedDecl<'a> {
 /// `block_span` includes both braces; its interior must lie on UTF-8 character
 /// boundaries. Returns matches in source order, skipping nested blocks and
 /// statements beginning with `@`. The final declaration can omit its semicolon.
+#[cfg(test)]
 pub fn scan_direct_declarations<'a>(source: &'a str, block_span: Span) -> Vec<ScannedDecl<'a>> {
     let start = (block_span.start as usize + 1).min(source.len());
     let end = (block_span.end as usize)
@@ -92,6 +91,7 @@ pub fn scan_direct_declarations<'a>(source: &'a str, block_span: Span) -> Vec<Sc
     decls
 }
 
+#[cfg(test)]
 pub(super) fn parse_scanned_decl<'a>(
     source: &'a str,
     start: usize,
@@ -296,186 +296,6 @@ pub(super) fn scan_declarations_and_at_property_in<'a, F>(
     }
 }
 
-/// Scans declaration values in `source` (including preprocessor variable declarations)
-/// for valid 3-, 4-, 6-, and 8-digit hex color word tokens outside `url(...)` arguments,
-/// invoking `on_hex(word, span)` for each match.
-pub fn for_each_hex_color_in_declarations<'a>(
-    source: &'a str,
-    mut on_hex: impl FnMut(&'a str, Span),
-) {
-    if !source.contains('#') {
-        return;
-    }
-    let bytes = source.as_bytes();
-    let len = bytes.len();
-    let mut pos = 0usize;
-    let mut paren_depth = 0usize;
-    let mut colon_pos: Option<usize> = None;
-    let mut at_stmt_start = true;
-    let mut is_at_rule_stmt = false;
-
-    while pos < len {
-        let b = bytes[pos];
-        if b.is_ascii_whitespace() {
-            pos += 1;
-            continue;
-        }
-        if b == b'\\' {
-            at_stmt_start = false;
-            pos = (pos + 2).min(len);
-            continue;
-        }
-        if let Some(next) =
-            skip_any_comment(bytes, pos, 0, len).or_else(|| skip_comment_or_string(bytes, pos, len))
-        {
-            if matches!(b, b'"' | b'\'') {
-                at_stmt_start = false;
-            }
-            pos = next;
-            continue;
-        }
-        if at_stmt_start && paren_depth == 0 {
-            is_at_rule_stmt = b == b'@';
-            at_stmt_start = false;
-        }
-        if b == b'(' {
-            paren_depth += 1;
-            pos += 1;
-            continue;
-        }
-        if b == b')' {
-            paren_depth = paren_depth.saturating_sub(1);
-            pos += 1;
-            continue;
-        }
-        if paren_depth == 0 {
-            if b == b':' && colon_pos.is_none() && !is_at_rule_stmt {
-                colon_pos = Some(pos);
-                pos += 1;
-                continue;
-            }
-            if b == b'{' {
-                if pos > 0
-                    && bytes[pos - 1] == b'#'
-                    && let Some(next) = skip_interpolation_brace(bytes, pos, len)
-                {
-                    pos = next;
-                    continue;
-                }
-                colon_pos = None;
-                at_stmt_start = true;
-                is_at_rule_stmt = false;
-                pos += 1;
-                continue;
-            }
-            if b == b';' || b == b'}' {
-                if let Some(colon) = colon_pos {
-                    scan_hex_colors_in_value_range(source, colon + 1, pos, &mut on_hex);
-                }
-                colon_pos = None;
-                at_stmt_start = true;
-                is_at_rule_stmt = false;
-                pos += 1;
-                continue;
-            }
-        }
-        pos += 1;
-    }
-
-    if let Some(colon) = colon_pos {
-        scan_hex_colors_in_value_range(source, colon + 1, len, &mut on_hex);
-    }
-}
-
-pub(super) fn scan_hex_colors_in_value_range<'a>(
-    source: &'a str,
-    val_start: usize,
-    val_end: usize,
-    on_hex: &mut impl FnMut(&'a str, Span),
-) {
-    let bytes = source.as_bytes();
-    let mut i = val_start;
-    while i < val_end {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() || matches!(b, b',' | b':' | b'(' | b')' | b';') {
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < val_end && bytes[i + 1] == b'*' {
-            i = skip_comment(&bytes[..val_end], i);
-            continue;
-        }
-        if b == b'/'
-            && i + 1 < val_end
-            && bytes[i + 1] == b'/'
-            && (i == val_start || bytes[i - 1] != b':')
-        {
-            i += 2;
-            while i < val_end && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'/' {
-            i += 1;
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            i = skip_quoted(&bytes[..val_end], i);
-            continue;
-        }
-        let word_start = i;
-        while i < val_end {
-            let cur = bytes[i];
-            if cur == b'\\' {
-                i = (i + 2).min(val_end);
-                continue;
-            }
-            if cur == b'#'
-                && i + 1 < val_end
-                && bytes[i + 1] == b'{'
-                && let Some(next) = skip_interpolation_brace(bytes, i + 1, val_end)
-            {
-                i = next;
-                continue;
-            }
-            if cur.is_ascii_whitespace()
-                || matches!(
-                    cur,
-                    b',' | b'/' | b'(' | b')' | b'{' | b'}' | b';' | b':' | b'"' | b'\''
-                )
-            {
-                break;
-            }
-            i += 1;
-        }
-        let word_end = i;
-        if word_start == word_end {
-            i += 1;
-            continue;
-        }
-        let word = &source[word_start..word_end];
-        if word_end < val_end && bytes[word_end] == b'(' {
-            if word.eq_ignore_ascii_case("url") {
-                i = find_matching_paren_in_range(bytes, word_end, val_end)
-                    .map_or(val_end, |close| close + 1);
-            } else {
-                i = word_end + 1;
-            }
-            continue;
-        }
-        if crate::utils::is_valid_hex(word) {
-            on_hex(
-                word,
-                Span {
-                    start: word_start as u32,
-                    end: word_end as u32,
-                },
-            );
-        }
-    }
-}
-
 /// Extracts the standard CSS property name and its span from a declaration,
 /// excluding preprocessor variables (`$scss`, `namespace.$scss`, `@less`),
 /// interpolations, and Less property merges (`transform+:`, `transform+_:`).
@@ -524,21 +344,12 @@ pub fn collect_stylesheet_declarations<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxc_css_parser::token::CommentKind;
 
     fn sp(start: u32, end: u32) -> Span {
         Span { start, end }
     }
 
     type DeclCase<'a> = (&'a str, &'a [(&'a str, bool, &'a str)]);
-
-    fn comment(start: u32, end: u32) -> Comment<'static> {
-        Comment {
-            content: "",
-            kind: CommentKind::Block,
-            span: sp(start, end),
-        }
-    }
 
     fn decls(src: &str) -> Vec<(&str, bool, &str)> {
         let open = src.find('{').unwrap() as u32;

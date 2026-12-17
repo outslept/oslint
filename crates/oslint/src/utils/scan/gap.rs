@@ -1,9 +1,11 @@
 //! Whitespace and lexical context immediately before a node.
 
+#[cfg(test)]
 use oxc_css_parser::token::Comment;
 
 /// Whitespace and lexical context immediately before a node, from [`analyze_preceding_gap`].
 #[derive(Debug, Clone, Copy)]
+#[cfg(test)]
 pub struct PrecedingGap<'a> {
     /// No bytes other than ASCII whitespace precede the node.
     pub is_first_in_file: bool,
@@ -37,6 +39,7 @@ pub struct PrecedingGap<'a> {
 /// With `"a {}\r\n\r\nb {}"` at offset `8`, the gap starts at `4`, the indent
 /// starts at `8`, and the newline count is `2`.
 #[must_use]
+#[cfg(test)]
 pub fn analyze_preceding_gap<'a>(
     source: &'a str,
     comments: &[Comment<'_>],
@@ -104,6 +107,7 @@ pub fn analyze_preceding_gap<'a>(
 /// A comment counts as "preceding" the next node unless it sits on the same line
 /// as a `}` that ends the previous node (Stylelint skips such shared-line comments
 /// and examines the previous node itself).
+#[cfg(test)]
 fn starts_own_line_or_follows_code(source: &str, comment_start: usize) -> bool {
     let before = source.get(..comment_start).unwrap_or("");
     let trimmed = before.trim_end();
@@ -111,6 +115,7 @@ fn starts_own_line_or_follows_code(source: &str, comment_start: usize) -> bool {
 }
 
 /// Returns the first word of the statement that ends at the `;` at index `semicolon`.
+#[cfg(test)]
 fn previous_statement_head(source: &str, semicolon: usize) -> &str {
     let bytes = source.as_bytes();
     let mut scan = semicolon;

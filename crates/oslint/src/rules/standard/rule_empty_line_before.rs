@@ -25,6 +25,7 @@ use oxc_css_parser::ast::{Statement, Stylesheet};
 /// Diagnostic message when an empty line is required before a rule.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub const fn expected_message() -> &'static str {
     "Expected empty line before rule"
 }
@@ -32,6 +33,7 @@ pub const fn expected_message() -> &'static str {
 /// Diagnostic message when an empty line is disallowed before a rule.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub const fn rejected_message() -> &'static str {
     "Expected no empty line before rule"
 }

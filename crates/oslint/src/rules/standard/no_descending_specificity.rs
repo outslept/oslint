@@ -93,6 +93,7 @@ crate::define_oslint_rule! {
 }
 
 /// Formats the diagnostic message when a lower-specificity selector follows a higher-specificity one.
+#[cfg(test)]
 #[must_use]
 pub fn expected_message(
     subsequent: &str,

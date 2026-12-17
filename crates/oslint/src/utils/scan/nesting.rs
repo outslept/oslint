@@ -1,18 +1,6 @@
 //! Nested selector resolution.
 
-use super::{
-    at_rule::*, declaration::*, gap::*, media::*, selector::*, skip::*, unsorted::*, value::*,
-};
-use crate::utils::{
-    at_rule_prelude_span, decl_value_span, is_valid_hex,
-    reference::{LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, in_set_ignore_case},
-    text::{skip_comment, skip_quoted, trim_subslice},
-};
-use oxc_css_parser::{
-    Span,
-    ast::{AtRule, Declaration, QualifiedRule, Statement},
-    token::Comment,
-};
+use super::skip::*;
 
 /// Formats the parent selector expression for CSS Nesting substitution, wrapping in `:is(...)`
 /// if there are multiple parent selectors or if the single parent selector is complex.
@@ -103,52 +91,4 @@ pub fn resolve_nested_rule_selectors(
             }
         })
         .collect()
-}
-
-/// Replaces trailing selector commas immediately preceding `{` (with only whitespace or comments
-/// in between) with spaces of the same byte length so `oxc_css_parser` can parse rules like
-/// `b a, { color: red; }` while preserving all byte offsets.
-#[must_use]
-pub fn blank_trailing_selector_commas(source: &str) -> Option<String> {
-    use crate::utils::text::{skip_comment, skip_quoted};
-
-    let bytes = source.as_bytes();
-    let len = bytes.len();
-    let mut commas_to_blank = Vec::new();
-    let mut i = 0usize;
-    while i < len {
-        match bytes[i] {
-            b'\\' => i = skip_escape(source, i),
-            b'"' | b'\'' => i = skip_quoted(bytes, i),
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
-            b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
-                i = skip_line_comment_bounded(bytes, i, len);
-            }
-            b',' => {
-                let comma_idx = i;
-                let mut j = skip_ws_and_comments_bounded(bytes, i + 1, len);
-                while j + 1 < len && bytes[j] == b'/' && bytes[j + 1] == b'/' {
-                    j = skip_line_comment_bounded(bytes, j, len);
-                    j = skip_ws_and_comments_bounded(bytes, j, len);
-                }
-                if j < len && bytes[j] == b'{' {
-                    commas_to_blank.push(comma_idx);
-                }
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    if commas_to_blank.is_empty() {
-        return None;
-    }
-    let mut out = String::with_capacity(len);
-    let mut last = 0usize;
-    for idx in commas_to_blank {
-        out.push_str(&source[last..idx]);
-        out.push(' ');
-        last = idx + 1;
-    }
-    out.push_str(&source[last..]);
-    Some(out)
 }

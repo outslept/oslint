@@ -5,9 +5,11 @@ use super::skip::{
     skip_any_comment, skip_comment_or_string_bounded, skip_interpolation_brace,
     skip_ws_and_comments_bounded, trim_trailing_ws_and_comments,
 };
+#[cfg(test)]
+use crate::utils::text::trim_subslice;
 use crate::utils::{
     NESTING_SUPPORTED_AT_KEYWORDS, at_rule_descriptors, has_interpolation, in_set_ignore_case,
-    text::{skip_quoted, trim_subslice},
+    text::skip_quoted,
 };
 use oxc_css_parser::{
     Span,
@@ -20,6 +22,7 @@ use oxc_css_parser::{
 /// whitespace removed and internal comments retained. The scan stops a prelude
 /// at a top-level `{`, `;`, `}`, or end of input, so even `@import url(foo.css`
 /// yields `url(foo.css` when the target is `import`.
+#[cfg(test)]
 pub fn scan_at_rule_preludes<'a>(source: &'a str, target_name: &str) -> Vec<(Span, &'a str)> {
     let bytes = source.as_bytes();
     let len = bytes.len();
@@ -56,6 +59,7 @@ pub fn scan_at_rule_preludes<'a>(source: &'a str, target_name: &str) -> Vec<(Spa
 /// Finds the end of the prelude that starts at `from`: the first top-level
 /// `{`, `;`, `}` (outside parentheses, brackets, strings, comments, and
 /// interpolation), or the end of input.
+#[cfg(test)]
 fn prelude_end(bytes: &[u8], from: usize) -> usize {
     let len = bytes.len();
     let mut j = from;

@@ -1,24 +1,30 @@
 //! OSlint lints and fixes CSS, SCSS, Sass, and Less stylesheets.
 //!
-//! See [`rules`] for rule configuration and CSS examples, and [`utils`] for the
-//! source, AST, and configuration helpers used by rule implementations.
+//! See [`mod@format`] for report rendering and [`rules`] for rule metadata traits.
 
-pub mod config;
+mod config;
 pub mod format;
 mod lint;
-pub mod project;
+mod project;
 pub mod rules;
-pub mod utils;
+mod utils;
 
-pub use lint::LintPatch;
-pub(crate) use lint::context;
+pub use config::{Config, ConfigError, ConfigStore, ResolvedConfig};
 pub use lint::diagnostic;
-pub use lint::diagnostic::LineIndex;
+pub use lint::{DisableReportSetting, LintPatch};
 pub use oxc_css_parser::Syntax;
-pub use project::{file_kind, runner, walk};
+pub use project::file_kind;
+pub use project::runner;
+pub use project::{
+    ConfigPool, FileCache, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, ProjectError,
+    RunRule, SourceText, absolute, custom_url, lint_file, lint_files, lint_files_cached,
+    lint_source,
+};
+pub use utils::text::strip_terminal_sequences;
+
+pub(crate) use lint::context;
 #[cfg(test)]
 pub(crate) use rules::tester;
-use std::path::Path;
 
 /// The Stylelint release whose behavior oslint mirrors.
 ///
@@ -26,13 +32,6 @@ use std::path::Path;
 /// version. Changing it is a deliberate act: re-run the conformance suite against the new
 /// release and update the "Known deviations" table in `AGENTS.md` in the same change.
 pub const STYLELINT_PARITY_VERSION: &str = "18.2.0";
-
-/// Syntax of a stylesheet file, or `None` for unknown and embedded kinds.
-pub fn syntax_for_path(path: &Path) -> Option<Syntax> {
-    file_kind::FileKind::from_path(path)
-        .filter(|kind| !kind.is_embedded())
-        .map(file_kind::FileKind::syntax)
-}
 
 #[cfg(test)]
 mod tests {

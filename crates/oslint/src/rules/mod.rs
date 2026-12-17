@@ -14,29 +14,27 @@ mod setting;
 pub(crate) mod tester;
 mod validate;
 
-pub use executable::{CssRuleRunner, ExecutableRule};
+#[cfg(test)]
+pub(crate) use executable::CssRuleRunner;
+pub(crate) use executable::ExecutableRule;
 // `RuleMeta`, `RuleCategory` and `RuleFixMeta` are referenced by the rule macros.
+pub(crate) use rule::RuleEnum;
 pub use rule::{
-    CssRule, RuleCategory, RuleEnum, RuleFixMeta, RuleMeta, RuleRunFunctionsImplemented, RuleRunner,
+    CssRule, RuleCategory, RuleFixMeta, RuleMeta, RuleRunFunctionsImplemented, RuleRunner,
 };
-pub use setting::{
-    CommonOptions, RuleCustomMessage, RuleSetting, RuleSettings, parse_rule_setting,
-};
-
 pub(crate) use rule_set::RuleSet;
+use setting::RuleCustomMessage;
 pub(crate) use setting::parse_severity;
+pub(crate) use setting::{RuleSetting, RuleSettings, parse_rule_setting};
 pub(crate) use validate::validate_setting;
 
 use rule_set::ActiveRule;
 
-pub mod less;
-pub use less::*;
-pub mod order;
-pub use order::*;
-pub mod scss;
-pub use scss::*;
-pub mod standard;
-pub use standard::*;
+pub(crate) mod less;
+pub(crate) mod order;
+pub(crate) mod scss;
+pub(crate) mod standard;
+pub(crate) use standard::*;
 
 /// Builds the active rules for a configuration, in deterministic name order.
 ///

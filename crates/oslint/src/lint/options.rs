@@ -253,7 +253,7 @@ impl LanguageOptions {
     }
 }
 
-/// A partial set of [`LintOptions`]: `None` leaves the current value alone. Patches are
+/// A partial set of lint options: `None` leaves the current value alone. Patches are
 /// applied in order and later ones win.
 #[derive(Clone, Debug, Default)]
 pub struct LintPatch {

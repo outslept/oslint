@@ -2,7 +2,7 @@
 
 use std::{fs, io, io::Write as _, path::Path};
 
-use oslint::utils::text::strip_terminal_sequences;
+use oslint::strip_terminal_sequences;
 
 use super::error::{CliError, CliResult};
 

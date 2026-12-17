@@ -81,12 +81,6 @@ impl FontFamilyNoMissingGenericFamilyKeyword {
             ignore_font_families: parse_option_matchers(secondary, "ignoreFontFamilies"),
         }
     }
-
-    /// Alias for [`Self::from_config`] for consistency across rule constructors.
-    #[must_use]
-    pub fn from_secondary(secondary: Option<&serde_json::Map<String, serde_json::Value>>) -> Self {
-        Self::from_config(secondary)
-    }
 }
 
 /// CSS `font` shorthand system font keywords (`systemFontKeywords`).

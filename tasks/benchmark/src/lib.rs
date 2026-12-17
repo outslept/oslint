@@ -10,7 +10,7 @@ use std::{
 };
 
 pub use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
-use oslint::{LintPatch, Syntax, project::LoadedConfig};
+use oslint::{LintPatch, LoadedConfig, Syntax};
 
 pub struct BenchmarkFile {
     pub name: String,

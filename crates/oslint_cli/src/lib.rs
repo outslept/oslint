@@ -3,7 +3,7 @@
 //! `main.rs` only delegates to [`run`]; argument parsing, exit codes and the
 //! lint workflow live here, with reporting, output and LSP dispatch in flat
 //! submodules. The lint run itself (configs, ignores, linting, fixes) lives in
-//! `oslint::project`.
+//! the `oslint` library.
 
 mod error;
 mod lsp;
@@ -14,20 +14,17 @@ use std::{
     ffi::OsString,
     io::{self, IsTerminal, Read as _, Write as _},
     path::{Path, PathBuf},
-    process::ExitCode,
 };
 
 use clap::{CommandFactory, Parser, ValueEnum};
 
 use oslint::{
-    LintPatch,
+    ConfigPool, FileCache, Ignores, LintFlags, LintPatch, LintSettings, Linted, LoadedConfig,
+    RunRule, SourceText, absolute,
     diagnostic::{EditInfo, StylelintWarning},
     file_kind::syntax_from_name,
     format::{ColorChoice, Formatter, Terminal, color_enabled},
-    project::{
-        self, ConfigPool, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, SourceText,
-        absolute,
-    },
+    lint_files_cached,
     runner::FixMode,
 };
 
@@ -322,7 +319,7 @@ struct FileReport {
     /// Parallel to `warnings`; empty unless `--compute-edit-info` is active.
     edit_infos: Vec<Option<EditInfo>>,
     /// The rules that ran, for `ruleMetadata`.
-    rules: Vec<project::RunRule>,
+    rules: Vec<RunRule>,
     /// Applied fixes per rule, for the verbose formatter.
     fixed_rules: Vec<(String, usize)>,
 }
@@ -413,7 +410,7 @@ fn lint_source(
     let label = path.map_or_else(|| "<input css 1>".into(), |path| path.display().to_string());
     report_from(
         label,
-        project::lint_source(source, path, config, lint_settings(cli)),
+        oslint::lint_source(source, path, config, lint_settings(cli)),
     )
 }
 
@@ -424,7 +421,7 @@ struct ConfigGlobalOptions {
     cache: Option<bool>,
 }
 
-fn config_global_options(config: &oslint::config::Config) -> ConfigGlobalOptions {
+fn config_global_options(config: &oslint::Config) -> ConfigGlobalOptions {
     ConfigGlobalOptions {
         formatter: config.formatter().map(str::to_owned),
         allow_empty_input: config.allow_empty_input(),
@@ -481,7 +478,7 @@ fn lint_paths(
     pool: &mut ConfigPool,
     allow_empty_input: bool,
     use_cache: bool,
-    file_cache: &mut project::FileCache,
+    file_cache: &mut FileCache,
 ) -> CliResult<Vec<FileReport>> {
     let files = ignores.list_files(&cli.paths, cwd, allow_empty_input)?;
 
@@ -494,7 +491,7 @@ fn lint_paths(
     }
     report_config_issues(pool.configs(), cli.validate())?;
 
-    let linted = project::lint_files_cached(
+    let linted = lint_files_cached(
         &inputs,
         pool.configs(),
         lint_settings(cli),
@@ -646,7 +643,7 @@ fn lint(cli: Cli) -> CliResult<Exit> {
         CacheChoice::Disabled => false,
         CacheChoice::Auto => config_options.cache.unwrap_or(false),
     };
-    let mut file_cache = project::FileCache::new(
+    let mut file_cache = FileCache::new(
         cli.cache_location.as_deref(),
         cli.cache_strategy
             .as_deref()
@@ -681,21 +678,21 @@ fn lint(cli: Cli) -> CliResult<Exit> {
 }
 
 /// Runs the CLI and returns the process exit code.
-pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
+pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
     match Cli::try_parse_from(args) {
         Ok(cli) => match lint(cli) {
-            Ok(exit) => ExitCode::from(exit.exit_code()),
+            Ok(exit) => exit.exit_code(),
             Err(failure) => {
                 let _ = writeln!(io::stderr(), "{failure}");
-                ExitCode::from(failure.exit_code())
+                failure.exit_code()
             }
         },
         Err(error) => {
             let invalid = error.use_stderr();
             if error.print().is_err() {
-                return ExitCode::from(EXIT_FAILURE);
+                return EXIT_FAILURE;
             }
-            ExitCode::from(if invalid { EXIT_USAGE } else { EXIT_OK })
+            if invalid { EXIT_USAGE } else { EXIT_OK }
         }
     }
 }

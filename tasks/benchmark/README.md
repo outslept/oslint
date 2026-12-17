@@ -23,7 +23,7 @@ critcmp main pr
 
 Benches:
 
-- `linter` - `oslint::project::lint_source` with the syntax-matching standard
+- `linter` - `oslint::lint_source` with the syntax-matching standard
   preset (`standard`, `standard-scss`, `standard-less`).
 - `fix` - `lint_source` with `FixMode::Strict` and the same presets.
 

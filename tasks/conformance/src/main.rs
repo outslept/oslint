@@ -37,11 +37,8 @@ use std::process::{Command, ExitCode};
 
 use clap::Parser;
 use oslint::{
-    LintPatch, Syntax,
-    project::{
-        LintSettings, LoadedConfig, lint_source,
-        runner::{FixMode, edit_infos},
-    },
+    LintPatch, LintSettings, LoadedConfig, Syntax, lint_source,
+    runner::{FixMode, edit_infos},
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -633,7 +630,7 @@ fn lint_with(
     fix: bool,
     compute_edit_info: bool,
     path: Option<&Path>,
-) -> oslint::project::Linted {
+) -> oslint::Linted {
     lint_source(
         code,
         path,

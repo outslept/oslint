@@ -109,9 +109,11 @@ Workspace crates above the core library:
   `oslint_language_server`.
 - `crates/oslint` — the linter library only. The root of `crates/oslint/src` stays flat and
   small: `lib.rs`, `format.rs` and the module directories `config`, `lint`, `project`, `rules`,
-  `utils`. `diagnostic` (with `LineIndex` and `Issue`) is part of `lint`; `LintPatch` lives
+  `utils`. Internal modules are private; the public surface is re-exported from `lib.rs`
+  (`format`, `diagnostic`, `file_kind`, `runner` and rule-authoring traits remain module
+  paths). `diagnostic` (with `LineIndex` and `Issue`) is part of `lint`; `LintPatch` lives
   with `LintOptions` in `lint/options.rs`. `file_kind`, `runner`, `pass`, `fix`, `walk` live
-  under `project`. The old root-level paths are kept as `pub use` re-exports in `lib.rs`.
+  under `project`.
 - The CLI prints issues and picks exit codes. Nothing in `oslint` prints or exits.
 - `fs` / `env` access in the core library only in `project::{mod, walk}` and `config/load.rs`;
   the CLI crate may use them in its `lib`/`main` modules. Everything else takes text and values.

@@ -29,11 +29,11 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontFamilyQuoteMode {
     /// Quote family names that contain whitespace, digits, or punctuation other than hyphens.
-    AlwaysWhereRecommended,
+    WhereRecommended,
     /// Quote every family name that is not a keyword or system font keyword.
-    AlwaysUnlessKeyword,
+    UnlessKeyword,
     /// Quote family names only when required to form valid unquoted CSS identifiers.
-    AlwaysWhereRequired,
+    WhereRequired,
 }
 
 /// Formats the diagnostic message when quotes are required around `family`.
@@ -105,7 +105,7 @@ crate::define_oslint_rule! {
 impl Default for FontFamilyNameQuotes {
     fn default() -> Self {
         Self {
-            mode: FontFamilyQuoteMode::AlwaysWhereRecommended,
+            mode: FontFamilyQuoteMode::WhereRecommended,
         }
     }
 }
@@ -159,26 +159,14 @@ fn is_valid_unquoted_ident_sequence(s: &str) -> bool {
 }
 
 impl FontFamilyNameQuotes {
-    /// Constructs the rule from its primary configuration string.
-    #[must_use]
-    pub fn from_primary(primary: &serde_json::Value) -> Option<Self> {
-        let mode = match primary.as_str()? {
-            "always-where-recommended" => FontFamilyQuoteMode::AlwaysWhereRecommended,
-            "always-unless-keyword" => FontFamilyQuoteMode::AlwaysUnlessKeyword,
-            "always-where-required" => FontFamilyQuoteMode::AlwaysWhereRequired,
-            _ => return None,
-        };
-        Some(Self { mode })
-    }
-
     /// Returns `true` if a non-keyword `name` should be unquoted under the active mode.
     #[inline]
     #[must_use]
     fn should_unquote(&self, name: &str) -> bool {
         match self.mode {
-            FontFamilyQuoteMode::AlwaysWhereRecommended => is_recommended_unquoted(name),
-            FontFamilyQuoteMode::AlwaysUnlessKeyword => false,
-            FontFamilyQuoteMode::AlwaysWhereRequired => is_valid_unquoted_ident_sequence(name),
+            FontFamilyQuoteMode::WhereRecommended => is_recommended_unquoted(name),
+            FontFamilyQuoteMode::UnlessKeyword => false,
+            FontFamilyQuoteMode::WhereRequired => is_valid_unquoted_ident_sequence(name),
         }
     }
 
@@ -260,9 +248,9 @@ impl crate::rules::CssRule for FontFamilyNameQuotes {
     ) -> Option<Self> {
         let primary = primary?;
         let mode = match primary.as_str() {
-            Some("always-unless-keyword") => FontFamilyQuoteMode::AlwaysUnlessKeyword,
-            Some("always-where-required") => FontFamilyQuoteMode::AlwaysWhereRequired,
-            _ => FontFamilyQuoteMode::AlwaysWhereRecommended,
+            Some("always-unless-keyword") => FontFamilyQuoteMode::UnlessKeyword,
+            Some("always-where-required") => FontFamilyQuoteMode::WhereRequired,
+            _ => FontFamilyQuoteMode::WhereRecommended,
         };
         Some(FontFamilyNameQuotes { mode })
     }

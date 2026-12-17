@@ -80,18 +80,6 @@ impl Default for ImportNotation {
     }
 }
 
-impl ImportNotation {
-    /// Constructs the rule from the primary configuration option (`"url"` | `"string"`).
-    #[must_use]
-    pub fn from_config(primary: Option<&serde_json::Value>) -> Self {
-        let mode = match primary.and_then(serde_json::Value::as_str) {
-            Some("string") => ImportNotationMode::String,
-            _ => ImportNotationMode::Url,
-        };
-        Self { mode }
-    }
-}
-
 /// Formats the diagnostic message when an `@import` target does not match the configured notation.
 #[inline]
 #[must_use]

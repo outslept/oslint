@@ -10,14 +10,15 @@ use oxc_css_parser::{
     Span,
     ast::{
         AtRule, AttributeSelectorMatcherKind, Declaration, Function, FunctionName, Ident,
-        InterpolableIdent, InterpolableStr, QualifiedRule, SassVariableDeclaration, SelectorList,
-        Str,
+        InterpolableIdent, QualifiedRule, SassVariableDeclaration, SelectorList,
     },
 };
 
 use crate::utils::syntax::{
     has_interpolation, is_custom_property, is_standard_syntax_property, is_standard_syntax_selector,
 };
+#[cfg(test)]
+use oxc_css_parser::ast::{InterpolableStr, Str};
 
 /// Converts a byte count to a span offset, saturating at `u32::MAX`.
 ///
@@ -72,6 +73,7 @@ pub fn ident_name<'a>(ident: &'a InterpolableIdent<'a>) -> Option<&'a str> {
 /// Panics if the identifier span is not a valid slice of `source`.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn ident_raw<'a>(ident: &'a InterpolableIdent<'a>, source: &'a str) -> &'a str {
     let sp = ident_span(ident);
     &source[sp.start as usize..sp.end as usize]
@@ -80,6 +82,7 @@ pub fn ident_raw<'a>(ident: &'a InterpolableIdent<'a>, source: &'a str) -> &'a s
 /// Returns `true` if `ident` is a standard CSS identifier without preprocessor interpolation.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_standard_syntax_ident(ident: &InterpolableIdent<'_>) -> bool {
     match ident {
         InterpolableIdent::Literal(lit) => !has_interpolation(lit.name),
@@ -92,6 +95,7 @@ pub fn is_standard_syntax_ident(ident: &InterpolableIdent<'_>) -> bool {
 /// Extracts the underlying [`Str`] node if `s` is a non-interpolated string literal.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn str_literal<'a>(s: &'a InterpolableStr<'a>) -> Option<&'a Str<'a>> {
     match s {
         InterpolableStr::Literal(lit) => Some(lit),
@@ -117,6 +121,7 @@ pub fn function_ident<'a>(func: &'a Function<'a>) -> Option<&'a Ident<'a>> {
 /// Returns `None` if `func_span` is not a valid slice of `source`, contains no
 /// `(`, or does not end in `)`.
 #[must_use]
+#[cfg(test)]
 pub fn extract_function_name_and_args(source: &str, func_span: Span) -> Option<(&str, Span, Span)> {
     let raw = span_text(source, func_span)?;
     let open_rel = raw.find('(')?;

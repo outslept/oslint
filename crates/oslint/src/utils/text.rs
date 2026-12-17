@@ -4,7 +4,9 @@
 
 use std::borrow::Cow;
 
-use memchr::{memchr, memchr3};
+use memchr::memchr;
+#[cfg(test)]
+use memchr::memchr3;
 use regex::{Regex, RegexBuilder};
 
 const FONT_SIZE_KEYWORDS: &[&str] = &[
@@ -82,6 +84,7 @@ pub fn strip_vendor_prefix(name: &str) -> &str {
 /// Custom properties (`--foo`) are NOT considered vendor-prefixed.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn has_vendor_prefix(name: &str) -> bool {
     vendor_prefix(name).is_some()
 }
@@ -91,6 +94,7 @@ pub fn has_vendor_prefix(name: &str) -> bool {
 /// Same as [`vendor_prefix`].
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn extract_vendor_prefix(name: &str) -> Option<&str> {
     vendor_prefix(name)
 }
@@ -119,6 +123,7 @@ pub fn strip_important(value: &str) -> &str {
 
 /// Returns `true` if a declaration value ends with `!important` (ignoring case and whitespace).
 #[must_use]
+#[cfg(test)]
 pub fn has_important(value: &str) -> bool {
     before_important(value).is_some()
 }
@@ -171,6 +176,7 @@ pub fn trim_comments(mut s: &str) -> &str {
 /// Byte offsets, `\n` and `\r` are preserved. Strings are always skipped
 /// as units so comment-like sequences inside them stay untouched unless
 /// `blank_strings` is set.
+#[cfg(test)]
 fn blank_out(raw: &str, blank_strings: bool) -> String {
     let bytes = raw.as_bytes();
     let has_candidate = if blank_strings {
@@ -215,6 +221,7 @@ fn blank_out(raw: &str, blank_strings: bool) -> String {
 /// Replaces all CSS block comments (`/* ... */`) and quoted strings with spaces of the same
 /// byte length, preserving byte offsets, `\n` and `\r`.
 #[must_use]
+#[cfg(test)]
 pub fn replace_comments_and_strings_with_spaces(s: &str) -> String {
     blank_out(s, true)
 }
@@ -225,6 +232,7 @@ pub fn replace_comments_and_strings_with_spaces(s: &str) -> String {
 /// Strings (`'...'` and `"..."`) are respected so comment-like sequences inside string literals
 /// remain untouched.
 #[must_use]
+#[cfg(test)]
 pub fn strip_comments_preserving_offsets(raw: &str) -> String {
     blank_out(raw, false)
 }
@@ -335,6 +343,7 @@ pub fn is_single_line(s: &str) -> bool {
 /// Offsets past the end are clamped, and offsets inside a multi-byte character
 /// are moved back to the start of that character.
 #[must_use]
+#[cfg(test)]
 pub fn line_col(source: &str, byte_offset: usize) -> (usize, usize) {
     let mut offset = byte_offset.min(source.len());
     while !source.is_char_boundary(offset) {
@@ -444,6 +453,7 @@ pub fn unprefixed(s: &str) -> &str {
 /// non-ASCII delimiter that matches inside a multi-byte character panics when
 /// the part is sliced.
 #[must_use]
+#[cfg(test)]
 pub fn split_top_level(raw: &str, delimiter: u8) -> Vec<(usize, usize, &str)> {
     debug_assert!(
         delimiter.is_ascii(),

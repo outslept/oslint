@@ -21,6 +21,7 @@ use crate::{
 use oxc_css_parser::{Span, ast::SelectorList};
 
 #[must_use]
+#[cfg(test)]
 pub fn rejected_message(combinator: &str) -> String {
     format!("Disallowed combinator \"{combinator}\"")
 }

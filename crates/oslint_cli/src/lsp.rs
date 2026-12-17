@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use oslint::{file_kind::syntax_from_name, project::absolute};
+use oslint::{absolute, file_kind::syntax_from_name};
 
 use super::{
     Cli, Exit,

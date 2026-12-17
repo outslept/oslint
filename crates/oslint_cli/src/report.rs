@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use oslint::{
+    custom_url,
     diagnostic::{EditInfo, StylelintWarning},
     format::{
         ColorChoice, Context, Entry, Fixable, FixedRule, Formatter, Item, ItemFix, RuleMetadata,
         Severity, Terminal, render,
     },
-    project,
 };
 
 use super::FileReport;
@@ -48,7 +48,7 @@ fn warning_item<'a>(
         rule: Some(warning.rule),
         severity: Severity::from_name(warning.severity),
         text: Cow::Borrowed(&warning.text),
-        url: project::custom_url(&report.rules, warning.rule),
+        url: custom_url(&report.rules, warning.rule),
     }
 }
 

@@ -426,9 +426,9 @@ fn disable_flags_reach_the_lint_run() {
 #[test]
 fn a_false_flag_leaves_the_configured_report_alone() {
     let cli = Cli::try_parse_from(["oslint"]).unwrap();
-    let patch = oslint::project::LintFlags {
+    let patch = oslint::LintFlags {
         report_needless_disables: Some(false),
-        ..oslint::project::LintFlags::default()
+        ..oslint::LintFlags::default()
     }
     .patch();
     let config = loaded_with(
@@ -462,9 +462,9 @@ fn a_true_flag_replaces_the_configured_report_as_a_whole() {
             .any(|w| w.rule == "--report-needless-disables")
     };
     assert!(!reports_needless(LintPatch::default()));
-    let flag = oslint::project::LintFlags {
+    let flag = oslint::LintFlags {
         report_needless_disables: Some(true),
-        ..oslint::project::LintFlags::default()
+        ..oslint::LintFlags::default()
     }
     .patch();
     assert!(reports_needless(flag));

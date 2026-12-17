@@ -52,6 +52,7 @@ impl RuleCustomMessage {
     }
 
     /// The template for `key`, or the single message.
+    #[cfg(test)]
     pub fn template(&self, key: Option<&str>) -> Option<&Arc<str>> {
         match self {
             Self::Single(message) => Some(message),
@@ -61,6 +62,7 @@ impl RuleCustomMessage {
 
     /// Substitutes `%s` placeholders in the template with `args`. Missing arguments leave
     /// the placeholder as is.
+    #[cfg(test)]
     pub fn format(&self, key: Option<&str>, args: &[&str]) -> Option<String> {
         let template = self.template(key)?.as_ref();
         if args.is_empty() || !template.contains("%s") {
@@ -137,6 +139,7 @@ pub struct RuleSetting {
 impl RuleSetting {
     /// Builds a setting, deriving `meta` from `secondary` (invalid meta values are
     /// ignored; use [`parse_rule_setting`] when problems must be reported).
+    #[cfg(test)]
     pub fn new(
         primary: Value,
         secondary: Option<Map<String, Value>>,

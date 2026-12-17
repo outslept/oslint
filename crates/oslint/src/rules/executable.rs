@@ -1,6 +1,8 @@
 //! Static-dispatch execution interface shared by `RuleEnum` and `CssRuleRunner`.
 
-use super::{RuleEnum, RuleRunFunctionsImplemented, RuleRunner};
+#[cfg(test)]
+use super::RuleRunner;
+use super::{RuleEnum, RuleRunFunctionsImplemented};
 use crate::lint::{
     context::LintContext,
     semantic::{AstNode, AstTypesBitset},
@@ -53,10 +55,12 @@ impl ExecutableRule for RuleEnum {
 }
 
 /// Adapter wrapping any [`RuleRunner`] implementation for direct execution through
-/// [`execute_rules`](crate::lint::execute_rules).
+/// `execute_rules`.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub struct CssRuleRunner<R: RuleRunner>(pub R);
 
+#[cfg(test)]
 impl<R: RuleRunner> CssRuleRunner<R> {
     #[inline]
     pub const fn new(rule: R) -> Self {
@@ -64,6 +68,7 @@ impl<R: RuleRunner> CssRuleRunner<R> {
     }
 }
 
+#[cfg(test)]
 impl<R: RuleRunner> ExecutableRule for CssRuleRunner<R> {
     #[inline]
     fn types(&self) -> Option<AstTypesBitset> {

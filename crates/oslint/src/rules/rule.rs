@@ -122,6 +122,7 @@ macro_rules! declare_stx_lint {
         }
 
         impl $struct_name {
+            #[allow(dead_code)]
             pub const NAME: &'static str = $rule_name;
         }
     };
@@ -189,15 +190,14 @@ pub trait CssRule: RuleMeta + Sized {
     /// Constructs the rule from Stylelint primary and optional secondary configuration values.
     ///
     /// Returns `None` if the configuration disables the rule (`false` / `null`) or is invalid.
-    /// The caller must not fall back to another engine in that case; use
-    /// [`RuleEnum::is_registered`] to tell "unknown rule" from "disabled rule".
+    /// The caller must not fall back to another engine in that case; the rule
+    /// registry tells "unknown rule" from "disabled rule".
     fn from_configuration(
         primary: Option<&serde_json::Value>,
         secondary: Option<&serde_json::Value>,
     ) -> Option<Self>;
 
-    /// Invoked for each AST node whose [`AstType`](crate::lint::semantic::AstType) is present
-    /// in [`RuleRunner::NODE_TYPES`].
+    /// Invoked for each AST node whose type is present in [`RuleRunner::NODE_TYPES`].
     #[inline]
     fn run<'a>(&self, _node: &AstNode<'a>, _ctx: &mut LintContext<'a>) {}
 
@@ -212,11 +212,11 @@ pub trait CssRule: RuleMeta + Sized {
     }
 }
 
-/// Static dispatch metadata associating a [`CssRule`] with the exact [`AstTypesBitset`]
+/// Static dispatch metadata associating a [`CssRule`] with the set of AST node types
 /// it subscribes to and the [`RuleRunFunctionsImplemented`] bitflags it uses.
 pub trait RuleRunner: CssRule {
-    /// Bitset of [`AstType`](crate::lint::semantic::AstType)s this rule's `run` method inspects,
-    /// or `None` if the rule runs on any node (when `RUN` is set) or only uses `run_once`.
+    /// Node-type bitset this rule's `run` method inspects, or `None` if the rule
+    /// runs on any node (when `RUN` is set) or only uses `run_once`.
     const NODE_TYPES: Option<AstTypesBitset> = None;
 
     /// Bitflags indicating whether `run`, `run_once`, or both are implemented.

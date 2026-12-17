@@ -1,17 +1,10 @@
 //! Selector text helpers: comment and string stripping, top-level comma splitting, pseudo-class scanning.
 
-use super::{
-    at_rule::*, declaration::*, gap::*, media::*, nesting::*, skip::*, unsorted::*, value::*,
-};
-use crate::utils::{
-    at_rule_prelude_span, decl_value_span, is_valid_hex,
-    reference::{LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, in_set_ignore_case},
-    text::{skip_comment, skip_quoted, trim_subslice},
-};
+use super::skip::*;
+use crate::utils::text::skip_comment;
 use oxc_css_parser::{
     Span,
-    ast::{AtRule, Declaration, QualifiedRule, Statement},
-    token::Comment,
+    ast::{AtRule, QualifiedRule},
 };
 
 /// Calls `f(span, raw_pseudo, pseudo_name)` for each pseudo-class (`:hover`,

@@ -7,7 +7,10 @@
 //! Tables are split by topic into private submodules. Everything is re-exported
 //! here so callers use one stable path, `crate::utils::reference::NAME`.
 
-#![allow(dead_code)]
+#![expect(
+    dead_code,
+    reason = "reference tables mirror Stylelint data; some entries are shared by upcoming rules"
+)]
 
 /// Concatenates slices of string slices into a single static slice.
 ///
@@ -772,7 +775,7 @@ mod tests {
         "VIEWPORT_DESCRIPTORS",
     ];
 
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
     /// Stylelint map export names and the lookup function standing in for each.
     ///

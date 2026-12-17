@@ -5,7 +5,7 @@ use std::ops::Index;
 use oxc_css_parser::ast::*;
 use oxc_css_parser::{Span, Syntax, token::Comment};
 
-use crate::LineIndex;
+use crate::diagnostic::LineIndex;
 
 macro_rules! define_ast_types {
     (

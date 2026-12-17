@@ -1,18 +1,11 @@
 //! Value tokenizer and value-level scanners (functions, URLs, units, ratios, font families).
 
-use super::{
-    at_rule::*, declaration::*, gap::*, media::*, nesting::*, selector::*, skip::*, unsorted::*,
-};
+use super::{skip::*, unsorted::*};
 use crate::utils::{
-    at_rule_prelude_span, decl_value_span, is_valid_hex,
-    reference::{LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, in_set_ignore_case},
-    text::{skip_comment, skip_quoted, trim_subslice},
+    decl_value_span,
+    text::{skip_comment, skip_quoted},
 };
-use oxc_css_parser::{
-    Span,
-    ast::{AtRule, Declaration, QualifiedRule, Statement},
-    token::Comment,
-};
+use oxc_css_parser::{Span, ast::Declaration};
 
 /// Lexical category assigned by [`tokenize_value`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +54,7 @@ pub struct ValueToken<'a> {
 /// The end is clamped to `source.len()`; an empty or reversed range yields no
 /// tokens. Use UTF-8 character boundaries for the effective range.
 ///
-/// ```
+/// ```ignore
 /// use oxc_css_parser::Span;
 /// use oslint::utils::scan::tokenize_value;
 ///
@@ -1124,7 +1117,6 @@ pub fn font_family_tokens_from_declaration<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxc_css_parser::token::CommentKind;
 
     fn sp(start: u32, end: u32) -> Span {
         Span { start, end }

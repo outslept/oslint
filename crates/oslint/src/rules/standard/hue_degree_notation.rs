@@ -77,18 +77,6 @@ impl Default for HueDegreeNotation {
     }
 }
 
-impl HueDegreeNotation {
-    /// Constructs the rule from the primary configuration option (`"angle"` | `"number"`).
-    #[must_use]
-    pub fn from_config(primary: Option<&serde_json::Value>) -> Self {
-        let mode = match primary.and_then(serde_json::Value::as_str) {
-            Some("number") => HueDegreeMode::Number,
-            _ => HueDegreeMode::Angle,
-        };
-        Self { mode }
-    }
-}
-
 /// Formats the diagnostic message when a hue value does not match the configured notation.
 #[inline]
 #[must_use]

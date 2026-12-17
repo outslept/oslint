@@ -21,6 +21,7 @@ const MIN_INTERPOLATION_BODY: usize = 1;
 /// The name of the `url()` function, in ASCII lowercase.
 const URL_FUNCTION_NAME: &[u8] = b"url";
 /// The start of a `var()` call, in ASCII lowercase.
+#[cfg(test)]
 const VAR_CALL_PREFIX: &[u8] = b"var(";
 /// The one scheme that does not need `://`.
 const DATA_SCHEME: &str = "data";
@@ -129,6 +130,7 @@ pub fn is_custom_property(prop: &str) -> bool {
 /// Returns `true` if `func` is a custom CSS function (`--*`).
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_custom_function(func: &str) -> bool {
     func.starts_with("--")
 }
@@ -136,6 +138,7 @@ pub fn is_custom_function(func: &str) -> bool {
 /// Returns `true` if `media_query` is a custom media query (`--*`).
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_custom_media_query(media_query: &str) -> bool {
     media_query.starts_with("--")
 }
@@ -143,6 +146,7 @@ pub fn is_custom_media_query(media_query: &str) -> bool {
 /// Returns `true` if `selector` is a custom selector (`:--*`).
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_custom_selector(selector: &str) -> bool {
     selector.starts_with(":--")
 }
@@ -151,6 +155,7 @@ pub fn is_custom_selector(selector: &str) -> bool {
 /// Does not trim the input or check for a closing parenthesis.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_variable(word: &str) -> bool {
     // Compare bytes: slicing the `str` would panic inside a multi-byte character.
     word.as_bytes()
@@ -161,6 +166,7 @@ pub fn is_variable(word: &str) -> bool {
 /// Returns `true` if `name` is an ASCII case-insensitive `url` function identifier.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_url_function(name: &str) -> bool {
     name.as_bytes().eq_ignore_ascii_case(URL_FUNCTION_NAME)
 }
@@ -168,6 +174,7 @@ pub fn is_url_function(name: &str) -> bool {
 /// Returns `true` if `name` is an ASCII case-insensitive `var` function identifier.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_var_function(name: &str) -> bool {
     name.eq_ignore_ascii_case("var")
 }
@@ -247,6 +254,7 @@ fn is_namespaced_function_call(value: &str) -> bool {
 /// combinator such as `/deep/`.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_standard_syntax_combinator(raw: &str) -> bool {
     let trimmed = raw.trim();
     !(trimmed.starts_with('/') || trimmed.ends_with('/'))
@@ -267,6 +275,7 @@ pub fn is_standard_syntax_function(name: &str) -> bool {
 /// (e.g. `#colors[primary]`).
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_standard_syntax_hex_color(hex: &str) -> bool {
     !hex.contains('[')
 }
@@ -384,6 +393,7 @@ fn is_url_expression_byte(b: u8) -> bool {
 /// Returns `true` if `value` can be parsed as a finite floating-point number.
 #[inline]
 #[must_use]
+#[cfg(test)]
 pub fn is_numbery(value: &str) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty() && trimmed.parse::<f64>().is_ok_and(f64::is_finite)
@@ -839,6 +849,7 @@ pub fn media_feature_groups(params: &str) -> Vec<MediaFeatureGroup> {
 /// The range covers only the operator or whitespace run. A descendant combinator
 /// is normalized to one ASCII space.
 #[must_use]
+#[cfg(test)]
 pub fn selector_combinators(selector: &str) -> Vec<(usize, usize, String)> {
     let bytes = selector.as_bytes();
     let len = bytes.len();
@@ -886,6 +897,7 @@ pub fn selector_combinators(selector: &str) -> Vec<(usize, usize, String)> {
 /// A whitespace run is a descendant combinator when it has a non-whitespace
 /// byte on both sides and neither neighbour is an operator, slash or paren
 /// that already acts as a separator.
+#[cfg(test)]
 fn is_descendant_combinator(selector: &str, start: usize, end: usize) -> bool {
     let prev = selector[..start]
         .bytes()

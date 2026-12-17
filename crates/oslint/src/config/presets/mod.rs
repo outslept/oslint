@@ -26,7 +26,7 @@ pub(super) enum Preset {
 }
 
 impl Preset {
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Recommended => "recommended",

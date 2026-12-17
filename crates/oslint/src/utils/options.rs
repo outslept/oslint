@@ -223,6 +223,7 @@ pub fn secondary_str<'a>(secondary: Option<&'a Map<String, Value>>, key: &str) -
 /// Returns `None` if nothing matches. Empty strings and strings that start and
 /// end with `/` are skipped, but `/bar/i` is tested as literal text.
 #[must_use]
+#[cfg(test)]
 pub fn contains_string<'a>(input: &str, comparison: &'a Value) -> Option<&'a str> {
     match comparison {
         Value::String(s) => (!s.is_empty()
@@ -240,6 +241,7 @@ pub fn contains_string<'a>(input: &str, comparison: &'a Value) -> Option<&'a str
 /// `secondary`. Each value may be a string or an array of strings. Ignores
 /// non-string values and omits entries with no strings. Does not deduplicate.
 #[must_use]
+#[cfg(test)]
 pub fn parse_string_set_map(
     primary: &Value,
     secondary: Option<&Map<String, Value>>,

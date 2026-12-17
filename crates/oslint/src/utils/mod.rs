@@ -12,11 +12,6 @@
 //! The public items of `ast`, `options`, `reference`, `scan`, `syntax` and `text`
 //! are also re-exported here. The other modules are reached through their own paths.
 
-#![allow(
-    dead_code,
-    unused_imports,
-    reason = "helpers land before the rules that use them"
-)]
 #![deny(missing_docs)]
 
 use std::ops::Deref;
@@ -74,6 +69,7 @@ impl<T> Default for OneOrMany<T> {
 impl<T> OneOrMany<T> {
     /// Creates an empty list.
     #[must_use]
+    #[cfg(test)]
     pub const fn new() -> Self {
         Self(Vec::new())
     }
@@ -86,6 +82,7 @@ impl<T> OneOrMany<T> {
 
     /// Returns the items as a slice.
     #[must_use]
+    #[cfg(test)]
     pub fn as_slice(&self) -> &[T] {
         &self.0
     }

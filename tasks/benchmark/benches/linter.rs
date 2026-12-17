@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use oslint::project::{LintSettings, lint_source};
+use oslint::{LintSettings, lint_source};
 use oslint_benchmark::{
     BenchmarkId, Criterion, black_box, config_for, criterion_group, criterion_main, inputs,
 };

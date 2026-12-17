@@ -904,6 +904,7 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "oslint",
+ "oslint_cli",
  "serde_json",
 ]
 

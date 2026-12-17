@@ -21,26 +21,10 @@ const DESCRIPTION_MARKER: &str = "--";
 /// Fewest dashes that make a ` -- ` separator (`/\s-{2,}\s/u` in Stylelint).
 const MIN_SEPARATOR_DASHES: usize = 2;
 
-/// Where a comment sits relative to the node tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommentKind {
-    /// A comment that is a node of its own.
-    Standalone {
-        /// A `//` comment (SCSS/Less). Only these are merged into one comment.
-        inline: bool,
-        /// Index of the next sibling node when that node is also a standalone
-        /// comment. Must be greater than the comment's own index.
-        next_comment: Option<usize>,
-    },
-    /// A comment inside a selector, at-rule parameters, a value or the text
-    /// between them. Stylelint finds these by tokenizing the raw string.
-    Embedded,
-}
-
 /// One comment, prepared by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DisableComment {
-    /// PostCSS `comment.text`; for embedded comments the inner text, trimmed.
+    /// PostCSS `comment.text`.
     pub(crate) text: String,
     /// Line the comment starts on (1-based).
     pub(crate) start_line: u32,
@@ -48,8 +32,11 @@ pub(crate) struct DisableComment {
     pub(crate) end_line: u32,
     /// Byte offset of the comment, used to anchor errors and ranges.
     pub(crate) offset: u32,
-    /// Standalone or embedded.
-    pub(crate) kind: CommentKind,
+    /// A `//` comment (SCSS/Less). Only these are merged into one comment.
+    pub(crate) inline: bool,
+    /// Index of the next sibling node when that node is also a standalone
+    /// comment. Must be greater than the comment's own index.
+    pub(crate) next_comment: Option<usize>,
 }
 
 impl DisableComment {
@@ -66,46 +53,22 @@ impl DisableComment {
             start_line,
             end_line,
             offset,
-            kind: CommentKind::Standalone {
-                inline: false,
-                next_comment: None,
-            },
+            inline: false,
+            next_comment: None,
         }
     }
 
-    /// A comment embedded in another node.
-    #[must_use]
-    pub(crate) fn embedded(
-        text: impl Into<String>,
-        start_line: u32,
-        end_line: u32,
-        offset: u32,
-    ) -> Self {
-        Self {
-            text: text.into(),
-            start_line,
-            end_line,
-            offset,
-            kind: CommentKind::Embedded,
-        }
-    }
-
-    /// Marks a standalone comment as a `//` comment. No effect on embedded ones.
+    /// Marks a standalone comment as a `//` comment.
     #[must_use]
     pub(crate) fn inline(mut self) -> Self {
-        if let CommentKind::Standalone { inline, .. } = &mut self.kind {
-            *inline = true;
-        }
+        self.inline = true;
         self
     }
 
-    /// Links a standalone comment to its next sibling comment. No effect on
-    /// embedded ones.
+    /// Links a standalone comment to its next sibling comment.
     #[must_use]
     pub(crate) fn followed_by(mut self, index: usize) -> Self {
-        if let CommentKind::Standalone { next_comment, .. } = &mut self.kind {
-            *next_comment = Some(index);
-        }
+        self.next_comment = Some(index);
         self
     }
 
@@ -188,6 +151,7 @@ impl DisabledRanges {
     }
 
     /// Rule names with an entry, `all` first.
+    #[cfg(test)]
     pub(crate) fn rules(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(name, _)| name.as_str())
     }
@@ -304,11 +268,6 @@ pub(crate) fn assign_disabled_ranges(
     let mut inline_end: Option<usize> = None;
 
     for (index, comment) in comments.iter().enumerate() {
-        let CommentKind::Standalone { inline, .. } = comment.kind else {
-            assigner.check(comment.place(), &comment.text)?;
-            continue;
-        };
-
         if let Some(end) = inline_end {
             // Comments already merged into a previous one are skipped.
             if end == index {
@@ -318,7 +277,7 @@ pub(crate) fn assign_disabled_ranges(
         }
 
         let next = next_standalone(comments, index).filter(|&next| {
-            inline
+            comment.inline
                 && is_configuration_comment(&comment.text, prefixes)
                 && (comment.text.contains(DESCRIPTION_MARKER)
                     || comments
@@ -336,8 +295,7 @@ pub(crate) fn assign_disabled_ranges(
         let mut last_line = comment.end_line;
 
         while let Some(candidate) = comments.get(current) {
-            let is_inline = matches!(candidate.kind, CommentKind::Standalone { inline: true, .. });
-            if !is_inline || is_configuration_comment(&candidate.text, prefixes) {
+            if !candidate.inline || is_configuration_comment(&candidate.text, prefixes) {
                 break;
             }
 
@@ -370,18 +328,8 @@ pub(crate) fn assign_disabled_ranges(
 
 /// The next sibling comment of a standalone comment, if usable.
 fn next_standalone(comments: &[DisableComment], index: usize) -> Option<usize> {
-    let CommentKind::Standalone {
-        next_comment: Some(next),
-        ..
-    } = comments.get(index)?.kind
-    else {
-        return None;
-    };
-    let is_standalone = matches!(
-        comments.get(next).map(|comment| comment.kind),
-        Some(CommentKind::Standalone { .. })
-    );
-    (next > index && is_standalone).then_some(next)
+    let next = comments.get(index)?.next_comment?;
+    (next > index && next < comments.len()).then_some(next)
 }
 
 struct Assigner<'p> {
@@ -831,13 +779,6 @@ mod tests {
         let ranges = run(&[at("just a note", 1), at("stylelint-disabled a", 2)]);
         assert!(shape(&ranges, "all").is_empty());
         assert_eq!(ranges.rules().count(), 1);
-    }
-
-    #[test]
-    fn embedded_comments_are_read_like_standalone_ones() {
-        let comment = DisableComment::embedded("stylelint-disable-line a", 2, 2, 30);
-        let ranges = run(&[comment]);
-        assert_eq!(shape(&ranges, "a"), [(2, Some(2), true, Some(true))]);
     }
 
     #[test]
