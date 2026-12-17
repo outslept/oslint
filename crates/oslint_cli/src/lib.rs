@@ -19,12 +19,11 @@ use std::{
 use clap::{CommandFactory, Parser, ValueEnum};
 
 use oslint::{
-    ConfigPool, FileCache, Ignores, LintFlags, LintPatch, LintSettings, Linted, LoadedConfig,
-    RunRule, SourceText, absolute,
+    ConfigPool, LintFlags, LintPatch, LintSettings, Linted, RunCache, RunConfig, RunConfigIssue,
+    RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, RunRule, SourceText, absolute,
     diagnostic::{EditInfo, StylelintWarning},
     file_kind::syntax_from_name,
     format::{ColorChoice, Formatter, Terminal, color_enabled},
-    lint_files_cached,
     runner::FixMode,
 };
 
@@ -47,9 +46,6 @@ const EXIT_LINT: u8 = 2;
 const EXIT_USAGE: u8 = 64;
 /// Configuration problems, including a missing config.
 const EXIT_CONFIG: u8 = 78;
-
-const DEFAULT_FORMATTER: &str = "string";
-const DEFAULT_CACHE_STRATEGY: &str = "metadata";
 
 /// Successful run outcome: clean or lint problems found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,171 +344,69 @@ fn lint_settings(cli: &Cli) -> LintSettings {
 }
 
 /// Prints config issues to stderr. Fails if any of them is an error and validation is on.
-fn report_config_issues(configs: &[LoadedConfig], validate: bool) -> CliResult<()> {
+fn report_config_issues(
+    issues: &[RunConfigIssue],
+    config_error_path: Option<&Path>,
+) -> CliResult<()> {
     let mut stderr = io::stderr().lock();
-    let mut failed: Option<&Path> = None;
-    for config in configs {
-        let Some(path) = config.path() else { continue };
-        for issue in config.issues() {
-            let label = if issue.is_error() {
-                failed.get_or_insert(path);
-                "error"
-            } else {
-                "warning"
-            };
-            let _ = writeln!(
-                stderr,
-                "oslint: {}: config {label}: {issue}",
-                path.display()
-            );
-        }
+    for entry in issues {
+        let Some(path) = &entry.config_path else {
+            continue;
+        };
+        let label = if entry.issue.is_error() {
+            "error"
+        } else {
+            "warning"
+        };
+        let _ = writeln!(
+            stderr,
+            "oslint: {}: config {label}: {}",
+            path.display(),
+            entry.issue
+        );
     }
-    match failed {
-        Some(path) if validate => Err(CliError::config(format!(
+    match config_error_path {
+        Some(path) => Err(CliError::config(format!(
             "{}: invalid configuration",
             path.display()
         ))),
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
-fn report_from(source: String, linted: Linted) -> (FileReport, Option<String>) {
+fn report_from(source: String, linted: Linted) -> FileReport {
     let Linted {
         warnings,
         edit_infos,
-        fixed,
+        fixed: _,
         autofixed,
         fixed_rules,
         rules,
         cached,
     } = linted;
-    (
-        FileReport {
-            source,
-            errored: warnings.iter().any(|warning| warning.severity == "error"),
-            warnings,
-            ignored: cached,
-            autofixed,
-            edit_infos,
-            rules,
-            fixed_rules,
-        },
-        fixed,
-    )
+    FileReport {
+        source,
+        errored: warnings.iter().any(|warning| warning.severity == "error"),
+        warnings,
+        ignored: cached,
+        autofixed,
+        edit_infos,
+        rules,
+        fixed_rules,
+    }
 }
 
+#[cfg(test)]
 fn lint_source(
     source: &str,
     path: Option<&Path>,
-    config: &LoadedConfig,
+    config: &oslint::LoadedConfig,
     cli: &Cli,
 ) -> (FileReport, Option<String>) {
     let label = path.map_or_else(|| "<input css 1>".into(), |path| path.display().to_string());
-    report_from(
-        label,
-        oslint::lint_source(source, path, config, lint_settings(cli)),
-    )
-}
-
-#[derive(Default)]
-struct ConfigGlobalOptions {
-    formatter: Option<String>,
-    allow_empty_input: Option<bool>,
-    cache: Option<bool>,
-}
-
-fn config_global_options(config: &oslint::Config) -> ConfigGlobalOptions {
-    ConfigGlobalOptions {
-        formatter: config.formatter().map(str::to_owned),
-        allow_empty_input: config.allow_empty_input(),
-        cache: config.cache(),
-    }
-}
-
-fn lint_stdin(
-    code_printed: &mut bool,
-    cli: &Cli,
-    cwd: &Path,
-    ignores: &Ignores,
-    pool: &mut ConfigPool,
-) -> CliResult<Vec<FileReport>> {
-    let path = cli.stdin_filename.as_ref().map(|path| absolute(cwd, path));
-    let path = path.as_deref();
-    if path.is_some_and(|path| ignores.ignores_path_only(path)) {
-        // Stylelint ignores the input before loading a config or reading the code.
-        return Ok(Vec::new());
-    }
-    // Without `--stdin-filename` the search starts at the working directory.
-    let index = pool.config_index(
-        path.and_then(Path::parent).unwrap_or(cwd),
-        path.unwrap_or(cwd),
-    )?;
-    report_config_issues(pool.configs(), cli.validate())?;
-    let config = &pool.configs()[index];
-
-    // Decode like a file: invalid UTF-8 is replaced and a BOM is stripped, so a stray
-    // byte on stdin does not abort the run and positions match the file case.
-    let mut bytes = Vec::new();
-    io::stdin()
-        .read_to_end(&mut bytes)
-        .map_err(CliError::failure)?;
-    let source = SourceText::from_bytes(bytes);
-
-    if path.is_some_and(|path| ignores.ignores_input(path, config)) {
-        // Stylelint returns no results and no fixed code for ignored input.
-        return Ok(Vec::new());
-    }
-    let (report, fixed) = lint_source(source.text(), path, config, cli);
-    if let Some(fixed) = fixed {
-        write_stdout(&source.restore_bom(&fixed))?;
-        // The `code` of Stylelint counts only when it is not empty.
-        *code_printed = !fixed.is_empty();
-    }
-    Ok(vec![report])
-}
-
-fn lint_paths(
-    cli: &Cli,
-    cwd: &Path,
-    ignores: &Ignores,
-    pool: &mut ConfigPool,
-    allow_empty_input: bool,
-    use_cache: bool,
-    file_cache: &mut FileCache,
-) -> CliResult<Vec<FileReport>> {
-    let files = ignores.list_files(&cli.paths, cwd, allow_empty_input)?;
-
-    // Each distinct config is loaded once; files refer to it by index. Run-wide ignores
-    // were applied by `list_files`, so a file that is ignored never needs a config.
-    let mut inputs = Vec::with_capacity(files.len());
-    for path in files {
-        let index = pool.config_index(path.parent().unwrap_or(cwd), &path)?;
-        inputs.push((path, index));
-    }
-    report_config_issues(pool.configs(), cli.validate())?;
-
-    let linted = lint_files_cached(
-        &inputs,
-        pool.configs(),
-        lint_settings(cli),
-        file_cache,
-        use_cache,
-    )?;
-    Ok(inputs
-        .into_iter()
-        .zip(linted)
-        .map(|((path, _), linted)| {
-            let source = path.display().to_string();
-            match linted {
-                Some(linted) => report_from(source, linted).0,
-                None => FileReport {
-                    source,
-                    ignored: true,
-                    ..FileReport::default()
-                },
-            }
-        })
-        .collect())
+    let linted = oslint::lint_source(source, path, config, lint_settings(cli));
+    let fixed = linted.fixed.clone();
+    (report_from(label, linted), fixed)
 }
 
 /// Prints the report and picks the exit code.
@@ -615,66 +509,99 @@ fn lint(cli: Cli) -> CliResult<Exit> {
     }
     let cwd = std::env::current_dir().map_err(CliError::failure)?;
     let config_basedir = cli.config_basedir.as_deref().map(|dir| absolute(&cwd, dir));
-    let mut pool = ConfigPool::with_config_basedir(
-        cli.config.as_deref(),
-        &cwd,
-        cli_patch(&cli),
-        config_basedir.as_deref(),
-    );
-    let root_index = pool.maybe_config_index(&cwd, &cwd)?;
-    let config_options = root_index
-        .map(|index| config_global_options(pool.configs()[index].config()))
-        .unwrap_or_default();
-    let formatter_name = cli
-        .formatter
-        .as_deref()
-        .or(config_options.formatter.as_deref())
-        .unwrap_or(DEFAULT_FORMATTER);
-    let formatter = Formatter::from_name(formatter_name)
-        .ok_or_else(|| CliError::failure(Formatter::invalid_option_message()))?;
+    let (input, stdin_source) = if cli.paths.is_empty() {
+        // Decode like a file: invalid UTF-8 is replaced and a BOM is stripped, so a stray
+        // byte on stdin does not abort the run and positions match the file case.
+        let mut bytes = Vec::new();
+        io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(CliError::failure)?;
+        let source = SourceText::from_bytes(bytes);
+        let text = source.text().to_owned();
+        (
+            RunInput::Code {
+                text,
+                filename: cli.stdin_filename.clone(),
+            },
+            Some(source),
+        )
+    } else {
+        (RunInput::Files(cli.paths.clone()), None)
+    };
+    let overrides = RunOverrides {
+        formatter: cli.formatter.clone(),
+        max_warnings: cli.max_warnings,
+        allow_empty_input: cli.allow_empty_input.then_some(true),
+        cache: match cli.cache_choice() {
+            CacheChoice::Enabled => Some(true),
+            CacheChoice::Disabled => Some(false),
+            CacheChoice::Auto => None,
+        },
+        validate: Some(cli.validate()),
+    };
+    let RunOutput {
+        cwd,
+        formatter,
+        files,
+        fixed_code,
+        config_issues,
+        config_error_path,
+        ..
+    } = oslint::run(RunRequest {
+        cwd,
+        input,
+        config: RunConfig::File {
+            path: cli.config.clone(),
+            basedir: config_basedir,
+        },
+        patch: cli_patch(&cli),
+        settings: lint_settings(&cli),
+        overrides,
+        default_formatter: Formatter::String,
+        ignores: RunIgnores {
+            paths: cli.ignore_path.clone(),
+            patterns: cli.ignore_pattern.clone(),
+            default_ignores: !cli.disable_default_ignores,
+        },
+        cache: RunCache {
+            location: cli.cache_location.clone(),
+            strategy: cli.cache_strategy.clone(),
+        },
+        abort_on_config_error: true,
+    })?;
+    report_config_issues(&config_issues, config_error_path.as_deref())?;
+    let mut code_printed = false;
+    if let Some(fixed) = fixed_code {
+        let fixed = match stdin_source {
+            Some(source) => source.restore_bom(&fixed),
+            None => fixed,
+        };
+        write_stdout(&fixed)?;
+        // The `code` of Stylelint counts only when it is not empty.
+        code_printed = !fixed.is_empty();
+    }
+    let mut reports = Vec::with_capacity(files.len());
+    for file in files {
+        match file.linted {
+            Some(linted) => reports.push(report_from(file.source, linted)),
+            None => reports.push(FileReport {
+                source: file.source,
+                ignored: true,
+                ..FileReport::default()
+            }),
+        }
+    }
     // Stylelint's CLI only prints the notice and exits 2 when `--max-warnings` was
     // passed; a `maxWarnings` in the config still fills `maxWarningsExceeded` in the
     // Node API result, but the CLI ignores it.
-    let max_warnings = cli.max_warnings;
-    let allow_empty_input =
-        cli.allow_empty_input || config_options.allow_empty_input.unwrap_or(false);
-    let use_cache = match cli.cache_choice() {
-        CacheChoice::Enabled => true,
-        CacheChoice::Disabled => false,
-        CacheChoice::Auto => config_options.cache.unwrap_or(false),
-    };
-    let mut file_cache = FileCache::new(
-        cli.cache_location.as_deref(),
-        cli.cache_strategy
-            .as_deref()
-            .unwrap_or(DEFAULT_CACHE_STRATEGY),
+    finish(
+        &cli,
         &cwd,
+        &reports,
+        code_printed,
+        formatter,
+        cli.max_warnings,
     )
-    .map_err(CliError::failure)?;
-    if !use_cache {
-        file_cache.destroy();
-    }
-    let ignores = Ignores::new(
-        &cwd,
-        &cli.ignore_path,
-        &cli.ignore_pattern,
-        !cli.disable_default_ignores,
-    )?;
-    let mut code_printed = false;
-    let reports = if cli.paths.is_empty() {
-        lint_stdin(&mut code_printed, &cli, &cwd, &ignores, &mut pool)?
-    } else {
-        lint_paths(
-            &cli,
-            &cwd,
-            &ignores,
-            &mut pool,
-            allow_empty_input,
-            use_cache,
-            &mut file_cache,
-        )?
-    };
-    finish(&cli, &cwd, &reports, code_printed, formatter, max_warnings)
 }
 
 /// Runs the CLI and returns the process exit code.

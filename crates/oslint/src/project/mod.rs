@@ -2,16 +2,23 @@
 //!
 //! Loading configs, finding the config for a file, ignore handling, linting one text and
 //! writing fixes back all live here: `file_kind` maps paths to syntaxes, `walk` expands
-//! inputs, `pass`/`execute` run the configured rules, `fix` applies fixes and
-//! `runner` lints a file (including embedded `<style>` sections). Printing, exit codes and
-//! the shape of the results belong to the callers.
+//! inputs, `pass`/`execute` run the configured rules, `fix` applies fixes,
+//! `runner` lints a file (including embedded `<style>` sections), and `run` is the shared
+//! lint-run service over those primitives for the CLI and Node API. Printing, exit codes
+//! and the shape of the results belong to the callers.
 
 mod execute;
 pub mod file_kind;
 pub(crate) mod fix;
 pub(crate) mod pass;
+mod run;
 pub mod runner;
 pub mod walk;
+
+pub use self::run::{
+    MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores, RunInput,
+    RunOutput, RunOverrides, RunRequest, run,
+};
 
 use self::{
     file_kind::FileKind,
@@ -526,6 +533,7 @@ pub fn custom_url<'a>(rules: &'a [RunRule], rule: &str) -> Option<&'a str> {
 }
 
 /// The result of linting one text.
+#[derive(Debug)]
 pub struct Linted {
     pub warnings: Vec<StylelintWarning>,
     /// Parallel to `warnings`; empty unless edit info was requested and is meaningful.

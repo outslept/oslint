@@ -3,12 +3,12 @@ use std::fs;
 use super::output::{has_output, max_warnings_exceeded_text, write_output_file};
 use super::report::{format_report, rule_metadata_of};
 use super::{
-    CacheChoice, Cli, ColorChoice, FileReport, FixMode, Formatter, LoadedConfig, Path,
-    StylelintWarning, checked_formatter, lint_source,
+    CacheChoice, Cli, ColorChoice, FileReport, FixMode, Formatter, Path, StylelintWarning,
+    checked_formatter, lint_source,
 };
 use clap::Parser;
 use oslint::{
-    LintPatch,
+    LintPatch, LoadedConfig,
     format::{Fixable, Terminal},
 };
 use serde_json::{Value, json};

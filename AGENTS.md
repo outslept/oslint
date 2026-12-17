@@ -95,7 +95,8 @@ utils   lint::diagnostic              leaves: no crate-internal dependencies upw
    |
  project     mod (config pool, ignores, cache, SourceText),
              pass (parse + lint pass), execute, fix,
-             runner (per-file pipeline, embedded sections), walk, file_kind
+             runner (per-file pipeline, embedded sections),
+             run (shared lint-run service), walk, file_kind
 ```
 
 Workspace crates above the core library:
