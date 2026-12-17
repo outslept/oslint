@@ -1,0 +1,70 @@
+import { copyFile, readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+let latestId = 0;
+
+function replaceBackslashes(filePath) {
+	return (typeof filePath === 'string' ? filePath : fileURLToPath(filePath)).replaceAll('\\', '/');
+}
+
+function uniqueId() {
+	return ++latestId;
+}
+
+export function caseFilePath(caseNumber, fileName = 'stylesheet') {
+	return replaceBackslashes(new URL(`./${caseNumber}/${fileName}`, import.meta.url));
+}
+
+export function caseFiles(caseNumber) {
+	return caseFilePath(caseNumber, 'stylesheet.*');
+}
+
+export function caseConfigFile(caseNumber, ext = 'json') {
+	return caseFilePath(caseNumber, `config.${ext}`);
+}
+
+export async function caseConfig(caseNumber) {
+	return JSON.parse(await readFile(caseConfigFile(caseNumber, 'json'), 'utf8'));
+}
+
+export async function caseCode(caseNumber, ext = 'css') {
+	return readFile(`${caseFilePath(caseNumber)}.${ext}`, 'utf8');
+}
+
+export async function caseFilesForFix(caseNumber, ext = 'css') {
+	// Each test file runs in its own process, so the counter alone would collide across files.
+	const tempPath = replaceBackslashes(
+		path.join(os.tmpdir(), `stylesheet-${process.pid}-${uniqueId()}.${ext}`),
+	);
+
+	await copyFile(new URL(`./${caseNumber}/stylesheet.${ext}`, import.meta.url), tempPath);
+
+	return tempPath;
+}
+
+export function prepForSnapshot({ results, cwd, report, ...rest }) {
+	const dummySource = '/path/to/dummy.css';
+
+	if (report) {
+		// The `source` of each file varies between platforms or if a tmp file is used
+		report = JSON.parse(report).map((warning) => ({
+			...warning,
+			source: dummySource,
+		}));
+	}
+
+	return {
+		cwd: path.relative(process.cwd(), cwd),
+		// The _postcssResult object is not part of our API and is huge
+		results: results.map((result) => {
+			delete result._postcssResult;
+
+			return { ...result, source: dummySource };
+		}),
+		report,
+		...rest,
+	};
+}

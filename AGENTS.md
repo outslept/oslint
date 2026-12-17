@@ -45,7 +45,7 @@ Keep this table current. Every row has a test whose name says what differs.
 
 | Id | Deviation | Reason | Status |
 | --- | --- | --- | --- |
-| D1 | `.stylelintrc*` and `stylelint.config.*` in JS/TS are unsupported ("use JSON or YAML"); JSON, YAML (`.stylelintrc`, `.yaml`, `.yml`) and `$import` configs are read | no JS runtime in the binary | permanent for JS/TS; pinned by `js_config_files_differ_from_stylelint_they_are_unsupported` |
+| D1 | `.stylelintrc*` and `stylelint.config.*` in JS/TS are unsupported ("use JSON or YAML"); JSON, YAML (`.stylelintrc`, `.yaml`, `.yml`) and `$import` configs are read | no JS runtime in the binary | permanent for JS/TS; pinned by `js_config_files_differ_from_stylelint_they_are_unsupported` and system tests `005`, `006` and `007` |
 | D2 | JS plugins, `customSyntax` paths/modules, `processors`, JS `formatter` modules, and the JS plugin-authoring exports (`rules`, `createPlugin`, `utils`, `reference`) are not supported; the built-in plugins `stylelint-order`, `stylelint-scss` and `stylelint-less` (including their path/index forms) are accepted in `plugins` and their rules are built in, while other plugin entries warn; built-in formatter and syntax names and formatter functions passed to the Node wrapper are; Stylelint-only config keys produce a warning `Issue` | no JS runtime | permanent; must stay a warning, never a silent drop; pinned by `js_custom_syntax_modules_differ_from_stylelint_they_are_not_supported` |
 | D4 | `--fix=lax` cannot repair files with syntax errors (no `postcss-safe-parser`) | parser | gap |
 | D5 | Less mixin calls with trailing selector parts, interpolated property names, Less maps, Sass nested-property parents and bare `@content` are treated as standard syntax; Stylelint treats them as non-standard (verify) | scanner heuristic | gap; align and flip the pinning tests |
@@ -239,6 +239,13 @@ failing test first, keep it, name it after the behaviour.
 
 Pick checks from what changed: a `utils` change runs `utils::` plus every rule module that
 imports the changed name; a run-engine change runs `project::` and `lint::`.
+
+### System tests
+
+The Stylelint-compatible Node-API system tests live in `system-tests/` and are documented in
+`system-tests/README.md`. From the repository root, after building the Node-API package:
+`just system-tests` (or `node --test "system-tests/**/*.test.*js"`). Update one snapshot
+with `node --test --test-update-snapshots system-tests/<case>/<file>.test.mjs`.
 
 ### Formatter conformance
 

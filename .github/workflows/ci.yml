@@ -115,6 +115,8 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           npm test
+      - name: Run system tests
+        run: node --test "system-tests/**/*.test.*js"
       - name: Build and test CLI
         env:
           RELEASE: ${{ inputs.release }}

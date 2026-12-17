@@ -74,6 +74,10 @@ benchmark-rule *args:
 # The full CI quality gate, runnable locally.
 check: check-versions fmt-check clippy-strict test conformance-check shear typos deny workflows
 
+# Run the Stylelint-compatible system tests (needs a built Node-API binary).
+system-tests *args:
+    node --test {{args}} "system-tests/**/*.test.*js"
+
 # --- Build and run -----------------------------------------------------------
 
 build:

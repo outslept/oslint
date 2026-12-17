@@ -27,6 +27,66 @@ const isFormatterLike = (value) =>
   typeof value === 'function' ||
   (value !== null && typeof value === 'object' && typeof value.then === 'function')
 
+// Native objects expose fields in declaration order (required before optional)
+// and ruleMetadata in HashMap order. Stylelint's public objects have a stable
+// property order used by JSON output and snapshots; rebuild them in that order
+// and sort the metadata keys.
+const order = (source, keys) => {
+  const out = {}
+  for (const key of keys) {
+    if (source[key] !== undefined) out[key] = source[key]
+  }
+  for (const key of Object.keys(source)) {
+    if (!(key in out) && source[key] !== undefined) out[key] = source[key]
+  }
+  return out
+}
+
+const canonicalWarning = (warning) =>
+  order(warning, ['line', 'column', 'endLine', 'endColumn', 'fix', 'rule', 'severity', 'text', 'url'])
+
+const canonicalResult = (result) => {
+  const warnings = (result.warnings || []).map(canonicalWarning)
+  return order({ ...result, warnings }, [
+    'source',
+    'deprecations',
+    'invalidOptionWarnings',
+    'parseErrors',
+    'errored',
+    'warnings',
+    'ignored',
+    'autofixed',
+  ])
+}
+
+const canonicalMetadata = (metadata) => {
+  const sorted = {}
+  for (const name of Object.keys(metadata || {}).sort()) {
+    sorted[name] = order(metadata[name], ['url', 'deprecated', 'fixable'])
+  }
+  return sorted
+}
+
+const canonicalLinterResult = (result) =>
+  order(
+    {
+      ...result,
+      results: (result.results || []).map(canonicalResult),
+      ruleMetadata: canonicalMetadata(result.ruleMetadata),
+    },
+    [
+      'cwd',
+      'errored',
+      'results',
+      'report',
+      'reportedDisables',
+      'ruleMetadata',
+      'maxWarningsExceeded',
+      'color',
+      'code',
+    ],
+  )
+
 async function lint(options) {
   if (!options || typeof options !== 'object') return binding.lint(options)
   const formatter = options.formatter
@@ -35,13 +95,13 @@ async function lint(options) {
       ? options.config.formatter
       : undefined
   const customFormatter = isFormatterLike(formatter) ? formatter : configFormatter
-  if (customFormatter === undefined) return binding.lint(options)
+  if (customFormatter === undefined) return canonicalLinterResult(await binding.lint(options))
   const next = { ...options, formatter: 'json' }
   if (configFormatter !== undefined) {
     next.config = { ...options.config }
     delete next.config.formatter
   }
-  const result = await binding.lint(next)
+  const result = canonicalLinterResult(await binding.lint(next))
   const format = await customFormatter
   return { ...result, report: format(result.results, result) }
 }

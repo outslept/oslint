@@ -8,6 +8,8 @@
 
 # Match Identifier - Case Sensitive
 [default.extend-identifiers]
+# Yarn Plug'n'Play acronym.
+PnP = "PnP"
 Nd = "Nd"
 thr = "thr"
 # Abbreviation for "ancestors" in the AST walker.
