@@ -1,6 +1,6 @@
 //! Implementations of the six Stylelint-compatible report formatters.
 
-use std::cmp::Ordering;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
@@ -140,15 +140,15 @@ pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
         output.push_str(&style.apply(ink, &format!("  {source_text}\n")));
     }
 
-    let all_warnings: Vec<&Warning> = prepared.iter().flatten().collect();
+    let all_warnings: Vec<&PreparedWarning> = prepared.iter().flatten().collect();
     if all_warnings.is_empty() {
         output.push_str("\n0 problems found\n");
     } else {
         for severity in [Severity::Error, Severity::Warning] {
-            let problems: Vec<&Warning> = all_warnings
+            let problems: Vec<&PreparedWarning> = all_warnings
                 .iter()
                 .copied()
-                .filter(|warning| warning.severity.as_ref() == Some(&severity))
+                .filter(|warning| warning.severity == &severity)
                 .collect();
             if problems.is_empty() {
                 continue;
@@ -206,7 +206,7 @@ pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
 
 pub(super) fn string_report_prepared(
     entries: &[LintResult],
-    prepared: &[Vec<Warning>],
+    prepared: &[Vec<PreparedWarning<'_>>],
     ctx: &Context<'_>,
 ) -> String {
     let style = ctx.style();
@@ -223,11 +223,10 @@ pub(super) fn string_report_prepared(
             &style,
         ));
         for warning in warnings {
-            let severity = warning.severity.as_ref().unwrap_or(&Severity::Error);
+            let severity = warning.severity;
             result_counts.count(severity);
             let fixable = warning
                 .rule
-                .as_deref()
                 .and_then(|rule| ctx.rule_metadata.get(rule))
                 .map_or(Fixable::No, |metadata| metadata.fixable);
             if fixable.is_strict() {
@@ -298,63 +297,60 @@ pub(super) fn string_report_prepared(
     result
 }
 
-fn prepared_warnings(entries: &[LintResult]) -> Vec<Vec<Warning>> {
+static DEFAULT_SEVERITY: Severity = Severity::Error;
+
+pub(super) struct PreparedWarning<'a> {
+    pub(super) line: Option<usize>,
+    pub(super) column: Option<usize>,
+    pub(super) end_line: Option<usize>,
+    pub(super) end_column: Option<usize>,
+    pub(super) rule: Option<&'a str>,
+    pub(super) severity: &'a Severity,
+    pub(super) text: Cow<'a, str>,
+}
+
+fn prepared_warning(warning: &Warning) -> PreparedWarning<'_> {
+    let severity = warning
+        .severity
+        .as_ref()
+        .filter(|severity| !severity.as_str().is_empty())
+        .unwrap_or(&DEFAULT_SEVERITY);
+    PreparedWarning {
+        line: warning.line,
+        column: warning.column,
+        end_line: warning.end_line,
+        end_column: warning.end_column,
+        rule: warning.rule.as_deref(),
+        severity,
+        text: Cow::Borrowed(warning.text.as_str()),
+    }
+}
+
+fn location_key(line: Option<usize>, column: Option<usize>) -> (bool, usize, Option<usize>) {
+    let line = line.filter(|line| *line != 0);
+    (line.is_some(), line.unwrap_or(0), column)
+}
+
+fn prepared_warnings(entries: &[LintResult]) -> Vec<Vec<PreparedWarning<'_>>> {
     entries.iter().map(preprocess_warnings).collect()
 }
 
 /// Folds parse errors into warnings, defaults the severity and sorts by position,
-/// without mutating the input.
-pub(super) fn preprocess_warnings(entry: &LintResult) -> Vec<Warning> {
-    let mut warnings: Vec<Warning> = entry
-        .warnings
-        .iter()
-        .map(|warning| {
-            let mut warning = warning.clone();
-            // `warning.severity || DEFAULT_SEVERITY` also turns `''` into
-            // `"error"`.
-            if warning
-                .severity
-                .as_ref()
-                .is_none_or(|severity| severity.as_str().is_empty())
-            {
-                warning.severity = Some(Severity::Error);
-            }
-            warning
-        })
-        .collect();
-    warnings.extend(entry.parse_errors.iter().map(parse_error_to_warning));
-    warnings.sort_by(by_location_order);
-    warnings
-}
-
-fn parse_error_to_warning(error: &ParseError) -> Warning {
-    Warning {
+/// without cloning the warnings.
+pub(super) fn preprocess_warnings(entry: &LintResult) -> Vec<PreparedWarning<'_>> {
+    let mut warnings = Vec::with_capacity(entry.warnings.len() + entry.parse_errors.len());
+    warnings.extend(entry.warnings.iter().map(prepared_warning));
+    warnings.extend(entry.parse_errors.iter().map(|error| PreparedWarning {
         line: error.line,
         column: error.column,
         end_line: None,
         end_column: None,
-        fix: None,
-        rule: Some(error.stylelint_type.clone()),
-        severity: Some(Severity::Error),
-        text: format!("{} ({})", error.text, error.stylelint_type),
-        url: None,
-    }
-}
-
-/// Orders warnings positionless-first, then by line, then by column.
-///
-/// A line of `0` is falsy in JavaScript, so it counts as "no position" here
-/// too. `byLocationOrder` returns `0` whenever a column is `undefined`, which
-/// makes the comparator inconsistent and lets `Array.prototype.sort` produce an
-/// arbitrary permutation. This ordering is total and agrees with the original
-/// on every input Stylelint can produce (a warning always has both a line and
-/// a column, or neither).
-fn by_location_order(a: &Warning, b: &Warning) -> Ordering {
-    fn key(item: &Warning) -> (bool, usize, Option<usize>) {
-        let line = item.line.filter(|line| *line != 0);
-        (line.is_some(), line.unwrap_or(0), item.column)
-    }
-    key(a).cmp(&key(b))
+        rule: Some(error.stylelint_type.as_str()),
+        severity: &DEFAULT_SEVERITY,
+        text: Cow::Owned(format!("{} ({})", error.text, error.stylelint_type)),
+    }));
+    warnings.sort_by_key(|warning| location_key(warning.line, warning.column));
+    warnings
 }
 
 pub(super) fn compact_report(entries: &[LintResult]) -> String {
@@ -367,10 +363,7 @@ pub(super) fn compact_report(entries: &[LintResult]) -> String {
                 "{source}: line {}, col {}, {} - {}",
                 optional_number(warning.line),
                 optional_number(warning.column),
-                warning
-                    .severity
-                    .as_ref()
-                    .map_or("undefined", Severity::as_str),
+                warning.severity.as_str(),
                 warning.text,
             )
             .expect("writing to a `String` cannot fail");
@@ -385,16 +378,13 @@ pub(super) fn unix_report(entries: &[LintResult]) -> String {
     for entry in entries {
         let source = entry.source.as_deref().unwrap_or("undefined");
         for warning in preprocess_warnings(entry) {
-            counts.count(warning.severity.as_ref().unwrap_or(&Severity::Error));
+            counts.count(warning.severity);
             lines.push(format!(
                 "{source}:{}:{}: {} [{}]",
                 optional_number(warning.line),
                 optional_number(warning.column),
                 warning.text,
-                warning
-                    .severity
-                    .as_ref()
-                    .map_or("undefined", Severity::as_str),
+                warning.severity.as_str(),
             ));
         }
     }
@@ -436,16 +426,10 @@ pub(super) fn tap_report(entries: &[LintResult]) -> String {
             for warning in group {
                 lines.push(format!(
                     "    - message: {}",
-                    serde_json::to_string(warning.text.as_str())
+                    serde_json::to_string(warning.text.as_ref())
                         .expect("a warning message is always serialisable"),
                 ));
-                lines.push(format!(
-                    "      severity: {}",
-                    warning
-                        .severity
-                        .as_ref()
-                        .map_or("undefined", Severity::as_str),
-                ));
+                lines.push(format!("      severity: {}", warning.severity.as_str(),));
                 lines.push(format!("      line: {}", optional_number(warning.line)));
                 lines.push(format!("      column: {}", optional_number(warning.column)));
                 // `isNumber()` is exactly `Option::is_some` here: `0` and `NaN`
@@ -490,10 +474,12 @@ pub(super) fn array_index(name: &str) -> Option<u32> {
 }
 
 /// Groups warnings by rule in the order `Object.entries` enumerates them.
-pub(super) fn group_by_rule(warnings: &[Warning]) -> Vec<(String, Vec<&Warning>)> {
-    let mut groups: Vec<(String, Vec<&Warning>)> = Vec::new();
+pub(super) fn group_by_rule<'a, 'b>(
+    warnings: &'a [PreparedWarning<'b>],
+) -> Vec<(String, Vec<&'a PreparedWarning<'b>>)> {
+    let mut groups: Vec<(String, Vec<&'a PreparedWarning<'b>>)> = Vec::new();
     for warning in warnings {
-        let rule = match warning.rule.as_deref() {
+        let rule = match warning.rule {
             Some(rule) if !rule.is_empty() => rule.to_owned(),
             // `rule || 'unknown'` folds both `undefined` and `''`.
             _ => "unknown".to_owned(),
@@ -659,7 +645,7 @@ fn deprecations_formatter(entries: &[LintResult], style: &Style) -> String {
 
 fn formatter_block(
     source: Option<&str>,
-    warnings: &[Warning],
+    warnings: &[PreparedWarning<'_>],
     ctx: &Context<'_>,
     style: &Style,
 ) -> String {
@@ -692,7 +678,7 @@ fn formatter_block(
     output
 }
 
-fn create_row(warning: &Warning, unicode: bool) -> Row {
+fn create_row(warning: &PreparedWarning<'_>, unicode: bool) -> Row {
     // `line ? line.toString() : ''`: `0` renders as an empty cell.
     let line = warning
         .line
@@ -702,20 +688,20 @@ fn create_row(warning: &Warning, unicode: bool) -> Row {
         .column
         .filter(|value| *value != 0)
         .map_or_else(String::new, |value| value.to_string());
-    let (symbol, ink) = match warning.severity.as_ref() {
-        Some(severity) => match (severity_symbol(severity, unicode), ink_for(severity)) {
-            (Some(symbol), Some(ink)) => (symbol.to_owned(), Some(ink)),
-            _ => (severity.as_str().to_owned(), None),
-        },
-        None => (String::new(), None),
+    let (symbol, ink) = match (
+        severity_symbol(warning.severity, unicode),
+        ink_for(warning.severity),
+    ) {
+        (Some(symbol), Some(ink)) => (symbol.to_owned(), Some(ink)),
+        _ => (warning.severity.as_str().to_owned(), None),
     };
     Row {
         line,
         column,
         symbol,
         ink,
-        text: format_message_text(warning),
-        rule: warning.rule.as_deref().unwrap_or("").to_owned(),
+        text: format_message_text_parts(warning.rule, &warning.text),
+        rule: warning.rule.unwrap_or("").to_owned(),
     }
 }
 
@@ -853,13 +839,18 @@ fn align_center(plain: &str, styled: &str, width: usize) -> String {
     format!("{}{styled}{}", " ".repeat(left), " ".repeat(padding - left))
 }
 
+#[cfg(test)]
 pub(super) fn format_message_text(warning: &Warning) -> String {
-    let mut text = String::with_capacity(warning.text.len());
+    format_message_text_parts(warning.rule.as_deref(), &warning.text)
+}
+
+fn format_message_text_parts(rule: Option<&str>, source: &str) -> String {
+    let mut text = String::with_capacity(source.len());
     let mut previous_was_control = false;
     // `replace(/[\u0001-\u001A]+/g, ' ')` collapses each run of control
     // characters into one space. Only `\u0001`–`\u001A` are matched: tab-like
     // controls above `\u001A`, `\u0000` and `\u007F` pass through unchanged.
-    for character in warning.text.chars() {
+    for character in source.chars() {
         if ('\u{1}'..='\u{1a}').contains(&character) {
             if !previous_was_control {
                 text.push(' ');
@@ -874,7 +865,7 @@ pub(super) fn format_message_text(warning: &Warning) -> String {
     if text.ends_with('.') {
         text.pop();
     }
-    let rule = warning.rule.as_deref().unwrap_or("undefined");
+    let rule = rule.unwrap_or("undefined");
     let suffix = format!(" ({rule})");
     if let Some(stripped) = text.strip_suffix(&suffix) {
         text.truncate(stripped.len());
@@ -913,10 +904,10 @@ fn format_symbol(severity: &Severity, unicode: bool, style: &Style) -> String {
     }
 }
 
-fn rule_counts<'a>(problems: &[&'a Warning]) -> Vec<(Option<&'a str>, usize)> {
+fn rule_counts<'a>(problems: &[&'a PreparedWarning<'_>]) -> Vec<(Option<&'a str>, usize)> {
     let mut counts: Vec<(Option<&'a str>, usize)> = Vec::new();
     for problem in problems {
-        let rule = problem.rule.as_deref();
+        let rule = problem.rule;
         match counts.iter().position(|(existing, _)| *existing == rule) {
             Some(index) => counts[index].1 += 1,
             None => counts.push((rule, 1)),

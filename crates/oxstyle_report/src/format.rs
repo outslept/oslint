@@ -850,7 +850,8 @@ mod tests {
         let mut named = warning(None, None, "bar", Severity::Error, "b");
         anonymous.rule = Some(String::new());
         named.rule = None;
-        let warnings = [anonymous, named];
+        let entry = entry("a.css", vec![anonymous, named]);
+        let warnings = preprocess_warnings(&entry);
         let groups = group_by_rule(&warnings);
         assert_eq!(groups.len(), 1, "`''` and `None` collapse into one group");
         assert_eq!(groups[0].0, "unknown");
@@ -858,13 +859,17 @@ mod tests {
 
     #[test]
     fn group_by_rule_hoists_integer_like_names_as_object_entries_does() {
-        let warnings = [
-            warning(None, None, "b", Severity::Error, "1"),
-            warning(None, None, "10", Severity::Error, "2"),
-            warning(None, None, "2", Severity::Error, "3"),
-            warning(None, None, "a", Severity::Error, "4"),
-            warning(None, None, "02", Severity::Error, "5"),
-        ];
+        let entry = entry(
+            "a.css",
+            vec![
+                warning(None, None, "b", Severity::Error, "1"),
+                warning(None, None, "10", Severity::Error, "2"),
+                warning(None, None, "2", Severity::Error, "3"),
+                warning(None, None, "a", Severity::Error, "4"),
+                warning(None, None, "02", Severity::Error, "5"),
+            ],
+        );
+        let warnings = preprocess_warnings(&entry);
         let names: Vec<String> = group_by_rule(&warnings)
             .into_iter()
             .map(|(name, _)| name)
@@ -898,7 +903,7 @@ mod tests {
         );
         let texts: Vec<String> = preprocess_warnings(&entry)
             .into_iter()
-            .map(|warning| warning.text)
+            .map(|warning| warning.text.into_owned())
             .collect();
         assert_eq!(texts, ["no position", "first line", "second line"]);
     }
@@ -914,7 +919,7 @@ mod tests {
         );
         let texts: Vec<String> = preprocess_warnings(&entry)
             .into_iter()
-            .map(|warning| warning.text)
+            .map(|warning| warning.text.into_owned())
             .collect();
         assert_eq!(texts, ["line zero", "first line"]);
     }
@@ -929,7 +934,7 @@ mod tests {
             }],
         );
         let warnings = preprocess_warnings(&entry);
-        assert_eq!(warnings[0].severity, Some(Severity::Error));
+        assert_eq!(warnings[0].severity, &Severity::Error);
     }
 
     #[test]
@@ -1381,7 +1386,7 @@ mod tests {
         );
         let texts: Vec<String> = preprocess_warnings(&entry)
             .into_iter()
-            .map(|warning| warning.text)
+            .map(|warning| warning.text.into_owned())
             .collect();
         assert_eq!(texts, ["missing", "two"]);
     }
