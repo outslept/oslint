@@ -1,6 +1,6 @@
 # System tests
 
-Real-world Stylelint-compatible scenarios for the Node API (`napi/api.cjs`). Each
+Real-world Stylelint-compatible scenarios for the Node API (`napi/src-js/index.js`). Each
 test asserts the normalized public result against a `node:test` snapshot.
 
 Run from the repository root after building the Node-API package (`just napi` or

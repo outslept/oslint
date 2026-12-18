@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const path = require('node:path');
 
-const stylelint = require('../../napi/api.cjs');
+const stylelint = require('../../napi/src-js/index.js');
 
 // D1: Stylelint loads CommonJS config files; oxstyle has no JavaScript runtime
 // and rejects them before linting.
