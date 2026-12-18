@@ -377,6 +377,10 @@ inherits `release` with symbols (`cargo build --profile=release-with-debug`).
 `just check` expects the workspace tools listed in `justfile` (including Node,
 `cargo-shear`, `typos` and optionally `cargo-deny`).
 
+Real-world CLI benchmarks against Stylelint live in
+[`tasks/bench-linter`](tasks/bench-linter/README.md): run `./init.sh` once, then
+`./bench-all.sh` (requires `hyperfine`).
+
 ## Releasing
 
 Versions and `napi/CHANGELOG.md` are managed by Changesets in `napi/`:

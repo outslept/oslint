@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for script in .github/scripts/*.sh; do
+          for script in .github/scripts/*.sh tasks/bench-linter/*.sh tasks/bench-linter/bench-*/*.sh; do
             shellcheck "$script"
           done
           for script in .github/scripts/*.mjs; do
