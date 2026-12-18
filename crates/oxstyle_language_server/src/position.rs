@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use memchr::memchr;
 use oxstyle::diagnostic::LineIndex;
+#[cfg(test)]
 use oxstyle_report::Warning;
 use tower_lsp_server::gen_lsp_types::{Position, Range, TextDocumentContentChangeEvent, Uri};
 
@@ -105,24 +106,36 @@ pub(crate) fn position_from_utf16_offset(source: &str, index: &LineIndex, target
 /// `source` is the BOM-less text the warning positions belong to. `bom_units` is
 /// `1` when the LSP document text starts with a byte order mark, so first-line
 /// columns move past it.
+#[cfg(test)]
 pub(crate) fn range_of_warning(
     source: &str,
     index: &LineIndex,
     warning: &Warning,
     bom_units: u32,
 ) -> Range {
-    let mut start = position_from_line_col(
+    range_from_line_cols(
         source,
         index,
         warning.line.unwrap_or(1),
         warning.column.unwrap_or(1),
-    );
-    let mut end = position_from_line_col(
-        source,
-        index,
         warning.end_line.unwrap_or(1),
         warning.end_column.unwrap_or(1),
-    );
+        bom_units,
+    )
+}
+
+/// Converts 1-based warning coordinates to an LSP range, applying a BOM shift.
+pub(crate) fn range_from_line_cols(
+    source: &str,
+    index: &LineIndex,
+    line: usize,
+    column: usize,
+    end_line: usize,
+    end_column: usize,
+    bom_units: u32,
+) -> Range {
+    let mut start = position_from_line_col(source, index, line, column);
+    let mut end = position_from_line_col(source, index, end_line, end_column);
     if bom_units != 0 {
         if start.line == 0 {
             start.character += bom_units;

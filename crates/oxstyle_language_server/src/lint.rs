@@ -1,23 +1,26 @@
 //! Mapping between Stylelint language-server operations and the `oxstyle` engine.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use oxstyle::{
-    ConfigPool, ErrorKind, Ignores, LintFlags, LintSettings, LoadedConfig, ProjectError,
+    ConfigPool, ErrorKind, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, ProjectError,
     SourceText, Syntax, UsageError,
     diagnostic::{Issue, LineIndex},
     file_kind::{FileKind, syntax_from_name},
     lint_source,
     runner::FixMode,
 };
-use oxstyle_report::{Report, Severity, Warning};
+use oxstyle_report::{Fixable, RuleMetadata, WarningFix};
 use tower_lsp_server::gen_lsp_types::{
     Code, CodeDescription, Diagnostic, DiagnosticSeverity, Message, Range, Uri,
 };
 
 use crate::{
     Options,
-    position::{position_from_utf16_offset, range_of_warning},
+    position::{position_from_utf16_offset, range_from_line_cols},
     settings::Settings,
 };
 
@@ -70,7 +73,7 @@ impl Notice {
 
 #[derive(Clone)]
 pub(crate) struct WarningEntry {
-    pub warning: Warning,
+    pub fix: Option<WarningFix>,
     pub diagnostic: Diagnostic,
 }
 
@@ -402,44 +405,72 @@ pub(crate) fn lint_text(
         return output;
     }
 
+    let Linted {
+        warnings,
+        edit_infos,
+        rules,
+        ..
+    } = linted;
+    if warnings.is_empty() {
+        return output;
+    }
     let index = LineIndex::new(source);
     let bom_units = u32::from(has_bom);
-    let report = Report::from_linted(linted);
-    let rule_metadata = report.rule_metadata;
-    let Some(result) = report.results.into_iter().next() else {
-        return output;
-    };
-    for warning in result.warnings {
-        let rule = warning.rule.clone().unwrap_or_default();
-        let original = if warning.severity == Some(Severity::Warning) {
+    let mut url_cache: HashMap<&'static str, Option<Uri>> = HashMap::new();
+    let mut edit_infos = edit_infos.into_iter();
+    for warning in warnings {
+        let fix = edit_infos.next().flatten().map(|info| WarningFix {
+            range: info.range,
+            text: info.text,
+        });
+        let rule = warning.rule;
+        let original = if warning.severity == "warning" {
             DiagnosticSeverity::Warning
         } else {
             DiagnosticSeverity::Error
         };
-        let Some(severity) = settings.customize_severity(&rule, original) else {
+        let Some(severity) = settings.customize_severity(rule, original) else {
             continue;
         };
-        let range = range_of_warning(source, &index, &warning, bom_units);
-        let url = warning
-            .url
-            .clone()
-            .or_else(|| rule_metadata.get(&rule).and_then(|meta| meta.url.clone()));
-        let code_description = url
-            .and_then(|url| url.parse::<Uri>().ok())
-            .map(CodeDescription::new);
+        let range = range_from_line_cols(
+            source,
+            &index,
+            warning.line,
+            warning.column,
+            warning.end_line,
+            warning.end_column,
+            bom_units,
+        );
+        let uri = if let Some(uri) = url_cache.get(rule) {
+            uri.clone()
+        } else {
+            let computed = match rules.iter().find(|run| run.name == rule) {
+                None => None,
+                Some(run) => match run.url.as_deref() {
+                    Some(custom) => custom.parse::<Uri>().ok(),
+                    None => RuleMetadata::new(rule, Fixable::No)
+                        .url
+                        .as_deref()
+                        .and_then(|url| url.parse::<Uri>().ok()),
+                },
+            };
+            url_cache.insert(rule, computed.clone());
+            computed
+        };
+        let code_description = uri.map(CodeDescription::new);
         let diagnostic = Diagnostic {
             range,
             severity: Some(severity),
-            code: Some(Code::String(rule)),
+            code: Some(Code::String(rule.to_owned())),
             code_description,
             source: Some("Stylelint".to_owned()),
-            message: Message::String(warning.text.clone()),
+            message: Message::String(warning.text),
             tags: None,
             related_information: None,
             data: None,
         };
         output.entries.push(WarningEntry {
-            warning,
+            fix,
             diagnostic: diagnostic.clone(),
         });
         output.diagnostics.push(diagnostic);
@@ -471,7 +502,7 @@ pub(crate) fn lint_files(
             continue;
         };
         let language_id = language_id_for_path(&file);
-        let output = lint_text(
+        let mut output = lint_text(
             &mut workspace,
             settings,
             Some(&file),
@@ -479,7 +510,7 @@ pub(crate) fn lint_files(
             source.text(),
             None,
         );
-        notices.extend(output.notices.iter().cloned());
+        notices.append(&mut output.notices);
         results.push(FileDiagnostics {
             path: file,
             diagnostics: output.diagnostics,

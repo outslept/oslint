@@ -617,7 +617,8 @@ async fn validate_document(client: Client, state: Arc<tokio::sync::Mutex<ServerS
                     None,
                 );
                 let mut notices = notices;
-                notices.extend(output.notices.iter().cloned());
+                let mut output = output;
+                notices.append(&mut output.notices);
                 ValidationResult {
                     workspace,
                     entries: output.entries,
@@ -1299,7 +1300,7 @@ impl LanguageServer for Backend {
                 }) else {
                     continue;
                 };
-                if let Some(edit_info) = &entry.warning.fix {
+                if let Some(edit_info) = &entry.fix {
                     let range = lint::range_from_utf16_offsets(
                         source,
                         edit_info.range[0],
@@ -1613,12 +1614,12 @@ fn add_fix_all_for_rule_actions(
 ) {
     let mut by_rule: RuleEditBatches<'_> = Vec::new();
     for entry in &document.entries {
-        let Some(edit_info) = &entry.warning.fix else {
+        let Some(edit_info) = &entry.fix else {
             continue;
         };
         let range =
             lint::range_from_utf16_offsets(source, edit_info.range[0], edit_info.range[1], units);
-        let rule = entry.warning.rule.as_deref().unwrap_or_default();
+        let rule = code_as_str(entry.diagnostic.code.as_ref()).unwrap_or_default();
         let edit = (
             edit_info.range[0],
             edit_info.range[1],
@@ -2356,15 +2357,14 @@ mod tests {
     }
     fn fix_all_entry(rule: &str, start: u32, end: u32) -> lint::WarningEntry {
         lint::WarningEntry {
-            warning: oxstyle_report::Warning {
-                rule: Some(rule.to_owned()),
-                fix: Some(oxstyle_report::WarningFix {
-                    range: [start, end],
-                    text: "x".to_owned(),
-                }),
-                ..oxstyle_report::Warning::default()
+            fix: Some(oxstyle_report::WarningFix {
+                range: [start, end],
+                text: "x".to_owned(),
+            }),
+            diagnostic: Diagnostic {
+                code: Some(Code::String(rule.to_owned())),
+                ..Diagnostic::default()
             },
-            diagnostic: Diagnostic::default(),
         }
     }
 
