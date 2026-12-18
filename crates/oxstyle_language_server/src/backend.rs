@@ -1123,9 +1123,11 @@ impl LanguageServer for Backend {
             return Ok(Some(Vec::new().into()));
         }
         let text = document.text.as_str();
-        let line_start = byte_offset_of_position(text, Position::new(position.line, 0));
-        let line_end = byte_offset_of_position(text, Position::new(position.line, u32::MAX));
-        let cursor = byte_offset_of_position(text, position).min(text.len());
+        let index = LineIndex::new(text);
+        let line_start = byte_offset_of_position(text, &index, Position::new(position.line, 0));
+        let line_end =
+            byte_offset_of_position(text, &index, Position::new(position.line, u32::MAX));
+        let cursor = byte_offset_of_position(text, &index, position).min(text.len());
         let before = &text[line_start.min(cursor)..cursor];
         let after = &text[cursor..line_end.max(cursor).min(text.len())];
         let disable_type = get_disable_type(before, after);
@@ -1284,6 +1286,7 @@ impl LanguageServer for Backend {
         if quickfix_allowed {
             let location = settings.disable_rule_location();
             let eol = line_ending();
+            let source_index = LineIndex::new(source);
             let mut seen_line: HashSet<(String, u32)> = HashSet::new();
             let mut seen_file: HashSet<String> = HashSet::new();
             let mut seen_docs: HashSet<String> = HashSet::new();
@@ -1304,6 +1307,7 @@ impl LanguageServer for Backend {
                 if let Some(edit_info) = &entry.fix {
                     let range = lint::range_from_utf16_offsets(
                         source,
+                        &source_index,
                         edit_info.range[0],
                         edit_info.range[1],
                         units,
@@ -1359,7 +1363,7 @@ impl LanguageServer for Backend {
                     }));
                 }
             }
-            add_fix_all_for_rule_actions(&doc, &mut actions, source, units);
+            add_fix_all_for_rule_actions(&doc, &mut actions, source, &source_index, units);
         }
         Ok(Some(actions))
     }
@@ -1549,9 +1553,11 @@ fn disable_line_action(
             } else {
                 0
             };
+            let index = LineIndex::new(&document.text);
             let line_start =
-                byte_offset_of_position(&document.text, Position::new(line, prefix_units));
-            let line_end = byte_offset_of_position(&document.text, Position::new(line, u32::MAX));
+                byte_offset_of_position(&document.text, &index, Position::new(line, prefix_units));
+            let line_end =
+                byte_offset_of_position(&document.text, &index, Position::new(line, u32::MAX));
             let line_text = &document.text[line_start..line_end];
             let indentation: String = line_text
                 .chars()
@@ -1609,6 +1615,7 @@ fn add_fix_all_for_rule_actions(
     document: &Document,
     actions: &mut Vec<CodeActionResponse>,
     source: &str,
+    source_index: &LineIndex,
     units: u32,
 ) {
     let mut by_rule: RuleEditBatches<'_> = Vec::new();
@@ -1616,8 +1623,13 @@ fn add_fix_all_for_rule_actions(
         let Some(edit_info) = &entry.fix else {
             continue;
         };
-        let range =
-            lint::range_from_utf16_offsets(source, edit_info.range[0], edit_info.range[1], units);
+        let range = lint::range_from_utf16_offsets(
+            source,
+            source_index,
+            edit_info.range[0],
+            edit_info.range[1],
+            units,
+        );
         let rule = code_as_str(entry.diagnostic.code.as_ref()).unwrap_or_default();
         let edit = (
             edit_info.range[0],
@@ -2384,7 +2396,7 @@ mod tests {
             ]),
         };
         let mut actions = Vec::new();
-        add_fix_all_for_rule_actions(&document, &mut actions, "abcd", 0);
+        add_fix_all_for_rule_actions(&document, &mut actions, "abcd", &LineIndex::new("abcd"), 0);
         let titles: Vec<&str> = actions
             .iter()
             .map(|action| match action {

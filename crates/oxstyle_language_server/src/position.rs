@@ -151,13 +151,16 @@ pub(crate) fn range_from_line_cols(
 }
 
 /// UTF-8 byte offset of an LSP position in `source`.
-pub(crate) fn byte_offset_of_position(source: &str, position: Position) -> usize {
-    let index = LineIndex::new(source);
+pub(crate) fn byte_offset_of_position(
+    source: &str,
+    index: &LineIndex,
+    position: Position,
+) -> usize {
     let line = position.line as usize + 1;
     if line > index.line_count() {
         return source.len();
     }
-    let start = line_start(&index, source, position.line);
+    let start = line_start(index, source, position.line);
     let end = line_content_end(source, start);
     let text = &source[start..end];
     let target = position.character as usize;
@@ -183,8 +186,9 @@ pub(crate) fn apply_content_changes(text: &mut String, changes: &[TextDocumentCo
                 text.push_str(&whole.text);
             }
             TextDocumentContentChangeEvent::TextDocumentContentChangePartial(partial) => {
-                let start = byte_offset_of_position(text, partial.range.start);
-                let end = byte_offset_of_position(text, partial.range.end);
+                let index = LineIndex::new(text);
+                let start = byte_offset_of_position(text, &index, partial.range.start);
+                let end = byte_offset_of_position(text, &index, partial.range.end);
                 let (start, end) = if start <= end {
                     (start, end)
                 } else {
@@ -253,7 +257,7 @@ mod tests {
             {
                 let position = position_of_byte(source, &index, offset);
                 assert_eq!(
-                    byte_offset_of_position(source, position),
+                    byte_offset_of_position(source, &index, position),
                     offset,
                     "{source:?} at {offset}"
                 );
@@ -338,10 +342,18 @@ mod tests {
             position_from_line_col("a\nb", &LineIndex::new("a\nb"), 1, 99),
             Position::new(0, 1)
         );
-        assert_eq!(byte_offset_of_position("a\nb", Position::new(99, 0)), 3);
-        assert_eq!(byte_offset_of_position("a\nb", Position::new(1, 99)), 3);
+        let index = LineIndex::new("a\nb");
         assert_eq!(
-            byte_offset_of_position("\u{1F600}a", Position::new(0, 1)),
+            byte_offset_of_position("a\nb", &index, Position::new(99, 0)),
+            3
+        );
+        assert_eq!(
+            byte_offset_of_position("a\nb", &index, Position::new(1, 99)),
+            3
+        );
+        let emoji = LineIndex::new("\u{1F600}a");
+        assert_eq!(
+            byte_offset_of_position("\u{1F600}a", &emoji, Position::new(0, 1)),
             0,
             "a position inside a surrogate pair clamps to the character start"
         );

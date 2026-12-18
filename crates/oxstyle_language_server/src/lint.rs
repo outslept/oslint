@@ -525,13 +525,13 @@ pub(crate) fn lint_files(
 
 pub(crate) fn range_from_utf16_offsets(
     source_without_bom: &str,
+    index: &LineIndex,
     start: u32,
     end: u32,
     bom_units: u32,
 ) -> Range {
-    let index = LineIndex::new(source_without_bom);
-    let mut start_pos = position_from_utf16_offset(source_without_bom, &index, start);
-    let mut end_pos = position_from_utf16_offset(source_without_bom, &index, end);
+    let mut start_pos = position_from_utf16_offset(source_without_bom, index, start);
+    let mut end_pos = position_from_utf16_offset(source_without_bom, index, end);
     if bom_units != 0 {
         if start_pos.line == 0 {
             start_pos.character += bom_units;
