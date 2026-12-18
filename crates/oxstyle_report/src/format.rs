@@ -1379,4 +1379,70 @@ mod tests {
             "{report}"
         );
     }
+    #[test]
+    fn uncommon_severities_behave_consistently_across_formatters() {
+        let report_for = |severity: Severity| {
+            entry(
+                "a.css",
+                vec![warning(Some(1), Some(1), "r", severity, "Unexpected foo")],
+            )
+        };
+        let metadata = HashMap::new();
+        let ctx = context(terminal(), &metadata);
+        let panic_text = |result: std::thread::Result<String>| {
+            let payload = result.expect_err("expected a panic");
+            payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or_default()
+                .to_owned()
+        };
+
+        for (severity, name) in [
+            (Severity::Info, "info"),
+            (Severity::Success, "success"),
+            (Severity::Unknown("fatal".to_owned()), "fatal"),
+        ] {
+            let label = severity.as_str().to_owned();
+            assert_eq!(label, name);
+            assert!(
+                compact_report(&[report_for(severity.clone())])
+                    .contains(&format!("{name} - Unexpected foo")),
+                "compact severity {name}"
+            );
+            assert!(
+                json_report(&[report_for(severity.clone())])
+                    .contains(&format!(r#""severity":"{name}""#)),
+                "json severity {name}"
+            );
+            assert!(
+                tap_report(&[report_for(severity.clone())]).contains(&format!("severity: {name}")),
+                "tap severity {name}"
+            );
+            assert_eq!(
+                panic_text(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                    || { unix_report(&[report_for(severity.clone())]) }
+                ))),
+                format!("Unknown severity: \"{name}\""),
+                "unix severity {name}"
+            );
+            assert_eq!(
+                panic_text(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                    || { verbose_report(&[report_for(severity.clone())], &ctx) }
+                ))),
+                format!("Unknown severity: \"{name}\""),
+                "verbose severity {name}"
+            );
+        }
+
+        let empty = report_for(Severity::Unknown(String::new()));
+        assert!(json_report(std::slice::from_ref(&empty)).contains(r#""severity":""#));
+        assert!(compact_report(std::slice::from_ref(&empty)).contains("error - Unexpected foo"));
+        assert!(tap_report(&[empty]).contains("severity: error"));
+        assert!(
+            string_report(&[report_for(Severity::Unknown(String::new()))], &ctx)
+                .contains("(1 error, 0 warnings)")
+        );
+    }
 }
