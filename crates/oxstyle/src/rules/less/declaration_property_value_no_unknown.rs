@@ -6,7 +6,10 @@ use crate::{
     context::LintContext,
     lint::semantic::{AstKind, AstNode},
     rules::{
-        CssRule, standard::declaration_property_value_no_unknown::DeclarationPropertyValueNoUnknown,
+        CssRule,
+        standard::declaration_property_value_no_unknown::{
+            DeclarationPropertyValueNoUnknown, FileState, hidden_declaration,
+        },
     },
     utils::ident_span,
 };
@@ -60,10 +63,29 @@ impl CssRule for LessDeclarationPropertyValueNoUnknown {
         })
     }
 
-    fn run<'a>(&self, node: &AstNode<'a>, ctx: &mut LintContext<'a>) {
-        let AstKind::Declaration(decl) = node.kind() else {
-            return;
-        };
+    fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
+        let mut state = FileState::new(ctx.source);
+        let nodes = ctx.nodes();
+        for node in nodes.iter() {
+            let AstKind::Declaration(decl) = node.kind() else {
+                continue;
+            };
+            if hidden_declaration(node) {
+                continue;
+            }
+            self.check_node(node, decl, &mut state, ctx);
+        }
+    }
+}
+
+impl LessDeclarationPropertyValueNoUnknown {
+    fn check_node<'a>(
+        &self,
+        node: &AstNode<'_>,
+        decl: &'a oxc_css_parser::ast::Declaration<'a>,
+        state: &mut FileState,
+        ctx: &mut LintContext<'a>,
+    ) {
         if !ctx.is_standard_declaration(decl) {
             return;
         }
@@ -78,8 +100,8 @@ impl CssRule for LessDeclarationPropertyValueNoUnknown {
         if value.contains("@{") || value.contains('@') {
             return;
         }
-        self.inner.check_declaration_for(decl, ctx);
+        self.inner.check_declaration_for(node, decl, state, ctx);
     }
 }
 
-crate::impl_rule_runner!(LessDeclarationPropertyValueNoUnknown, run = [Declaration]);
+crate::impl_rule_runner!(LessDeclarationPropertyValueNoUnknown, run_once);

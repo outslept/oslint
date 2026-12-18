@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     context::LintContext,
+    lint::semantic::{AstKind, AstNode},
     utils::{
         COLOR_PROPERTIES, FONT_FAMILY_KEYWORDS, NAMED_COLORS_KEYWORDS, OptionMatcher,
         SYSTEM_COLORS_KEYWORDS, UNITS, ValueToken, ValueTokenKind, contains_ascii_case_insensitive,
@@ -118,19 +119,23 @@ impl DeclarationPropertyValueNoUnknown {
 
     pub(crate) fn check_declaration_for<'a>(
         &self,
+        node: &AstNode<'_>,
         decl: &'a Declaration<'a>,
+        state: &mut FileState,
         ctx: &mut LintContext<'a>,
     ) {
-        self.check_declaration(decl, ctx);
+        self.check_declaration_with_prop(node, decl, None, state, ctx);
     }
 
     pub(crate) fn check_declaration_for_prop<'a>(
         &self,
+        node: &AstNode<'_>,
         decl: &'a Declaration<'a>,
         prop: &str,
+        state: &mut FileState,
         ctx: &mut LintContext<'a>,
     ) {
-        self.check_declaration_with_prop(decl, Some(prop), ctx);
+        self.check_declaration_with_prop(node, decl, Some(prop), state, ctx);
     }
 
     /// Returns `true` if `(prop, value)` is ignored by `ignoreProperties`.
@@ -1677,6 +1682,57 @@ fn check_var_substitutions<'a>(
     first_mismatch
 }
 
+/// Per-file cache for state that `declaration-property-value-no-unknown` needs
+/// while checking every declaration.
+pub(crate) struct FileState {
+    has_at_property: bool,
+    custom_props: Option<StylesheetCustomProperties>,
+}
+
+impl FileState {
+    pub(crate) fn new(source: &str) -> Self {
+        Self {
+            has_at_property: contains_ascii_case_insensitive(source, b"@property"),
+            custom_props: None,
+        }
+    }
+
+    fn custom_properties(&mut self, source: &str) -> &StylesheetCustomProperties {
+        self.custom_props
+            .get_or_insert_with(|| collect_stylesheet_custom_properties(source))
+    }
+}
+
+/// Whether the rule dispatcher hides this declaration from rules.
+pub(crate) fn hidden_declaration(node: &AstNode<'_>) -> bool {
+    let flags = node.flags();
+    flags.in_at_rule_prelude()
+        || flags.in_supports_decl()
+        || (flags.in_declaration_value() && !flags.in_less_detached())
+}
+
+/// Fast AST-based equivalent of the raw source prefix scan for descriptor
+/// declarations, falling back to the scanner only for uncommon container kinds.
+fn is_descriptor_declaration_node(node: &AstNode<'_>, ctx: &LintContext<'_>) -> bool {
+    let nodes = ctx.nodes();
+    let Some(parent) = nodes.parent_node(node.id()) else {
+        return false;
+    };
+    if !matches!(parent.kind(), AstKind::SimpleBlock(_)) {
+        return is_descriptor_declaration(ctx.source, node.span().start);
+    }
+    match nodes.parent_node(parent.id()).map(AstNode::kind) {
+        Some(AstKind::AtRule(at_rule)) => !in_set_ignore_case(NESTING_AT_RULES, at_rule.name.name),
+        Some(
+            AstKind::QualifiedRule(_)
+            | AstKind::UnknownQualifiedRule(_)
+            | AstKind::KeyframeBlock(_),
+        ) => false,
+        Some(AstKind::SassIfAtRule(_)) => true,
+        _ => is_descriptor_declaration(ctx.source, node.span().start),
+    }
+}
+
 impl crate::rules::CssRule for DeclarationPropertyValueNoUnknown {
     fn from_configuration(
         _primary: Option<&serde_json::Value>,
@@ -1690,21 +1746,21 @@ impl crate::rules::CssRule for DeclarationPropertyValueNoUnknown {
     fn run_once<'a>(&self, ctx: &mut crate::lint::context::LintContext<'a>) {
         let stylesheet = ctx.stylesheet;
         self.check_stylesheet(stylesheet, ctx);
-    }
-
-    fn run<'a>(
-        &self,
-        node: &crate::lint::semantic::AstNode<'a>,
-        ctx: &mut crate::lint::context::LintContext<'a>,
-    ) {
-        let crate::lint::semantic::AstKind::Declaration(decl) = node.kind() else {
-            return;
-        };
-        self.check_declaration(decl, ctx);
+        let mut state = FileState::new(ctx.source);
+        let nodes = ctx.nodes();
+        for node in nodes.iter() {
+            let AstKind::Declaration(decl) = node.kind() else {
+                continue;
+            };
+            if hidden_declaration(node) {
+                continue;
+            }
+            self.check_declaration_with_prop(node, decl, None, &mut state, ctx);
+        }
     }
 }
 
-crate::impl_rule_runner!(DeclarationPropertyValueNoUnknown, both = [Declaration]);
+crate::impl_rule_runner!(DeclarationPropertyValueNoUnknown, run_once);
 
 impl DeclarationPropertyValueNoUnknown {
     fn check_stylesheet<'a>(&self, ast: &'a Stylesheet<'a>, ctx: &mut LintContext<'a>) {
@@ -1778,14 +1834,12 @@ impl DeclarationPropertyValueNoUnknown {
         }
     }
 
-    fn check_declaration<'a>(&self, decl: &'a Declaration<'a>, ctx: &mut LintContext<'a>) {
-        self.check_declaration_with_prop(decl, None, ctx);
-    }
-
     fn check_declaration_with_prop<'a>(
         &self,
+        node: &AstNode<'_>,
         decl: &'a Declaration<'a>,
         prop_override: Option<&str>,
+        state: &mut FileState,
         ctx: &mut LintContext<'a>,
     ) {
         let prop = match prop_override {
@@ -1800,11 +1854,10 @@ impl DeclarationPropertyValueNoUnknown {
         if !ctx.is_standard_declaration(decl) {
             return;
         }
-        if is_descriptor_declaration(ctx.source, decl.span.start) {
+        if is_descriptor_declaration_node(node, ctx) {
             return;
         }
-        let has_at_property = contains_ascii_case_insensitive(ctx.source, b"@property");
-        if is_custom_property(prop) && !has_at_property {
+        if is_custom_property(prop) && !state.has_at_property {
             return;
         }
         let Some(span) = decl_value_or_empty_span(ctx.source, decl) else {
@@ -1818,8 +1871,11 @@ impl DeclarationPropertyValueNoUnknown {
         {
             return;
         }
-        let custom_props = if has_at_property || contains_ascii_case_insensitive(value, b"var(") {
-            Some(collect_stylesheet_custom_properties(ctx.source))
+        let source = ctx.source;
+        let needs_custom_props =
+            is_custom_property(prop) || contains_ascii_case_insensitive(value, b"var(");
+        let custom_props = if needs_custom_props {
+            Some(state.custom_properties(source))
         } else {
             None
         };

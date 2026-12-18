@@ -6,7 +6,10 @@ use crate::{
     context::LintContext,
     lint::semantic::{AstKind, AstNode},
     rules::{
-        CssRule, standard::declaration_property_value_no_unknown::DeclarationPropertyValueNoUnknown,
+        CssRule,
+        standard::declaration_property_value_no_unknown::{
+            DeclarationPropertyValueNoUnknown, FileState, hidden_declaration,
+        },
     },
     utils::ident_span,
 };
@@ -59,10 +62,29 @@ impl CssRule for ScssDeclarationPropertyValueNoUnknown {
         })
     }
 
-    fn run<'a>(&self, node: &AstNode<'a>, ctx: &mut LintContext<'a>) {
-        let AstKind::Declaration(decl) = node.kind() else {
-            return;
-        };
+    fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
+        let mut state = FileState::new(ctx.source);
+        let nodes = ctx.nodes();
+        for node in nodes.iter() {
+            let AstKind::Declaration(decl) = node.kind() else {
+                continue;
+            };
+            if hidden_declaration(node) {
+                continue;
+            }
+            self.check_node(node, decl, &mut state, ctx);
+        }
+    }
+}
+
+impl ScssDeclarationPropertyValueNoUnknown {
+    fn check_node<'a>(
+        &self,
+        node: &AstNode<'_>,
+        decl: &'a oxc_css_parser::ast::Declaration<'a>,
+        state: &mut FileState,
+        ctx: &mut LintContext<'a>,
+    ) {
         if !ctx.is_standard_declaration(decl) {
             return;
         }
@@ -97,11 +119,12 @@ impl CssRule for ScssDeclarationPropertyValueNoUnknown {
             }
         }
         if parents.is_empty() {
-            self.inner.check_declaration_for(decl, ctx);
+            self.inner.check_declaration_for(node, decl, state, ctx);
         } else {
             parents.reverse();
             let compound = format!("{}-{prop}", parents.join("-"));
-            self.inner.check_declaration_for_prop(decl, &compound, ctx);
+            self.inner
+                .check_declaration_for_prop(node, decl, &compound, state, ctx);
         }
     }
 }
@@ -150,7 +173,7 @@ fn has_top_level_math_operator(value: &str) -> bool {
     false
 }
 
-crate::impl_rule_runner!(ScssDeclarationPropertyValueNoUnknown, run = [Declaration]);
+crate::impl_rule_runner!(ScssDeclarationPropertyValueNoUnknown, run_once);
 
 #[cfg(test)]
 mod tests {
