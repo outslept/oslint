@@ -229,6 +229,7 @@ struct Run<'r> {
     quiet: bool,
     options: &'r LintOptions,
     scope: &'r DisableScope,
+    collect_fixes: bool,
 }
 
 impl Run<'_> {
@@ -291,8 +292,11 @@ impl Run<'_> {
         .with_nodes(semantic.nodes());
         execute_rules(&self.rules.active, &semantic, &mut ctx);
 
-        let fixes = ctx.fixes();
-        let fixers = ctx.fixer_counts();
+        let (fixes, fixers) = if self.collect_fixes {
+            (ctx.fixes(), ctx.fixer_counts())
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let mut warnings = ctx.into_warnings(self.quiet);
         // `ctx` is gone, so every `is_suppressed` call has already recorded its
         // `(rule, line)` pair.
@@ -362,7 +366,7 @@ pub(crate) fn lint_once_with(
     options: &LintOptions,
     scope: &DisableScope,
 ) -> LintPass {
-    lint_once_with_path(input, syntax, rules, quiet, options, scope, None)
+    lint_once_with_path(input, syntax, rules, quiet, options, scope, None, true)
 }
 
 pub(crate) fn lint_once_with_path<'a>(
@@ -373,6 +377,7 @@ pub(crate) fn lint_once_with_path<'a>(
     options: &LintOptions,
     scope: &DisableScope,
     path: Option<&'a Path>,
+    collect_fixes: bool,
 ) -> LintPass {
     let run = Run {
         syntax,
@@ -380,6 +385,7 @@ pub(crate) fn lint_once_with_path<'a>(
         quiet,
         options,
         scope,
+        collect_fixes,
     };
     let err = match run.parse_and_lint(input, input, path) {
         Ok(pass) => return pass,

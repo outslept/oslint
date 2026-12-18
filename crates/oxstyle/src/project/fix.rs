@@ -268,6 +268,7 @@ pub(crate) fn fix_with(source: &str, run: &FixRun<'_>, mut pass: LintPass) -> (S
             run.options,
             run.scope,
             run.path,
+            true,
         );
         if candidate.parse_error.is_some() || candidate.syntax_errors > pass.syntax_errors {
             break;

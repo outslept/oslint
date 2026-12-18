@@ -129,7 +129,16 @@ fn lint_unguarded(
 ) -> Outcome {
     let rules = resolved.rule_set();
     let (options, scope) = (&resolved.options, &resolved.disable_scope);
-    let pass = lint_once_with_path(source, syntax, rules, run.quiet, options, scope, path);
+    let pass = lint_once_with_path(
+        source,
+        syntax,
+        rules,
+        run.quiet,
+        options,
+        scope,
+        path,
+        run.fix.is_some(),
+    );
     let (pass, fixed, fixed_rules) = match run.fix {
         Some(mode) if pass.parse_error.is_none() => {
             let fix_run = FixRun {
