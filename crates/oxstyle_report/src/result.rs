@@ -98,11 +98,25 @@ pub struct RuleMetadata {
 }
 
 impl RuleMetadata {
-    /// Builds metadata for a built-in Stylelint rule.
+    /// Builds metadata for a built-in Stylelint, `stylelint-order`, `stylelint-scss` or
+    /// `stylelint-less` rule.
     #[must_use]
     pub fn new(name: &str, fixable: Fixable) -> Self {
+        let url = if let Some(rule) = name.strip_prefix("order/") {
+            format!(
+                "https://github.com/hudochenkov/stylelint-order/blob/master/rules/{rule}/README.md"
+            )
+        } else if let Some(rule) = name.strip_prefix("scss/") {
+            format!("https://github.com/stylelint-scss/stylelint-scss/blob/master/src/rules/{rule}")
+        } else if let Some(rule) = name.strip_prefix("less/") {
+            format!(
+                "https://github.com/stylelint-less/stylelint-less/blob/main/packages/stylelint-less/src/rules/{rule}"
+            )
+        } else {
+            format!("https://stylelint.io/user-guide/rules/{name}/")
+        };
         Self {
-            url: Some(format!("https://stylelint.io/user-guide/rules/{name}/")),
+            url: Some(url),
             deprecated: false,
             fixable,
         }
@@ -470,6 +484,40 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Severity::Warning).expect("serialisable"),
             "\"warning\""
+        );
+    }
+
+    #[test]
+    fn rule_metadata_urls_follow_built_in_plugin_docs() {
+        assert_eq!(
+            RuleMetadata::new("color-hex-length", Fixable::No)
+                .url
+                .as_deref(),
+            Some("https://stylelint.io/user-guide/rules/color-hex-length/")
+        );
+        assert_eq!(
+            RuleMetadata::new("scss/at-if-no-null", Fixable::No)
+                .url
+                .as_deref(),
+            Some(
+                "https://github.com/stylelint-scss/stylelint-scss/blob/master/src/rules/at-if-no-null"
+            )
+        );
+        assert_eq!(
+            RuleMetadata::new("order/properties-order", Fixable::No)
+                .url
+                .as_deref(),
+            Some(
+                "https://github.com/hudochenkov/stylelint-order/blob/master/rules/properties-order/README.md"
+            )
+        );
+        assert_eq!(
+            RuleMetadata::new("less/color-no-hex", Fixable::No)
+                .url
+                .as_deref(),
+            Some(
+                "https://github.com/stylelint-less/stylelint-less/blob/main/packages/stylelint-less/src/rules/color-no-hex"
+            )
         );
     }
 
