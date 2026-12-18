@@ -11,8 +11,9 @@
 //!
 //! - A TTY with unknown columns yields `NaN` widths in JavaScript; this port
 //!   assumes [`ASSUMED_COLUMNS`].
-//! - `Severity::Info` and `Severity::Success` panic where JavaScript throws;
-//!   neither is reachable from real Stylelint output.
+//! - `Severity::Info`, `Severity::Success` and `Severity::Unknown` panic where
+//!   JavaScript throws; the first two are not reachable from real Stylelint rule
+//!   output and an unknown value comes only from arbitrary formatter input.
 //! - Windows `path.relative` (drive letters, case folding) is not modelled;
 //!   POSIX paths are exact.
 //! - The JavaScript location comparator is inconsistent for an `undefined`
@@ -75,6 +76,11 @@ impl<'a> Context<'a> {
 }
 
 /// Renders lint results with the selected formatter.
+///
+/// # Panics
+///
+/// Panics for a [`Severity`](crate::Severity) other than `error` or `warning`
+/// in the `string` and `verbose` formatters, as Stylelint throws for it.
 ///
 /// # Examples
 ///

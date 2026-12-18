@@ -286,6 +286,11 @@ impl Report {
     }
 
     /// Renders the report with the selected formatter and terminal context.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a severity other than `error` or `warning` in the `string` and
+    /// `verbose` formatters, as Stylelint throws for it.
     #[must_use]
     pub fn render(
         &self,
@@ -306,6 +311,14 @@ impl Report {
 }
 
 /// Renders arbitrary canonical results with the supplied rule metadata.
+///
+/// Relative paths are resolved against the process working directory; if it cannot be
+/// read, `cwd` is used instead.
+///
+/// # Panics
+///
+/// Panics for a severity other than `error` or `warning` in the `string` and
+/// `verbose` formatters, as Stylelint throws for it.
 #[must_use]
 pub fn render_with_metadata(
     formatter: oxstyle::Formatter,

@@ -80,6 +80,11 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Renders the human-readable report used by the `string` formatter.
+///
+/// # Panics
+///
+/// Panics for [`Severity::Info`], [`Severity::Success`] or
+/// [`Severity::Unknown`], as Stylelint throws `Unknown severity` for them.
 #[must_use]
 pub fn string_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
     let prepared = prepared_warnings(entries);
@@ -92,6 +97,11 @@ pub fn string_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
 /// `verboseFormatter` then reads `result.warnings` back — so parse errors and
 /// defaulted severities appear in the summary. Preparing every warning once
 /// gives the same order without the mutation.
+///
+/// # Panics
+///
+/// Panics for [`Severity::Info`], [`Severity::Success`] or
+/// [`Severity::Unknown`], as Stylelint throws `Unknown severity` for them.
 #[must_use]
 pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
     let style = ctx.style();
