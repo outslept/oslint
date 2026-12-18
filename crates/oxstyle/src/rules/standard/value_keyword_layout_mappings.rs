@@ -4,7 +4,7 @@ use crate::{
     utils::{
         OptionMatcher, ValueTokenKind, decl_value_span, flow_relative_value_keywords_for_property,
         ident_name, is_standard_syntax_value, options_matches, parse_option_matchers,
-        physical_to_flow_relative_value_keyword, tokenize_value,
+        physical_to_flow_relative_value_keyword,
     },
 };
 
@@ -193,7 +193,7 @@ impl ValueKeywordLayoutMappings {
             resolve_directionality(ctx)
         };
 
-        for token in tokenize_value(ctx.source, vspan) {
+        for token in crate::utils::value_tokens(ctx.source, vspan) {
             if token.kind != ValueTokenKind::Ident {
                 continue;
             }

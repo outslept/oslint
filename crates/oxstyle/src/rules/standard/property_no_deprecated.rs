@@ -24,7 +24,7 @@ use crate::{
     diagnostic::Fix,
     utils::{
         OptionMatcher, ValueTokenKind, decl_value_span, ident_name, options_matches,
-        parse_option_matchers, tokenize_value,
+        parse_option_matchers,
     },
 };
 use oxc_css_parser::{Span, ast::Declaration};
@@ -209,7 +209,7 @@ impl PropertyNoDeprecated {
         if (normalized == "page-break-before" || normalized == "page-break-after")
             && let Some(value_span) = decl_value_span(ctx.source, decl)
         {
-            for token in tokenize_value(ctx.source, value_span) {
+            for token in crate::utils::value_tokens(ctx.source, value_span) {
                 if token.kind == ValueTokenKind::Ident && token.raw.eq_ignore_ascii_case("always") {
                     remapped_spans.push(token.span);
                 }
@@ -246,10 +246,12 @@ impl PropertyNoDeprecated {
 
 /// Checks whether the comment-stripped declaration value consists of a single matching identifier.
 fn is_single_ident_value(source: &str, value_span: Span, expected: &str) -> bool {
-    let tokens = tokenize_value(source, value_span);
-    tokens.len() == 1
-        && tokens[0].kind == ValueTokenKind::Ident
-        && tokens[0].raw.eq_ignore_ascii_case(expected)
+    let mut tokens = crate::utils::value_tokens(source, value_span);
+    matches!(
+        tokens.next(),
+        Some(token) if token.kind == ValueTokenKind::Ident
+            && token.raw.eq_ignore_ascii_case(expected)
+    ) && tokens.next().is_none()
 }
 
 #[cfg(test)]

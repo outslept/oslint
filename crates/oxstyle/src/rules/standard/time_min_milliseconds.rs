@@ -4,8 +4,7 @@ use crate::{
     context::LintContext,
     utils::{
         LONGHAND_TIME_PROPERTIES, SHORTHAND_TIME_PROPERTIES, ValueToken, ValueTokenKind,
-        decl_value_span, ident_name, is_standard_syntax_value, secondary_has_flag, tokenize_value,
-        unprefixed,
+        decl_value_span, ident_name, is_standard_syntax_value, secondary_has_flag, unprefixed,
     },
 };
 
@@ -139,7 +138,7 @@ impl TimeMinMilliseconds {
         };
         let delay_ignored = self.ignore_delay && DELAY_PROPERTIES.contains(&property.as_str());
         let mut time_value_count = 0usize;
-        for token in tokenize_value(ctx.source, value_span) {
+        for token in crate::utils::value_tokens(ctx.source, value_span) {
             let dimension = get_dimension(&token);
             let acceptable = is_acceptable(dimension, self.minimum);
             if is_longhand && !delay_ignored && !acceptable {

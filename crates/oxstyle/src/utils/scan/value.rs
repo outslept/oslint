@@ -65,144 +65,178 @@ pub struct ValueToken<'a> {
 /// assert_eq!(tokens[0].span.start, 3);
 /// ```
 pub fn tokenize_value<'a>(source: &'a str, span: Span) -> Vec<ValueToken<'a>> {
-    let start_idx = span.start as usize;
-    let end_idx = (span.end as usize).min(source.len());
-    if start_idx >= end_idx {
-        return Vec::new();
-    }
-    let bytes = source.as_bytes();
-    let slice = &bytes[..end_idx];
-    let mut i = start_idx;
-    let mut tokens = Vec::new();
+    value_tokens(source, span).collect()
+}
 
-    while i < end_idx {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < end_idx && bytes[i + 1] == b'*' {
-            i = skip_comment(slice, i);
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let tok_start = i;
-            i = skip_quoted(slice, i);
-            tokens.push(ValueToken {
-                kind: ValueTokenKind::String,
-                raw: &source[tok_start..i],
-                span: Span {
-                    start: tok_start as u32,
-                    end: i as u32,
-                },
-            });
-            continue;
-        }
-        if let Some(kind) = match b {
-            b',' => Some(ValueTokenKind::Comma),
-            b'/' => Some(ValueTokenKind::Slash),
-            b':' => Some(ValueTokenKind::Colon),
-            b')' => Some(ValueTokenKind::CloseParen),
-            _ => None,
-        } {
-            tokens.push(ValueToken {
-                kind,
-                raw: &source[i..i + 1],
-                span: Span {
-                    start: i as u32,
-                    end: (i + 1) as u32,
-                },
-            });
-            i += 1;
-            continue;
-        }
-        if is_number_start(bytes, i, end_idx) {
-            let tok_start = i;
-            if bytes[i] == b'+' || bytes[i] == b'-' {
-                i += 1;
+/// A streaming tokenizer over a value span, yielding [`ValueToken`]s without
+/// building an intermediate `Vec`.
+#[derive(Debug, Clone)]
+pub struct ValueTokens<'a> {
+    source: &'a str,
+    bytes: &'a [u8],
+    slice: &'a [u8],
+    i: usize,
+    end_idx: usize,
+}
+
+/// Lazily tokenizes `span` in `source` in source order, skipping ASCII whitespace
+/// and block comments. The end is clamped to `source.len()`; an empty or reversed
+/// range yields no tokens.
+///
+/// This is the allocation-free counterpart of [`tokenize_value`].
+#[must_use]
+pub fn value_tokens<'a>(source: &'a str, span: Span) -> ValueTokens<'a> {
+    let bytes = source.as_bytes();
+    let end_idx = (span.end as usize).min(bytes.len());
+    ValueTokens {
+        source,
+        bytes,
+        slice: &bytes[..end_idx],
+        i: span.start as usize,
+        end_idx,
+    }
+}
+
+impl<'a> Iterator for ValueTokens<'a> {
+    type Item = ValueToken<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let bytes = self.bytes;
+        let end_idx = self.end_idx;
+        while self.i < end_idx {
+            let i = self.i;
+            let b = bytes[i];
+            if b.is_ascii_whitespace() {
+                self.i = i + 1;
+                continue;
             }
-            while i < end_idx && bytes[i].is_ascii_digit() {
-                i += 1;
+            if b == b'/' && i + 1 < end_idx && bytes[i + 1] == b'*' {
+                self.i = skip_comment(self.slice, i);
+                continue;
             }
-            if i < end_idx && bytes[i] == b'.' && i + 1 < end_idx && bytes[i + 1].is_ascii_digit() {
-                i += 1;
+            if b == b'"' || b == b'\'' {
+                let tok_start = i;
+                let end = skip_quoted(self.slice, i);
+                self.i = end;
+                return Some(ValueToken {
+                    kind: ValueTokenKind::String,
+                    raw: &self.source[tok_start..end],
+                    span: Span {
+                        start: tok_start as u32,
+                        end: end as u32,
+                    },
+                });
+            }
+            if let Some(kind) = match b {
+                b',' => Some(ValueTokenKind::Comma),
+                b'/' => Some(ValueTokenKind::Slash),
+                b':' => Some(ValueTokenKind::Colon),
+                b')' => Some(ValueTokenKind::CloseParen),
+                _ => None,
+            } {
+                self.i = i + 1;
+                return Some(ValueToken {
+                    kind,
+                    raw: &self.source[i..i + 1],
+                    span: Span {
+                        start: i as u32,
+                        end: (i + 1) as u32,
+                    },
+                });
+            }
+            if is_number_start(bytes, i, end_idx) {
+                let tok_start = i;
+                let mut i = i;
+                if bytes[i] == b'+' || bytes[i] == b'-' {
+                    i += 1;
+                }
                 while i < end_idx && bytes[i].is_ascii_digit() {
                     i += 1;
                 }
-            }
-            if i < end_idx && (bytes[i] == b'e' || bytes[i] == b'E') {
-                let mut exp_i = i + 1;
-                if exp_i < end_idx && (bytes[exp_i] == b'+' || bytes[exp_i] == b'-') {
-                    exp_i += 1;
-                }
-                if exp_i < end_idx && bytes[exp_i].is_ascii_digit() {
-                    i = exp_i;
+                if i < end_idx
+                    && bytes[i] == b'.'
+                    && i + 1 < end_idx
+                    && bytes[i + 1].is_ascii_digit()
+                {
+                    i += 1;
                     while i < end_idx && bytes[i].is_ascii_digit() {
                         i += 1;
                     }
                 }
+                if i < end_idx && (bytes[i] == b'e' || bytes[i] == b'E') {
+                    let mut exp_i = i + 1;
+                    if exp_i < end_idx && (bytes[exp_i] == b'+' || bytes[exp_i] == b'-') {
+                        exp_i += 1;
+                    }
+                    if exp_i < end_idx && bytes[exp_i].is_ascii_digit() {
+                        i = exp_i;
+                        while i < end_idx && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                }
+                let num_end = i;
+                let num_len = num_end - tok_start;
+                let kind = if i < end_idx && bytes[i] == b'%' {
+                    i += 1;
+                    ValueTokenKind::Percentage
+                } else if i < end_idx && is_ident_start_byte(bytes[i]) {
+                    while i < end_idx && is_ident_char_byte(bytes[i]) {
+                        i += 1;
+                    }
+                    ValueTokenKind::Dimension { num_len }
+                } else {
+                    ValueTokenKind::Number
+                };
+                self.i = i;
+                return Some(ValueToken {
+                    kind,
+                    raw: &self.source[tok_start..i],
+                    span: Span {
+                        start: tok_start as u32,
+                        end: i as u32,
+                    },
+                });
             }
-            let num_end = i;
-            let num_len = num_end - tok_start;
-            let kind = if i < end_idx && bytes[i] == b'%' {
-                i += 1;
-                ValueTokenKind::Percentage
-            } else if i < end_idx && is_ident_start_byte(bytes[i]) {
+            if is_ident_start_byte(b) || b == b'-' || b == b'$' || b == b'@' {
+                let tok_start = i;
+                let mut i = i + 1;
                 while i < end_idx && is_ident_char_byte(bytes[i]) {
                     i += 1;
                 }
-                ValueTokenKind::Dimension { num_len }
-            } else {
-                ValueTokenKind::Number
-            };
-            tokens.push(ValueToken {
-                kind,
-                raw: &source[tok_start..i],
-                span: Span {
-                    start: tok_start as u32,
-                    end: i as u32,
-                },
-            });
-            continue;
-        }
-        if is_ident_start_byte(b) || b == b'-' || b == b'$' || b == b'@' {
-            let tok_start = i;
-            i += 1;
-            while i < end_idx && is_ident_char_byte(bytes[i]) {
-                i += 1;
+                let kind = if i < end_idx && bytes[i] == b'(' {
+                    i += 1;
+                    ValueTokenKind::Function
+                } else {
+                    ValueTokenKind::Ident
+                };
+                self.i = i;
+                return Some(ValueToken {
+                    kind,
+                    raw: &self.source[tok_start..i],
+                    span: Span {
+                        start: tok_start as u32,
+                        end: i as u32,
+                    },
+                });
             }
-            let kind = if i < end_idx && bytes[i] == b'(' {
-                i += 1;
-                ValueTokenKind::Function
-            } else {
-                ValueTokenKind::Ident
-            };
-            tokens.push(ValueToken {
-                kind,
-                raw: &source[tok_start..i],
+            let ch_len = self.source[i..end_idx]
+                .chars()
+                .next()
+                .map(|c| c.len_utf8())
+                .unwrap_or(1);
+            self.i = i + ch_len;
+            return Some(ValueToken {
+                kind: ValueTokenKind::Other,
+                raw: &self.source[i..i + ch_len],
                 span: Span {
-                    start: tok_start as u32,
-                    end: i as u32,
+                    start: i as u32,
+                    end: (i + ch_len) as u32,
                 },
             });
-            continue;
         }
-        let ch_len = source[i..end_idx]
-            .chars()
-            .next()
-            .map(|c| c.len_utf8())
-            .unwrap_or(1);
-        tokens.push(ValueToken {
-            kind: ValueTokenKind::Other,
-            raw: &source[i..i + ch_len],
-            span: Span {
-                start: i as u32,
-                end: (i + ch_len) as u32,
-            },
-        });
-        i += ch_len;
+        None
     }
-    tokens
 }
 
 pub(super) fn is_number_start(bytes: &[u8], i: usize, end: usize) -> bool {
@@ -658,7 +692,7 @@ pub fn for_each_declaration_function<'a>(
     if !source[value_span.start as usize..value_span.end as usize].contains('(') {
         return;
     }
-    for token in tokenize_value(source, value_span) {
+    for token in value_tokens(source, value_span) {
         if token.kind != ValueTokenKind::Function {
             continue;
         }
@@ -681,7 +715,7 @@ pub fn for_each_declaration_function<'a>(
 /// Calls `f(unit, unit_span)` for every standard dimension or percentage token in `tokens`,
 /// skipping `url(...)` and any function matching `ignore_functions`.
 pub fn for_each_value_token_unit<'a>(
-    tokens: &[ValueToken<'a>],
+    mut tokens: ValueTokens<'a>,
     ignore_functions: &[crate::utils::OptionMatcher],
     extend_closing_delims: bool,
     mut f: impl FnMut(&'a str, Span),
@@ -689,7 +723,7 @@ pub fn for_each_value_token_unit<'a>(
     let mut depth = 0usize;
     let mut skip_from: Option<usize> = None;
 
-    for (i, token) in tokens.iter().enumerate() {
+    while let Some(token) = tokens.next() {
         match token.kind {
             ValueTokenKind::Function => {
                 depth += 1;
@@ -722,7 +756,8 @@ pub fn for_each_value_token_unit<'a>(
                 }
                 let mut end = token.span.end;
                 if extend_closing_delims {
-                    for next in &tokens[i + 1..] {
+                    let mut following = tokens.clone();
+                    while let Some(next) = following.next() {
                         if next.span.start != end || !matches!(next.raw, "}" | "]") {
                             break;
                         }
@@ -808,11 +843,10 @@ pub fn for_each_declaration_property_unit<'a>(
     let Some(value_span) = decl_value_span(source, decl) else {
         return;
     };
-    let tokens = tokenize_value(source, value_span);
     let mut depth = 0usize;
     let mut skip_from: Option<usize> = None;
 
-    for token in &tokens {
+    for token in value_tokens(source, value_span) {
         match token.kind {
             ValueTokenKind::Function => {
                 depth += 1;

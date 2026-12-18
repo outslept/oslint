@@ -113,7 +113,7 @@ fn collect_statements<'a>(
                 if at_rule.name.name.eq_ignore_ascii_case("property")
                     && let Some(prelude) = at_rule_prelude_span(source, at_rule)
                 {
-                    for tok in tokenize_value(source, prelude) {
+                    for tok in crate::utils::value_tokens(source, prelude) {
                         if tok.kind == ValueTokenKind::Ident
                             && tok.raw.starts_with("--")
                             && tok.raw.len() > 2

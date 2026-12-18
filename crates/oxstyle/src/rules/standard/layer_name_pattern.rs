@@ -17,7 +17,7 @@
 
 use crate::{
     context::LintContext,
-    utils::{PatternMatcher, ValueTokenKind, at_rule_prelude_span, tokenize_value},
+    utils::{PatternMatcher, ValueTokenKind, at_rule_prelude_span},
 };
 use oxc_css_parser::{
     Span,
@@ -174,7 +174,7 @@ impl LayerNamePattern {
     /// Scans a raw `@layer` prelude `span` for word tokens and validates each layer name.
     fn check_layer_words(&self, span: Span, ctx: &mut LintContext<'_>) {
         let mut word: Option<Span> = None;
-        for token in tokenize_value(ctx.source, span) {
+        for token in crate::utils::value_tokens(ctx.source, span) {
             if is_word_token(&token.kind, token.raw) {
                 if let Some(word) = &mut word
                     && word.end == token.span.start
@@ -197,7 +197,7 @@ impl LayerNamePattern {
     fn check_import_functions(&self, span: Span, ctx: &mut LintContext<'_>) {
         let mut inside_layer = Vec::new();
         let mut word: Option<Span> = None;
-        for token in tokenize_value(ctx.source, span) {
+        for token in crate::utils::value_tokens(ctx.source, span) {
             if is_word_token(&token.kind, token.raw) && inside_layer.last() == Some(&true) {
                 if let Some(word) = &mut word
                     && word.end == token.span.start

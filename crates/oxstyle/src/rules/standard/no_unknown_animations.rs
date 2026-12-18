@@ -18,7 +18,7 @@ use crate::{
     utils::{
         ANIMATION_NAME_KEYWORDS, ANIMATION_SHORTHAND_KEYWORDS, ValueTokenKind,
         at_rule_prelude_span, collect_stylesheet_at_rules, collect_stylesheet_declarations,
-        decl_value_span, ident_name, is_standard_syntax_value, tokenize_value,
+        decl_value_span, ident_name, is_standard_syntax_value,
     },
 };
 use oxc_css_parser::{Span, ast::Stylesheet};
@@ -139,11 +139,10 @@ impl NoUnknownAnimations {
             let Some(vspan) = decl_value_span(source, decl) else {
                 continue;
             };
-            let tokens = tokenize_value(source, vspan);
             let mut depth = 0usize;
             let mut skip_from: Option<usize> = None;
             let mut candidates: Vec<(&str, Span)> = Vec::new();
-            for token in &tokens {
+            for token in crate::utils::value_tokens(source, vspan) {
                 match token.kind {
                     ValueTokenKind::Function => {
                         depth += 1;

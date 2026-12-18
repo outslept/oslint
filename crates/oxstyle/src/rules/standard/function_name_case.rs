@@ -26,7 +26,7 @@ use crate::{
     utils::{
         CAMEL_CASE_FUNCTIONS, OptionMatcher, ValueTokenKind, decl_value_span,
         is_standard_syntax_function, is_standard_syntax_value, options_matches,
-        parse_option_matchers, tokenize_value,
+        parse_option_matchers,
     },
 };
 
@@ -149,7 +149,7 @@ impl FunctionNameCase {
         }
 
         let mut url_depth = 0usize;
-        for token in tokenize_value(ctx.source, value_span) {
+        for token in crate::utils::value_tokens(ctx.source, value_span) {
             if url_depth > 0 {
                 if token.kind == ValueTokenKind::CloseParen {
                     url_depth -= 1;

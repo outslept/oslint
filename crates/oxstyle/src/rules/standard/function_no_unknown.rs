@@ -17,7 +17,7 @@ use crate::{
     context::LintContext,
     utils::{
         OptionMatcher, ValueTokenKind, declaration_value_span, ident_span,
-        is_standard_syntax_value, options_matches, parse_option_matchers, tokenize_value,
+        is_standard_syntax_value, options_matches, parse_option_matchers,
     },
 };
 use oxc_css_parser::{Span, ast::Declaration};
@@ -315,7 +315,7 @@ impl FunctionNoUnknown {
             return;
         }
         let mut url_depth: usize = 0;
-        for token in tokenize_value(ctx.source, val_span) {
+        for token in crate::utils::value_tokens(ctx.source, val_span) {
             match token.kind {
                 ValueTokenKind::Function => {
                     if url_depth > 0 {

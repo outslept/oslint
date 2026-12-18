@@ -8,7 +8,7 @@ use crate::{
         COLOR_FUNCTIONS, COLOR_PROPERTIES, LENGTH_UNITS, NAMED_COLORS_KEYWORDS, OptionMatcher,
         ValueTokenKind, decl_value_span, ident_name, in_set_ignore_case, is_custom_property,
         is_standard_syntax_property, is_standard_syntax_value, options_matches,
-        parse_option_matchers, parse_primary_option_matchers, tokenize_value,
+        parse_option_matchers, parse_primary_option_matchers,
     },
 };
 
@@ -248,7 +248,7 @@ impl ValueTypeCustomPropertyRequiredList {
         let mut fragments = Vec::new();
         let mut variables = Vec::new();
         let mut skip_until = 0;
-        for token in tokenize_value(ctx.source, value_span) {
+        for token in crate::utils::value_tokens(ctx.source, value_span) {
             if token.span.start < skip_until {
                 continue;
             }

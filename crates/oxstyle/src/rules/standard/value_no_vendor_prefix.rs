@@ -2,7 +2,7 @@ use crate::{
     context::{Fix, LintContext},
     utils::{
         OptionMatcher, ValueTokenKind, declaration_value_span, is_standard_syntax_property,
-        options_matches, parse_option_matchers, tokenize_value,
+        options_matches, parse_option_matchers,
     },
 };
 use oxc_css_parser::{
@@ -227,9 +227,8 @@ impl ValueNoVendorPrefix {
         else {
             return;
         };
-        let tokens = tokenize_value(ctx.source, val_span);
         let mut fixed_in_decl = false;
-        for tok in tokens {
+        for tok in crate::utils::value_tokens(ctx.source, val_span) {
             if tok.span.start > val_span.start {
                 let prev = ctx.source.as_bytes()[tok.span.start as usize - 1];
                 if matches!(prev, b'$' | b'@') {

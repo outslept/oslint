@@ -17,7 +17,7 @@ use oxc_css_parser::{Span, ast::AtRule};
 use crate::{
     context::LintContext,
     diagnostic::Fix,
-    utils::{ValueTokenKind, at_rule_prelude_span, tokenize_value},
+    utils::{ValueTokenKind, at_rule_prelude_span},
 };
 
 /// Primary option mode for [`ImportNotation`].
@@ -183,8 +183,7 @@ impl ImportNotation {
             return;
         };
 
-        let tokens = tokenize_value(ctx.source, p_span);
-        let Some(first) = tokens.first() else {
+        let Some(first) = crate::utils::value_tokens(ctx.source, p_span).next() else {
             return;
         };
 

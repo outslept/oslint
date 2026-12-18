@@ -145,7 +145,7 @@ impl SyntaxStringNoInvalid {
             let Some(vspan) = decl_value_span(source, decl) else {
                 continue;
             };
-            for token in tokenize_value(source, vspan) {
+            for token in crate::utils::value_tokens(source, vspan) {
                 if token.kind != ValueTokenKind::String {
                     continue;
                 }

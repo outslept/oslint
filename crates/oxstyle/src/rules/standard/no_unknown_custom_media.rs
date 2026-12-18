@@ -13,7 +13,7 @@
 use super::media_feature_name_no_unknown::for_each_media_feature;
 use crate::{
     context::LintContext,
-    utils::{ValueTokenKind, at_rule_prelude_span, collect_stylesheet_at_rules, tokenize_value},
+    utils::{ValueTokenKind, at_rule_prelude_span, collect_stylesheet_at_rules},
 };
 use oxc_css_parser::{Span, ast::Stylesheet};
 use std::collections::HashSet;
@@ -70,12 +70,12 @@ crate::define_oxstyle_rule! {
 /// if it is followed by a media query list or `true`/`false`.
 #[must_use]
 fn parse_custom_media_name(source: &str, prelude_span: Span) -> Option<&str> {
-    let tokens = tokenize_value(source, prelude_span);
-    let first = tokens.first()?;
+    let mut tokens = crate::utils::value_tokens(source, prelude_span);
+    let first = tokens.next()?;
     if first.kind == ValueTokenKind::Ident
         && first.raw.starts_with("--")
         && first.raw.len() > 2
-        && tokens.len() >= 2
+        && tokens.next().is_some()
     {
         Some(first.raw)
     } else {

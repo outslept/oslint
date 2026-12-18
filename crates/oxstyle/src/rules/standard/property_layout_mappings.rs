@@ -31,7 +31,6 @@ use crate::{
         FLOW_RELATIVE_PROPERTIES, OptionMatcher, ValueTokenKind, decl_value_span, ident_name,
         is_custom_property, options_matches, parse_option_matchers,
         physical_shorthand_to_flow_relative_by_axis, physical_to_flow_relative_property,
-        tokenize_value,
     },
 };
 use oxc_css_parser::{Span, ast::Declaration};
@@ -184,9 +183,8 @@ impl PropertyLayoutMappings {
         let Some(val_span) = decl_value_span(ctx.source, decl) else {
             return;
         };
-        let tokens = tokenize_value(ctx.source, val_span);
         let flow = resolve_directionality(ctx);
-        for tok in &tokens {
+        for tok in crate::utils::value_tokens(ctx.source, val_span) {
             if !matches!(tok.kind, ValueTokenKind::Ident) {
                 continue;
             }
@@ -513,7 +511,6 @@ struct ComponentNode<'a> {
 ///
 /// Returns an empty `Vec` if a top-level divider (`,`, `/`, or `:`) is present.
 fn extract_component_nodes<'a>(source: &'a str, val_span: Span) -> Vec<ComponentNode<'a>> {
-    let tokens = tokenize_value(source, val_span);
     let mut nodes = Vec::new();
     let mut depth = 0u32;
     let mut func_start: Option<(u32, bool)> = None;
@@ -527,7 +524,7 @@ fn extract_component_nodes<'a>(source: &'a str, val_span: Span) -> Vec<Component
         }
     };
 
-    for tok in &tokens {
+    for tok in crate::utils::value_tokens(source, val_span) {
         if depth == 0 {
             match tok.kind {
                 ValueTokenKind::Comma | ValueTokenKind::Slash | ValueTokenKind::Colon => {

@@ -30,7 +30,7 @@ use crate::{
     utils::{
         COLOR_FUNCTIONS, OptionMatcher, SINGLE_VALUE_COLOR_PROPERTIES, ValueTokenKind,
         decl_value_span, ident_name, is_standard_syntax_value, options_matches,
-        parse_option_matchers, tokenize_value,
+        parse_option_matchers,
     },
 };
 
@@ -248,8 +248,7 @@ impl CssRule for DeclarationPropertyValueKeywordNoDeprecated {
             return;
         }
 
-        let tokens = tokenize_value(ctx.source, value_span);
-        for token in &tokens {
+        for token in crate::utils::value_tokens(ctx.source, value_span) {
             let raw = if token.kind == ValueTokenKind::Function {
                 token.raw.strip_suffix('(').unwrap_or(token.raw)
             } else {
@@ -263,7 +262,7 @@ impl CssRule for DeclarationPropertyValueKeywordNoDeprecated {
         let mut depth = 0usize;
         let mut skip_from: Option<usize> = None;
 
-        for token in &tokens {
+        for token in crate::utils::value_tokens(ctx.source, value_span) {
             match token.kind {
                 ValueTokenKind::Function => {
                     depth += 1;

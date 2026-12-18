@@ -23,7 +23,7 @@ use crate::{
     diagnostic::Fix,
     utils::{
         OptionMatcher, ValueTokenKind, at_rule_prelude_span, declaration_value_span,
-        options_matches, parse_option_matchers, secondary_has_flag, tokenize_value,
+        options_matches, parse_option_matchers, secondary_has_flag,
     },
 };
 use oxc_css_parser::{
@@ -142,7 +142,7 @@ impl LengthZeroNoUnit {
     fn check_span(&self, span: Span, is_font: bool, node: Span, ctx: &mut LintContext<'_>) {
         let mut ignored_functions = Vec::new();
         let mut skip_font_line_height = false;
-        for tok in tokenize_value(ctx.source, span) {
+        for tok in crate::utils::value_tokens(ctx.source, span) {
             match tok.kind {
                 ValueTokenKind::Function => {
                     let raw_name = tok.raw[..tok.raw.len() - 1].trim_start_matches(['$', '@']);

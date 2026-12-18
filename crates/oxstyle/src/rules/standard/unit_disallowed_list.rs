@@ -9,7 +9,7 @@ use crate::{
     utils::{
         OptionMatcher, at_rule_prelude_span, decl_value_span, for_each_value_token_unit,
         ident_name, media_feature_groups, parse_option_matchers, parse_primary_strings_lower,
-        parse_unit_ignore_map, tokenize_value, unit_ignore_map_matches,
+        parse_unit_ignore_map, unit_ignore_map_matches,
     },
 };
 
@@ -76,7 +76,7 @@ impl UnitDisallowedList {
 
     fn check_tokens<'a>(
         &self,
-        tokens: &[crate::utils::ValueToken<'a>],
+        tokens: crate::utils::ValueTokens<'a>,
         prop: &str,
         ctx: &mut LintContext<'a>,
     ) {
@@ -205,8 +205,7 @@ impl UnitDisallowedList {
         let Some(sp) = decl_value_span(ctx.source, decl) else {
             return;
         };
-        let tokens = tokenize_value(ctx.source, sp);
-        self.check_tokens(&tokens, prop, ctx);
+        self.check_tokens(crate::utils::value_tokens(ctx.source, sp), prop, ctx);
     }
 
     fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {

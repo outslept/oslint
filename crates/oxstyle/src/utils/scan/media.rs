@@ -18,18 +18,17 @@ pub fn for_each_at_rule_media_feature_name<'a>(
         return;
     };
     let params = &source[prelude.start as usize..prelude.end as usize];
-    let tokens = tokenize_value(
+    let mut stack: Vec<(usize, bool, bool)> = Vec::new();
+    let mut leaf_groups: Vec<(usize, usize)> = Vec::new();
+    let mut had_nested = false;
+
+    for tok in crate::utils::value_tokens(
         params,
         Span {
             start: 0,
             end: params.len() as u32,
         },
-    );
-    let mut stack: Vec<(usize, bool, bool)> = Vec::new();
-    let mut leaf_groups: Vec<(usize, usize)> = Vec::new();
-    let mut had_nested = false;
-
-    for tok in &tokens {
+    ) {
         match tok.kind {
             ValueTokenKind::Function => stack.push((tok.span.start as usize, false, false)),
             ValueTokenKind::Other if tok.raw == "(" => {

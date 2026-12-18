@@ -10,7 +10,7 @@ use crate::{
         LIST_STYLE_SHORTHAND_KEYWORDS, LIST_STYLE_TYPE_KEYWORDS, OptionMatcher,
         SYSTEM_COLORS_KEYWORDS, ValueTokenKind, declaration_value_span, in_set_ignore_case,
         is_standard_syntax_value, options_matches, parse_option_matchers, sass_variable_value_span,
-        secondary_bool, tokenize_value,
+        secondary_bool,
     },
 };
 use oxc_css_parser::{
@@ -223,7 +223,7 @@ impl ValueKeywordCase {
         let mut skipped_at = None;
         let mut fixed_in_decl = false;
 
-        for token in tokenize_value(ctx.source, value_span) {
+        for token in crate::utils::value_tokens(ctx.source, value_span) {
             match token.kind {
                 ValueTokenKind::Function => {
                     depth += 1;
