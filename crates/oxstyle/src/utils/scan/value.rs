@@ -470,7 +470,9 @@ pub(super) fn parse_declaration_value_slice(
         let word_end = i;
         if i < limit && bytes[i] == b'(' {
             let func_name = &s[word_start..word_end];
-            if func_name.to_ascii_lowercase().ends_with("url") {
+            if func_name.len() >= 3
+                && func_name.as_bytes()[func_name.len() - 3..].eq_ignore_ascii_case(b"url")
+            {
                 let (children, next_i) = parse_url_value_args(s, bytes, i + 1, limit);
                 nodes.push(ValueNode::Function {
                     name_start: word_start,
@@ -628,11 +630,11 @@ pub fn for_each_declaration_url_scheme(
     mut f: impl FnMut(&str, Span),
 ) {
     for_each_declaration_url_argument(decl_raw, |start, end| {
-        let lower = decl_raw[start..end].trim().to_ascii_lowercase();
-        if !crate::utils::syntax::is_standard_syntax_url(&lower) {
+        let trimmed = decl_raw[start..end].trim();
+        if !crate::utils::syntax::is_standard_syntax_url(trimmed) {
             return;
         }
-        let unquoted = lower.trim_matches(['\'', '"']);
+        let unquoted = trimmed.trim_matches(['\'', '"']);
         let Some(scheme) = crate::utils::syntax::get_scheme_from_url(unquoted) else {
             return;
         };
@@ -692,12 +694,14 @@ pub fn for_each_value_token_unit<'a>(
             ValueTokenKind::Function => {
                 depth += 1;
                 if skip_from.is_none() {
-                    let name = token
-                        .raw
-                        .strip_suffix('(')
-                        .unwrap_or(token.raw)
-                        .to_ascii_lowercase();
-                    if name == "url" || crate::utils::options_matches(ignore_functions, &name) {
+                    let raw_name = token.raw.strip_suffix('(').unwrap_or(token.raw);
+                    let skip = raw_name.eq_ignore_ascii_case("url")
+                        || (!ignore_functions.is_empty()
+                            && crate::utils::options_matches(
+                                ignore_functions,
+                                &raw_name.to_ascii_lowercase(),
+                            ));
+                    if skip {
                         skip_from = Some(depth);
                     }
                 }
