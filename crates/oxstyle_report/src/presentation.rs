@@ -104,21 +104,22 @@ fn process_env(key: &str) -> Option<String> {
 /// terminal with colour support.
 #[must_use]
 pub(super) fn use_color(choice: ColorChoice, stdout_is_tty: bool) -> bool {
-    use_color_with(choice, stdout_is_tty, &process_env)
+    use_color_with(choice, stdout_is_tty, cfg!(windows), &process_env)
 }
 
-/// [`use_color`] with an injected environment, for the formatter test.
+/// [`use_color`] with injected platform and environment, for tests and conformance.
 #[must_use]
 pub(super) fn use_color_with(
     choice: ColorChoice,
     stdout_is_tty: bool,
+    is_windows: bool,
     get: &dyn Fn(&str) -> Option<String>,
 ) -> bool {
     match choice {
         ColorChoice::Always => true,
         ColorChoice::Never => false,
         ColorChoice::Auto => {
-            (get("FORCE_COLOR").is_some() || stdout_is_tty) && supports_color_depth(get)
+            (get("FORCE_COLOR").is_some() || stdout_is_tty) && supports_color_depth(is_windows, get)
         }
     }
 }
@@ -165,7 +166,7 @@ const TERM_ENVS: &[&str] = &[
 ///
 /// The environment is injected so the decision table can be tested without
 /// mutating the process environment.
-fn supports_color_depth(get: &dyn Fn(&str) -> Option<String>) -> bool {
+fn supports_color_depth(is_windows: bool, get: &dyn Fn(&str) -> Option<String>) -> bool {
     let truthy = |key: &str| get(key).is_some_and(|value| !value.is_empty());
 
     if let Some(force) = get("FORCE_COLOR") {
@@ -177,7 +178,7 @@ fn supports_color_depth(get: &dyn Fn(&str) -> Option<String>) -> bool {
     }
     // Every supported Windows 10+ console reports more than 16 colours, so
     // the platform check is enough here.
-    if cfg!(windows) {
+    if is_windows {
         return true;
     }
     if truthy("TMUX") {
@@ -554,45 +555,28 @@ pub(super) fn hyperlink<'a>(url: &str, text: &'a str, enabled: bool) -> Cow<'a, 
     Cow::Owned(format!("\u{1b}]8;;{url}\u{7}{text}\u{1b}]8;;\u{7}"))
 }
 
-/// Whether `key` is set to `expected`.
-///
-/// An absent variable and a non-UTF-8 value both compare unequal to an
-/// ASCII literal.
-fn env_eq(key: &str, expected: &str) -> bool {
-    env::var(key).is_ok_and(|value| value == expected)
-}
-
-/// Whether `key` is present in the environment, even with an empty value.
-fn env_present(key: &str) -> bool {
-    env::var_os(key).is_some()
-}
-
-/// Whether `key` is set to a non-empty value.
-///
-/// Unlike [`env_present`], an empty value does not count.
-fn env_nonempty(key: &str) -> bool {
-    env::var_os(key).is_some_and(|value| !value.is_empty())
-}
-
-/// Whether `key` starts with `prefix`, ignoring invalid UTF-8 through
-/// replacement characters.
-fn env_starts_with(key: &str, prefix: &str) -> bool {
-    env::var_os(key).is_some_and(|value| value.to_string_lossy().starts_with(prefix))
-}
-
 /// Whether a hyperlink emits an OSC 8 sequence instead of the plain text.
 ///
 /// Non-terminals and CI never support hyperlinks. On Windows support
 /// requires Windows Terminal; elsewhere only a `dumb` terminal is refused.
 /// An unset `TERM` counts as support.
 fn hyperlink_supported(stdout_is_tty: bool) -> bool {
-    if !stdout_is_tty || env_present("CI") {
+    hyperlink_supported_with(stdout_is_tty, cfg!(windows), &process_env)
+}
+
+/// [`hyperlink_supported`] with injected platform and environment.
+pub(super) fn hyperlink_supported_with(
+    stdout_is_tty: bool,
+    is_windows: bool,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    if !stdout_is_tty || get("CI").is_some() {
         return false;
     }
-    if cfg!(windows) {
-        return env_present("WT_SESSION");
+    if is_windows {
+        return get("WT_SESSION").is_some();
     }
-    !env_eq("TERM", "dumb")
+    get("TERM").as_deref() != Some("dumb")
 }
 
 /// Whether the terminal can draw the Unicode symbols.
@@ -604,25 +588,35 @@ fn hyperlink_supported(stdout_is_tty: bool) -> bool {
 /// Windows checks nine probes in order. The first two require a non-empty
 /// value; the others compare exact values, and the last is a prefix test.
 fn unicode_supported() -> bool {
-    if !cfg!(windows) {
+    unicode_supported_with(cfg!(windows), &process_env)
+}
+
+/// [`unicode_supported`] with injected platform and environment.
+pub(super) fn unicode_supported_with(
+    is_windows: bool,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    let eq = |key: &str, expected: &str| get(key).as_deref() == Some(expected);
+    let nonempty = |key: &str| get(key).is_some_and(|value| !value.is_empty());
+
+    if !is_windows {
         // Linux console (kernel).
-        return !env_eq("TERM", "linux");
+        return !eq("TERM", "linux");
     }
-    env_nonempty("WT_SESSION") // Windows Terminal
-        || env_nonempty("TERMINUS_SUBLIME") // Terminus (<0.2.27)
-        || env_eq("ConEmuTask", "{cmd::Cmder}") // ConEmu and cmder
-        || env_eq("TERM_PROGRAM", "Terminus-Sublime")
-        || env_eq("TERM_PROGRAM", "vscode")
-        || env_eq("TERM", "xterm-256color")
-        || env_eq("TERM", "alacritty")
-        || env_eq("TERMINAL_EMULATOR", "JetBrains-JediTerm")
-        || env_starts_with("TERM", "rxvt-unicode") // fork of rxvt
+    nonempty("WT_SESSION") // Windows Terminal
+        || nonempty("TERMINUS_SUBLIME") // Terminus (<0.2.27)
+        || eq("ConEmuTask", "{cmd::Cmder}") // ConEmu and cmder
+        || eq("TERM_PROGRAM", "Terminus-Sublime")
+        || eq("TERM_PROGRAM", "vscode")
+        || eq("TERM", "xterm-256color")
+        || eq("TERM", "alacritty")
+        || eq("TERMINAL_EMULATOR", "JetBrains-JediTerm")
+        || get("TERM").is_some_and(|term| term.starts_with("rxvt-unicode")) // fork of rxvt
 }
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(not(windows))]
     fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |key| {
             pairs
@@ -738,58 +732,66 @@ mod tests {
         );
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn color_support_follows_environment_probes() {
         // FORCE_COLOR wins over everything else.
         for value in ["", "1", "true", "2", "3"] {
-            assert!(supports_color_depth(&env_of(&[("FORCE_COLOR", value)])));
+            assert!(supports_color_depth(
+                false,
+                &env_of(&[("FORCE_COLOR", value)])
+            ));
         }
         for value in ["0", "false", "4"] {
             assert!(
-                !supports_color_depth(&env_of(&[("FORCE_COLOR", value), ("TERM", "xterm")])),
+                !supports_color_depth(false, &env_of(&[("FORCE_COLOR", value), ("TERM", "xterm")])),
                 "FORCE_COLOR={value} turns colour off even for a capable TERM",
             );
         }
         // The 2-colour switches.
-        assert!(!supports_color_depth(&env_of(&[
-            ("NO_COLOR", "1"),
-            ("TERM", "xterm-256color"),
-        ])));
+        assert!(!supports_color_depth(
+            false,
+            &env_of(&[("NO_COLOR", "1"), ("TERM", "xterm-256color"),])
+        ));
         assert!(
-            supports_color_depth(&env_of(&[("NO_COLOR", ""), ("TERM", "xterm")])),
+            supports_color_depth(false, &env_of(&[("NO_COLOR", ""), ("TERM", "xterm")])),
             "an empty NO_COLOR is ignored",
         );
-        assert!(!supports_color_depth(&env_of(&[("TERM", "dumb")])));
+        assert!(!supports_color_depth(false, &env_of(&[("TERM", "dumb")])));
         // CI: presence of a provider, not its value; the CI key itself is
         // also checked for presence.
-        assert!(!supports_color_depth(&env_of(&[("CI", "1")])));
-        assert!(!supports_color_depth(&env_of(&[("CI", "")])));
-        assert!(supports_color_depth(&env_of(&[
-            ("CI", ""),
-            ("GITHUB_ACTIONS", "")
-        ])));
-        assert!(supports_color_depth(&env_of(&[
-            ("CI", ""),
-            ("GITEA_ACTIONS", "")
-        ])));
-        assert!(supports_color_depth(&env_of(&[
-            ("TF_BUILD", ""),
-            ("AGENT_NAME", "")
-        ])));
-        assert!(supports_color_depth(&env_of(&[(
-            "TERM",
-            "xterm-truecolor"
-        )])));
-        assert!(supports_color_depth(&env_of(&[("TERM", "direct")])));
+        assert!(!supports_color_depth(false, &env_of(&[("CI", "1")])));
+        assert!(!supports_color_depth(false, &env_of(&[("CI", "")])));
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("CI", ""), ("GITHUB_ACTIONS", "")])
+        ));
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("CI", ""), ("GITEA_ACTIONS", "")])
+        ));
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("TF_BUILD", ""), ("AGENT_NAME", "")])
+        ));
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("TERM", "xterm-truecolor")])
+        ));
+        assert!(supports_color_depth(false, &env_of(&[("TERM", "direct")])));
         // Terminal identification.
-        assert!(supports_color_depth(&env_of(&[("COLORTERM", "truecolor")])));
-        assert!(supports_color_depth(&env_of(&[("TERM", "xterm-256color")])));
-        assert!(supports_color_depth(&env_of(&[(
-            "TERM_PROGRAM",
-            "Apple_Terminal"
-        )])));
-        assert!(!supports_color_depth(&env_of(&[])));
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("COLORTERM", "truecolor")])
+        ));
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("TERM", "xterm-256color")])
+        ));
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("TERM_PROGRAM", "Apple_Terminal")])
+        ));
+        assert!(!supports_color_depth(false, &env_of(&[])));
     }
 
     #[test]
@@ -853,6 +855,66 @@ mod tests {
         // than the column still ends up on a line of its own rather than
         // looping forever.
         assert_eq!(wrap_text("简", 1), ["简"]);
+    }
+
+    #[test]
+    fn color_support_on_windows_skips_terminal_probes() {
+        assert!(supports_color_depth(true, &env_of(&[])));
+        assert!(
+            supports_color_depth(true, &env_of(&[("TERM", "linux")])),
+            "non-empty TERM is ignored on Windows"
+        );
+        assert!(
+            !supports_color_depth(true, &env_of(&[("TERM", "dumb")])),
+            "a dumb TERM still disables colour before the platform check"
+        );
+        assert!(!supports_color_depth(true, &env_of(&[("NO_COLOR", "1")])));
+    }
+
+    #[test]
+    fn platform_probes_for_hyperlinks_and_unicode_are_injected() {
+        assert!(!unicode_supported_with(
+            false,
+            &env_of(&[("TERM", "linux")])
+        ));
+        assert!(unicode_supported_with(false, &env_of(&[("TERM", "xterm")])));
+        assert!(unicode_supported_with(false, &env_of(&[])));
+        assert!(unicode_supported_with(
+            true,
+            &env_of(&[("WT_SESSION", "1")])
+        ));
+        assert!(!unicode_supported_with(
+            true,
+            &env_of(&[("WT_SESSION", "")])
+        ));
+        assert!(unicode_supported_with(
+            true,
+            &env_of(&[("TERM", "rxvt-unicode-256color")])
+        ));
+        assert!(!unicode_supported_with(true, &env_of(&[("TERM", "linux")])));
+
+        assert!(!hyperlink_supported_with(false, false, &env_of(&[])));
+        assert!(!hyperlink_supported_with(
+            true,
+            false,
+            &env_of(&[("CI", "")])
+        ));
+        assert!(hyperlink_supported_with(
+            true,
+            false,
+            &env_of(&[("TERM", "xterm")])
+        ));
+        assert!(!hyperlink_supported_with(
+            true,
+            false,
+            &env_of(&[("TERM", "dumb")])
+        ));
+        assert!(hyperlink_supported_with(
+            true,
+            true,
+            &env_of(&[("WT_SESSION", "")])
+        ));
+        assert!(!hyperlink_supported_with(true, true, &env_of(&[])));
     }
 
     #[test]

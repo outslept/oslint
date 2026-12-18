@@ -1162,28 +1162,11 @@ mod tests {
                 .map(|(key, value)| (key.as_str(), value.as_str().expect("env value")))
                 .collect();
             let lookup = |key: &str| env.get(key).map(|value| (*value).to_owned());
-            let env_present = |key: &str| env.get(key).is_some_and(|value| !value.is_empty());
-            let unicode = if platform != "win32" {
-                env.get("TERM").copied() != Some("linux")
-            } else {
-                env_present("WT_SESSION")
-                    || env_present("TERMINUS_SUBLIME")
-                    || env.get("ConEmuTask").copied() == Some("{cmd::Cmder}")
-                    || matches!(
-                        env.get("TERM_PROGRAM").copied(),
-                        Some("Terminus-Sublime" | "vscode")
-                    )
-                    || matches!(
-                        env.get("TERM").copied(),
-                        Some("xterm-256color" | "alacritty")
-                    )
-                    || env.get("TERMINAL_EMULATOR").copied() == Some("JetBrains-JediTerm")
-                    || env
-                        .get("TERM")
-                        .is_some_and(|term| term.starts_with("rxvt-unicode"))
-            };
+            let is_windows = platform == "win32";
+            let unicode = presentation::unicode_supported_with(is_windows, &lookup);
             let data = &prepared[case];
-            let color = presentation::use_color_with(ColorChoice::Auto, false, &lookup);
+            let color = presentation::use_color_with(ColorChoice::Auto, false, is_windows, &lookup);
+            let hyperlinks = presentation::hyperlink_supported_with(false, is_windows, &lookup);
             let ctx = Context {
                 cwd,
                 process_cwd: Path::new("/"),
@@ -1191,7 +1174,7 @@ mod tests {
                 terminal: Terminal {
                     stdout_is_tty: false,
                     columns: ASSUMED_COLUMNS,
-                    hyperlinks: false,
+                    hyperlinks,
                     unicode,
                 },
                 rule_metadata: &data.metadata,
