@@ -78,11 +78,13 @@ impl<'a> Context<'a> {
 ///
 /// # Examples
 ///
-/// ```ignore
+/// ```
 /// use std::collections::HashMap;
 /// use std::path::Path;
 ///
-/// use oxstyle_report::format::{render, Context, LintResult, Formatter, Warning, Severity, Terminal};
+/// use oxstyle_report::{
+///     ColorChoice, Context, Formatter, LintResult, Severity, Terminal, Warning, render,
+/// };
 ///
 /// let entries = [LintResult {
 ///     source: Some("a.css".into()),
@@ -91,7 +93,7 @@ impl<'a> Context<'a> {
 ///         column: Some(2),
 ///         rule: Some("color-no-invalid-hex".into()),
 ///         severity: Some(Severity::Error),
-///         text: "Unexpected invalid hex color".into().into(),
+///         text: "Unexpected invalid hex color".to_owned(),
 ///         ..Warning::default()
 ///     }],
 ///     ..LintResult::default()
