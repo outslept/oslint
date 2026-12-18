@@ -1,46 +1,19 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parentPort } from 'node:worker_threads';
 
 const require = createRequire(import.meta.url);
 
-// ---- oxstyle binding ----------------------------------------------------------------
+// ---- oxstyle package ----------------------------------------------------------------
 
-function bindingCandidates() {
-  const fromHere = (relative) => fileURLToPath(new URL(relative, import.meta.url));
-  return [
-    process.env.OXSTYLE_NAPI && resolve(process.cwd(), process.env.OXSTYLE_NAPI),
-    fromHere('../../napi/index.js'),
-    fromHere('../../napi/oxstyle.win32-x64-msvc.node'),
-  ].filter(Boolean);
-}
-
-let binding = null;
-
-function loadBinding() {
-  if (binding) return binding;
-  const tried = [];
-  for (const candidate of bindingCandidates()) {
-    if (existsSync(candidate)) {
-      binding = require(candidate);
-      return binding;
-    }
-    tried.push(candidate);
-  }
-  throw new Error(
-    `oxstyle binding not found. Tried:\n${tried.join('\n')}\n` +
-      'Set OXSTYLE_NAPI to the path of index.js or of the .node file.',
-  );
-}
+const oxstyle = require('oxstyle');
 
 function exported(name) {
-  const b = loadBinding();
-  if (typeof b[name] !== 'function') {
-    throw new Error(`the oxstyle binding has no "${name}" export (exports: ${Object.keys(b).join(', ')})`);
+  if (typeof oxstyle[name] !== 'function') {
+    throw new Error(`the oxstyle package has no "${name}" export (exports: ${Object.keys(oxstyle).join(', ')})`);
   }
-  return b[name];
+  return oxstyle[name];
 }
 
 // ---- helpers -----------------------------------------------------------------------
@@ -102,10 +75,6 @@ function requestOptions(options) {
 // ---- handlers ----------------------------------------------------------------------
 
 const handlers = {
-  async parse({ code, syntax }) {
-    return decode(await exported('parse')(code, syntax));
-  },
-
   async stylelint({ code, syntax, config, options = {} }) {
     const { default: stylelint } = await import('stylelint');
     const lintOptions = requestOptions(options);
@@ -125,8 +94,7 @@ const handlers = {
     if (!lintOptions.codeFilename) lintOptions.codeFilename = `input.${syntax}`;
     if (!lintOptions.customSyntax) lintOptions.customSyntax = syntax;
     const result = decode(await lint({ ...lintOptions, code, config }));
-    const version = typeof binding.version === 'function' ? binding.version() : 'workspace build';
-    return lintData(result, lintOptions.fix, version);
+    return lintData(result, lintOptions.fix, String(oxstyle.version ?? 'unknown'));
   },
 };
 

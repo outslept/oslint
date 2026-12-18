@@ -10,28 +10,17 @@ interface Props {
   markers?: editor.IMarkerData[];
   /** Pass a new object to move the selection, even to the same range. */
   selection?: Selection | null;
-  onCursor?: (offset: number) => void;
   readOnly?: boolean;
 }
 
-export function Editor({ value, language, onChange, markers, selection, onCursor, readOnly }: Props) {
+export function Editor({ value, language, onChange, markers, selection, readOnly }: Props) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
-  const cursorRef = useRef(onCursor);
   const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    cursorRef.current = onCursor;
-  }, [onCursor]);
 
   const onMount: OnMount = (instance, monaco) => {
     editorRef.current = instance;
     monacoRef.current = monaco;
-    instance.onDidChangeCursorPosition(() => {
-      const model = instance.getModel();
-      const position = instance.getPosition();
-      if (model && position) cursorRef.current?.(model.getOffsetAt(position));
-    });
     setReady(true);
   };
 

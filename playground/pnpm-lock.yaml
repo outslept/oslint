@@ -17,6 +17,9 @@ importers:
       monaco-editor:
         specifier: ^0.58.0
         version: 0.58.0
+      oxstyle:
+        specifier: 0.0.3
+        version: 0.0.3
       postcss-less:
         specifier: ^8.1.0
         version: 8.1.0(postcss@8.5.34)
@@ -1109,6 +1112,63 @@ packages:
       vite-plus:
         optional: true
 
+  oxstyle-napi-darwin-arm64@0.0.3:
+    resolution: {integrity: sha512-+WcSPmBMQsYbn35dWonpTtowNVwI51r96lGFkXvyfhNNmaEf90E3BmpbciqEg6xvWJG5eYLib/LVplYahhXhsA==}
+    engines: {node: '>=22.14.0'}
+    cpu: [arm64]
+    os: [darwin]
+
+  oxstyle-napi-darwin-x64@0.0.3:
+    resolution: {integrity: sha512-u3LeQC/E/Ru0n2g5iWkulHZvbl2Dur4mvySVubDVTV1npu2pPN8GWeq3kL5iJB+7xAPiN/0fPPB9HM+JExGXqw==}
+    engines: {node: '>=22.14.0'}
+    cpu: [x64]
+    os: [darwin]
+
+  oxstyle-napi-linux-arm64-gnu@0.0.3:
+    resolution: {integrity: sha512-/0Kd/zWKlRLQe9sTXoAQJPSpNHME+CZIlH34oV6RBoD0n+q2c2wNCXiU1fhBOApdCIgN/CNKrXODBnt43Uyrtg==}
+    engines: {node: '>=22.14.0'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  oxstyle-napi-linux-arm64-musl@0.0.3:
+    resolution: {integrity: sha512-R5VdPzlROto3Jvr6ENxK1ikpKAEB3dVdSz0rOcKRIQfovqWZRS2/+J2yn4JD7F0LIAR05dMMxAYp/9Mr/YIwKQ==}
+    engines: {node: '>=22.14.0'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  oxstyle-napi-linux-x64-gnu@0.0.3:
+    resolution: {integrity: sha512-cJ7JHT66xyFeLH6mhETOum5WljQQQan3abCKMJJrWCcxqr1bi3YVP7uSuz+tzDjUJ/dYNFLvHX3x4dWX7jhWuQ==}
+    engines: {node: '>=22.14.0'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  oxstyle-napi-linux-x64-musl@0.0.3:
+    resolution: {integrity: sha512-5Or/3vkHOPIsBAEli48Kk/450OLoBUHb3A0lKwAckcHFEOg9jcxwZvgetlHpKsqvn8HEahuvZ4DW+FiHecyFvg==}
+    engines: {node: '>=22.14.0'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  oxstyle-napi-win32-arm64-msvc@0.0.3:
+    resolution: {integrity: sha512-QYVXyz8SkcUVkF3/QXJcEbv2XFZl2Ky+6wTyEGY9IsdLx8NJVjygENzJcW8ZyLp6dW6bCrRH81AyP0cbp2kU8Q==}
+    engines: {node: '>=22.14.0'}
+    cpu: [arm64]
+    os: [win32]
+
+  oxstyle-napi-win32-x64-msvc@0.0.3:
+    resolution: {integrity: sha512-7lUtaUQHsJT5y7UDt/tTCC3zP8+9hETx4JdyVtOmtDchjYzXMEd7qa2rYqRICwxiR2EcXQ55+Y9CwpwBbnnI/Q==}
+    engines: {node: '>=22.14.0'}
+    cpu: [x64]
+    os: [win32]
+
+  oxstyle@0.0.3:
+    resolution: {integrity: sha512-0M2OShRQYomGW9aBka2okznSGoh9PXDyhiiq+fwnVodJMGNaguiEdoFN7na+ikAcWHssMVUYZ2z/5uIz5pjDBg==}
+    engines: {node: '>=22.14.0'}
+    hasBin: true
+
   package-manager-detector@1.10.0:
     resolution: {integrity: sha512-FlC7wr4YYRfVyk1E3u3qwi7Vh6qVvPowYkHQSDEoSKCN0o0F7w0TzNfJSBb/1rwEQbU3c96Exx/2vMYiCIx+wQ==}
 
@@ -2130,6 +2190,41 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.96.0
       '@oxlint/binding-win32-ia32-msvc': 1.96.0
       '@oxlint/binding-win32-x64-msvc': 1.96.0
+
+  oxstyle-napi-darwin-arm64@0.0.3:
+    optional: true
+
+  oxstyle-napi-darwin-x64@0.0.3:
+    optional: true
+
+  oxstyle-napi-linux-arm64-gnu@0.0.3:
+    optional: true
+
+  oxstyle-napi-linux-arm64-musl@0.0.3:
+    optional: true
+
+  oxstyle-napi-linux-x64-gnu@0.0.3:
+    optional: true
+
+  oxstyle-napi-linux-x64-musl@0.0.3:
+    optional: true
+
+  oxstyle-napi-win32-arm64-msvc@0.0.3:
+    optional: true
+
+  oxstyle-napi-win32-x64-msvc@0.0.3:
+    optional: true
+
+  oxstyle@0.0.3:
+    optionalDependencies:
+      oxstyle-napi-darwin-arm64: 0.0.3
+      oxstyle-napi-darwin-x64: 0.0.3
+      oxstyle-napi-linux-arm64-gnu: 0.0.3
+      oxstyle-napi-linux-arm64-musl: 0.0.3
+      oxstyle-napi-linux-x64-gnu: 0.0.3
+      oxstyle-napi-linux-x64-musl: 0.0.3
+      oxstyle-napi-win32-arm64-msvc: 0.0.3
+      oxstyle-napi-win32-x64-msvc: 0.0.3
 
   package-manager-detector@1.10.0: {}
 

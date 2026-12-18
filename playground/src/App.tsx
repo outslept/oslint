@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useApi, type LintData, type ParseData } from './api';
+import { useApi, type LintData } from './api';
 import { compare } from './compare';
 import { Editor } from './Editor';
 import { toMarkers } from './markers';
-import { byteToUtf16, offsetToLineColumn, type Selection } from './offsets';
+import type { Selection } from './offsets';
 import { OptionsPanel } from './OptionsPanel';
 import {
   parseConfig,
@@ -18,13 +18,11 @@ import {
 } from './state';
 import { CompareTab } from './tabs/CompareTab';
 import { LintTab } from './tabs/LintTab';
-import { ParserTab } from './tabs/ParserTab';
 
 const monacoLanguage = (syntax: Syntax) => (syntax === 'sass' ? 'scss' : syntax);
 
 export function App() {
   const [state, setState] = useState<State>(readHash);
-  const [cursor, setCursor] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [configTarget, setConfigTarget] = useState<'stylelint' | 'oxstyle'>('stylelint');
 
@@ -54,7 +52,6 @@ export function App() {
   const wantStylelint = tab === 'stylelint' || tab === 'compare';
   const wantOxstyle = tab === 'oxstyle' || tab === 'compare';
 
-  const parse = useApi<ParseData>('parse', tab === 'parser' ? { code, syntax } : null);
   const stylelint = useApi<LintData>(
     'stylelint',
     wantStylelint && stylelintConfig.ok
@@ -69,24 +66,6 @@ export function App() {
   );
 
   const markers = useMemo(() => {
-    if (tab === 'parser' && parse.data) {
-      const map = byteToUtf16(code);
-      return parse.data.errors.flatMap((error) => {
-        if (!error.span) return [];
-        const from = offsetToLineColumn(code, map(error.span.start));
-        const to = offsetToLineColumn(code, map(error.span.end));
-        return [
-          {
-            severity: 8,
-            message: error.message,
-            startLineNumber: from.line,
-            startColumn: from.column,
-            endLineNumber: to.line,
-            endColumn: Math.max(to.column, from.column + 1),
-          },
-        ];
-      });
-    }
     if (tab === 'stylelint') return toMarkers(stylelint.data?.warnings ?? []);
     if (tab === 'oxstyle') return toMarkers(oxstyle.data?.warnings ?? []);
     if (tab === 'compare' && stylelint.data && oxstyle.data) {
@@ -97,7 +76,7 @@ export function App() {
       ];
     }
     return [];
-  }, [tab, code, parse.data, stylelint.data, oxstyle.data]);
+  }, [tab, stylelint.data, oxstyle.data]);
 
   const select = (next: Selection) => setSelection({ ...next });
   const setConfigText = (text: string) =>
@@ -147,7 +126,6 @@ export function App() {
             onChange={(next) => patch({ code: next })}
             markers={markers}
             selection={selection}
-            onCursor={setCursor}
           />
         </div>
         <OptionsPanel
@@ -204,9 +182,6 @@ export function App() {
             </div>
           ) : (
             <>
-              {tab === 'parser' && (
-                <ParserTab api={parse} code={code} cursor={cursor} onSelect={select} />
-              )}
               {tab === 'stylelint' && <LintTab api={stylelint} code={code} onSelect={select} />}
               {tab === 'oxstyle' && <LintTab api={oxstyle} code={code} onSelect={select} />}
               {tab === 'compare' && (

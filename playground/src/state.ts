@@ -3,7 +3,7 @@ import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from
 export const SYNTAXES = ['css', 'scss', 'sass', 'less'] as const;
 export type Syntax = (typeof SYNTAXES)[number];
 
-export const TABS = ['parser', 'stylelint', 'oxstyle', 'compare'] as const;
+export const TABS = ['stylelint', 'oxstyle', 'compare'] as const;
 export type Tab = (typeof TABS)[number];
 
 export const FORMATTERS = ['compact', 'json', 'string', 'tap', 'unix', 'verbose'] as const;

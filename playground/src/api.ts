@@ -16,18 +16,6 @@ export interface Warning {
   fix?: EditInfo | null;
 }
 
-export interface ParseError {
-  message: string;
-  span?: { start: number; end: number };
-  kind?: unknown;
-}
-
-export interface ParseData {
-  ast: unknown;
-  comments: unknown[];
-  errors: ParseError[];
-}
-
 export interface LintData {
   version: string;
   warnings: Warning[];
@@ -47,7 +35,7 @@ export interface ApiState<T> {
   ms?: number;
 }
 
-export type Kind = 'parse' | 'stylelint' | 'oxstyle';
+export type Kind = 'stylelint' | 'oxstyle';
 
 const DEBOUNCE_MS = 250;
 
