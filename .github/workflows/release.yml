@@ -270,6 +270,7 @@ jobs:
           for tarball in packages/bindings/*.tgz; do publish_tarball "$tarball"; done
           bash .github/scripts/wait-for-npm-packages.sh packages/bindings/*.tgz
           for tarball in packages/*.tgz; do publish_tarball "$tarball"; done
+          bash .github/scripts/wait-for-npm-packages.sh packages/*.tgz
 
   crates:
     name: Publish crate
