@@ -90,7 +90,7 @@ impl Fixable {
 }
 
 /// `stylelint`'s `RuleMeta`, reduced to the fields the formatters read.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuleMetadata {
     pub url: Option<String>,
     pub deprecated: bool,
@@ -124,7 +124,7 @@ impl RuleMetadata {
 }
 
 /// The `fix` field of a warning.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct WarningFix {
     pub range: [u32; 2],
     pub text: String,
@@ -134,7 +134,7 @@ pub struct WarningFix {
 ///
 /// Absent optional fields are `None`; `JSON.stringify` omits `undefined`
 /// values, which is what `skip_serializing_if` reproduces.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Warning {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -157,7 +157,7 @@ pub struct Warning {
 }
 
 /// One entry of `LintResult.parseErrors`.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParseError {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,7 +169,7 @@ pub struct ParseError {
 }
 
 /// One entry of `LintResult.deprecations`.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Deprecation {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,20 +180,20 @@ pub struct Deprecation {
 ///
 /// The JSON shape is `{ "text": "." }`, not a bare string: the report serializes each
 /// lint result as-is, so a plain `Vec<&str>` would drop a nesting level.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct InvalidOptionWarning {
     pub text: String,
 }
 
 /// A rule that fixed at least one problem, as reported by `verboseFormatter`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FixedRule {
     pub rule: String,
     pub count: usize,
 }
 
 /// One lint result, mirroring `stylelint`'s `LintResult`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LintResult {
     pub source: Option<String>,
     pub errored: bool,
@@ -208,7 +208,7 @@ pub struct LintResult {
 }
 
 /// The results of one run plus the rule metadata their formatters need.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub results: Vec<LintResult>,
     pub rule_metadata: HashMap<String, RuleMetadata>,

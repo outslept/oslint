@@ -35,7 +35,7 @@ use crate::result::{LintResult, RuleMetadata};
 /// to `process_cwd`, as `(returnValue && returnValue.cwd) || process.cwd()`
 /// does. `process_cwd` stands in for `process.cwd()`, which `path.relative()`
 /// resolves non-absolute paths against.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Context<'a> {
     pub cwd: &'a Path,
     pub process_cwd: &'a Path,
