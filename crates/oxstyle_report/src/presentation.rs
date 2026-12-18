@@ -1,8 +1,8 @@
 //! Terminal presentation primitives for the report formatters.
 
+#[cfg(test)]
 use std::borrow::Cow;
 use std::env;
-use std::fmt::Write as _;
 
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
@@ -270,15 +270,15 @@ fn is_teamcity_version(version: &str) -> bool {
     digits >= 2 && version.as_bytes().get(digits) == Some(&b'.')
 }
 
-/// The SGR open and close codes for an [`Ink`].
-const fn sgr(ink: Ink) -> (u8, u8) {
+/// The SGR open and close sequences for an [`Ink`].
+const fn sgr(ink: Ink) -> (&'static str, &'static str) {
     match ink {
-        Ink::Red => (31, 39),
-        Ink::Yellow => (33, 39),
-        Ink::Green => (32, 39),
-        Ink::Blue => (34, 39),
-        Ink::Dim => (2, 22),
-        Ink::Underline => (4, 24),
+        Ink::Red => ("\u{1b}[31m", "\u{1b}[39m"),
+        Ink::Yellow => ("\u{1b}[33m", "\u{1b}[39m"),
+        Ink::Green => ("\u{1b}[32m", "\u{1b}[39m"),
+        Ink::Blue => ("\u{1b}[34m", "\u{1b}[39m"),
+        Ink::Dim => ("\u{1b}[2m", "\u{1b}[22m"),
+        Ink::Underline => ("\u{1b}[4m", "\u{1b}[24m"),
     }
 }
 
@@ -313,9 +313,9 @@ pub(super) fn write_styled(
         return;
     }
     let (open, close) = sgr(ink);
-    write!(output, "\u{1b}[{open}m").expect("writing to a `String` cannot fail");
+    output.push_str(open);
     write(output);
-    write!(output, "\u{1b}[{close}m").expect("writing to a `String` cannot fail");
+    output.push_str(close);
 }
 
 /// Inclusive ranges of the East Asian Wide and Fullwidth code points.
@@ -527,41 +527,68 @@ fn break_word(word: &str, width: usize) -> (&str, &str) {
     (&word[..cut], &word[cut..])
 }
 
-/// Greedy word wrap to `width` terminal columns.
+/// Greedy word wrap to `width` terminal columns, streaming each line and its
+/// display width to `emit` without building an intermediate `Vec`.
 ///
 /// Consumed spaces are dropped; inner runs of spaces survive because
 /// splitting on `' '` yields empty words that rejoin as `"  "`. A word
 /// wider than `width` is hard-broken by [`break_word`].
-#[must_use]
-pub(super) fn wrap_text(text: &str, width: usize) -> Vec<Cow<'_, str>> {
-    if text_width(text) <= width {
-        return vec![Cow::Borrowed(text)];
+pub(super) fn for_each_wrapped_line(
+    text: &str,
+    width: usize,
+    full_width: usize,
+    line: &mut String,
+    mut emit: impl FnMut(usize, &str, usize),
+) {
+    if full_width <= width {
+        emit(0, text, full_width);
+        return;
     }
-    let mut lines = Vec::new();
-    let mut line = String::new();
+    let mut index = 0usize;
+    line.clear();
+    line.reserve(text.len());
     for word in text.split(' ') {
-        let candidate = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line} {word}")
-        };
-        if text_width(&candidate) <= width {
-            line = candidate;
+        let start_len = line.len();
+        let had_line = start_len > 0;
+        if had_line {
+            line.push(' ');
+        }
+        line.push_str(word);
+        if text_width(line) <= width {
             continue;
         }
-        if !line.is_empty() {
-            lines.push(Cow::Owned(trim_report_end(&line).to_owned()));
+        if had_line {
+            line.truncate(start_len);
+            let trimmed = trim_report_end(line);
+            emit(index, trimmed, text_width(trimmed));
+            index += 1;
+            line.clear();
+            line.push_str(word);
         }
-        line = word.to_owned();
-        while text_width(&line) > width {
-            let (head, rest) = break_word(&line, width);
-            lines.push(Cow::Owned(head.to_owned()));
-            line = rest.to_owned();
+        while text_width(line) > width {
+            let (head, _) = break_word(line, width);
+            let head_len = head.len();
+            emit(index, head, text_width(head));
+            index += 1;
+            line.drain(..head_len);
         }
     }
     if !line.is_empty() {
-        lines.push(Cow::Owned(trim_report_end(&line).to_owned()));
+        let trimmed = trim_report_end(line);
+        emit(index, trimmed, text_width(trimmed));
     }
+}
+
+/// Greedy word wrap to `width` terminal columns, collecting each line.
+#[cfg(test)]
+#[must_use]
+pub(super) fn wrap_text(text: &str, width: usize) -> Vec<Cow<'_, str>> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let full_width = text_width(text);
+    for_each_wrapped_line(text, width, full_width, &mut line, |_, text_line, _| {
+        lines.push(Cow::Owned(text_line.to_owned()));
+    });
     lines
 }
 
@@ -569,6 +596,7 @@ pub(super) fn wrap_text(text: &str, width: usize) -> Vec<Cow<'_, str>> {
 ///
 /// The URL is inserted verbatim: no percent-encoding and no `file://`
 /// construction here, because callers build the URL themselves.
+#[cfg(test)]
 #[must_use]
 pub(super) fn hyperlink<'a>(url: &str, text: &'a str, enabled: bool) -> Cow<'a, str> {
     if !enabled {

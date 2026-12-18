@@ -368,6 +368,20 @@ mod tests {
     }
 
     #[test]
+    fn tap_report_json_escapes_messages_like_serde_json() {
+        let text = "quote \" slash \\ backspace \u{8} tab \t lf \n ff \u{c} cr \r nul \0 unit \u{1f} unicode 中";
+        let expected = serde_json::to_string(text).expect("serialisable");
+        let report = tap_report(&[entry(
+            "a.css",
+            vec![warning(None, None, "rule", Severity::Error, text)],
+        )]);
+        assert!(
+            report.contains(&format!("    - message: {expected}\n")),
+            "{report}",
+        );
+    }
+
+    #[test]
     fn tap_report_emits_end_line_and_end_column_only_when_present() {
         let mut with_end = warning(Some(2), Some(1), "baz", Severity::Error, "Unexpected bar");
         with_end.end_line = Some(3);
@@ -839,9 +853,9 @@ mod tests {
         ];
         let rules = fixed_rules(&entries);
         assert_eq!(rules.len(), 2, "rules are deduplicated");
-        assert_eq!(rules[0].rule, "color-hex-length", "first position wins");
-        assert_eq!(rules[0].count, 5, "the last count wins");
-        assert_eq!(rules[1].rule, "function-name-case");
+        assert_eq!(rules[0].0, "color-hex-length", "first position wins");
+        assert_eq!(rules[0].1, 5, "the last count wins");
+        assert_eq!(rules[1].0, "function-name-case");
     }
 
     #[test]
