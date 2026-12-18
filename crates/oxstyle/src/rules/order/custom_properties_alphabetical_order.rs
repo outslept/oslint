@@ -1,10 +1,13 @@
 //! Specifies the alphabetical order of custom properties
 //! (`order/custom-properties-alphabetical-order`).
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::common::{
-    ChildKind, Container, collect_containers, has_children, is_allowed_to_process,
+    ChildKind, Container, ascii_lowercase_cow, collect_containers, has_children,
+    is_allowed_to_process,
 };
 use crate::{context::LintContext, rules::CssRule};
 
@@ -68,6 +71,7 @@ fn check_container(container: &Container<'_>, ctx: &mut LintContext<'_>) {
         return;
     }
     let mut previous: Option<(&str, usize)> = None;
+    let mut cached_inner: Option<Option<String>> = None;
     for (index, child) in container.children.iter().enumerate() {
         let ChildKind::Declaration {
             prop,
@@ -79,9 +83,12 @@ fn check_container(container: &Container<'_>, ctx: &mut LintContext<'_>) {
             continue;
         };
         if let Some((previous_name, _)) = previous
-            && previous_name.to_ascii_lowercase() > prop.to_ascii_lowercase()
+            && ascii_lowercase_cow(previous_name).as_ref() > ascii_lowercase_cow(prop).as_ref()
         {
-            let fix = sort_custom_properties(container).map(|inner| container.fix_inner(inner));
+            let fix = cached_inner
+                .get_or_insert_with(|| sort_custom_properties(container))
+                .clone()
+                .map(|inner| container.fix_inner(inner));
             ctx.report_with_fix(
                 NAME,
                 child.report_span,
@@ -99,17 +106,17 @@ fn expected_message(first: &str, second: &str) -> String {
 
 #[derive(Clone)]
 struct SortItem<'a> {
-    name: String,
+    name: Cow<'a, str>,
     child_index: usize,
     initial_index: f64,
     _marker: std::marker::PhantomData<&'a str>,
 }
 
-fn sort_custom_properties(container: &Container<'_>) -> Option<String> {
+fn sort_custom_properties<'a>(container: &'a Container<'_>) -> Option<String> {
     if !is_allowed_to_process(container) {
         return None;
     }
-    let mut items: Vec<SortItem<'_>> = Vec::new();
+    let mut items: Vec<SortItem<'a>> = Vec::new();
     let mut sort_property = vec![false; container.children.len()];
     let mut found = false;
 
@@ -125,7 +132,7 @@ fn sort_custom_properties(container: &Container<'_>) -> Option<String> {
         };
         found = true;
         sort_property[index] = true;
-        let name = prop.to_ascii_lowercase();
+        let name: Cow<'a, str> = ascii_lowercase_cow(prop);
         let base_initial = index as f64;
 
         let mut before = Vec::new();

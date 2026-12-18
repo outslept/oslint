@@ -1,5 +1,6 @@
 //! Shared container/child model and sorting helpers for the `stylelint-order` rules.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -693,14 +694,25 @@ pub fn is_shorthand(a: &str, b: &str) -> bool {
     search(a, b, 0)
 }
 
+/// ASCII-lowercases `value`, borrowing it when it is already lowercase.
+#[inline]
+pub fn ascii_lowercase_cow(value: &str) -> Cow<'_, str> {
+    if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(value.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
 /// `vendor.unprefixed(prop).toLowerCase()` with the `osx-` hack used by order rules.
 #[must_use]
-pub fn normalized_property_name(prop: &str) -> String {
-    let mut unprefixed = vendor_unprefixed(prop).to_ascii_lowercase();
-    if unprefixed.starts_with("osx-") {
-        unprefixed = unprefixed[4..].to_owned();
+pub fn normalized_property_name(prop: &str) -> Cow<'_, str> {
+    let lower = ascii_lowercase_cow(vendor_unprefixed(prop));
+    if let Some(rest) = lower.strip_prefix("osx-") {
+        Cow::Owned(rest.to_owned())
+    } else {
+        lower
     }
-    unprefixed
 }
 
 /// `checkAlphabeticalOrder` from stylelint-order.
@@ -711,20 +723,20 @@ pub fn check_alphabetical_order(
     second_prop_name: &str,
     second_unprefixed_name: &str,
 ) -> bool {
-    let first_prop_name = first_prop_name.to_ascii_lowercase();
-    let second_prop_name = second_prop_name.to_ascii_lowercase();
-    let first_unprefixed = first_unprefixed_name.to_ascii_lowercase();
-    let second_unprefixed = second_unprefixed_name.to_ascii_lowercase();
+    let first_prop_name = ascii_lowercase_cow(first_prop_name);
+    let second_prop_name = ascii_lowercase_cow(second_prop_name);
+    let first_unprefixed = ascii_lowercase_cow(first_unprefixed_name);
+    let second_unprefixed = ascii_lowercase_cow(second_unprefixed_name);
 
-    if is_shorthand(&first_unprefixed, &second_unprefixed) {
+    if is_shorthand(first_unprefixed.as_ref(), second_unprefixed.as_ref()) {
         return true;
     }
-    if is_shorthand(&second_unprefixed, &first_unprefixed) {
+    if is_shorthand(second_unprefixed.as_ref(), first_unprefixed.as_ref()) {
         return false;
     }
     if first_unprefixed == second_unprefixed {
-        if vendor_prefix(&first_prop_name).is_empty()
-            && !vendor_prefix(&second_prop_name).is_empty()
+        if vendor_prefix(first_prop_name.as_ref()).is_empty()
+            && !vendor_prefix(second_prop_name.as_ref()).is_empty()
         {
             return false;
         }
@@ -866,9 +878,9 @@ pub enum PropertySortMode<'a> {
 }
 
 #[derive(Clone)]
-struct SortDeclaration {
+struct SortDeclaration<'a> {
     child_index: usize,
-    unprefixed_name: String,
+    unprefixed_name: Cow<'a, str>,
     is_decl: bool,
     has_vendor_prefix: bool,
     order_data: Option<usize>,
@@ -877,14 +889,14 @@ struct SortDeclaration {
 }
 
 fn compare_declarations_alphabetically(
-    a: &SortDeclaration,
-    b: &SortDeclaration,
+    a: &SortDeclaration<'_>,
+    b: &SortDeclaration<'_>,
 ) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    if is_shorthand(&a.unprefixed_name, &b.unprefixed_name) {
+    if is_shorthand(a.unprefixed_name.as_ref(), b.unprefixed_name.as_ref()) {
         return Ordering::Less;
     }
-    if is_shorthand(&b.unprefixed_name, &a.unprefixed_name) {
+    if is_shorthand(b.unprefixed_name.as_ref(), a.unprefixed_name.as_ref()) {
         return Ordering::Greater;
     }
     if a.unprefixed_name == b.unprefixed_name {
@@ -908,7 +920,10 @@ fn compare_declarations_alphabetically(
     }
 }
 
-fn compare_ordered_declarations(a: &SortDeclaration, b: &SortDeclaration) -> std::cmp::Ordering {
+fn compare_ordered_declarations(
+    a: &SortDeclaration<'_>,
+    b: &SortDeclaration<'_>,
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     if a.is_decl && b.is_decl && a.unprefixed_name == b.unprefixed_name {
         if !a.has_vendor_prefix && b.has_vendor_prefix {
@@ -958,7 +973,10 @@ fn compare_ordered_declarations(a: &SortDeclaration, b: &SortDeclaration) -> std
 /// Returns the new inner block text, or `None` when the container is skipped,
 /// has no sortable declarations, or the order does not change.
 #[must_use]
-pub fn sort_properties(container: &Container<'_>, mode: PropertySortMode<'_>) -> Option<String> {
+pub fn sort_properties<'a>(
+    container: &'a Container<'_>,
+    mode: PropertySortMode<'_>,
+) -> Option<String> {
     if !is_allowed_ignoring_interpolation(container) || !is_allowed_to_process(container) {
         return None;
     }
@@ -977,7 +995,7 @@ pub fn sort_properties(container: &Container<'_>, mode: PropertySortMode<'_>) ->
         PropertySortMode::Ordered { unspecified, .. } => unspecified,
     };
 
-    let mut declarations: Vec<SortDeclaration> = Vec::new();
+    let mut declarations: Vec<SortDeclaration<'a>> = Vec::new();
     let mut processed = vec![false; container.children.len()];
     let mut found_any = false;
 
@@ -992,10 +1010,10 @@ pub fn sort_properties(container: &Container<'_>, mode: PropertySortMode<'_>) ->
             continue;
         };
         found_any = true;
-        let normalized = normalized_property_name(prop);
+        let normalized: Cow<'a, str> = normalized_property_name(prop);
         let order_data = expected_order
             .as_ref()
-            .and_then(|map| map.get(normalized.as_str()).copied());
+            .and_then(|map| map.get(normalized.as_ref()).copied());
         let base = SortDeclaration {
             child_index: index,
             unprefixed_name: normalized,

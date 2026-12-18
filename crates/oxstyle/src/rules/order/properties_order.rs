@@ -1,14 +1,15 @@
 //! Specifies the order of properties within declaration blocks
 //! (`order/properties-order`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
 use super::common::{
-    ChildKind, Container, PropertySortMode, SortUnspecified, check_alphabetical_order,
-    collect_containers, empty_line_fix, has_children, normalized_property_name, sort_properties,
-    vendor_prefix,
+    ChildKind, Container, PropertySortMode, SortUnspecified, ascii_lowercase_cow,
+    check_alphabetical_order, collect_containers, empty_line_fix, has_children,
+    normalized_property_name, sort_properties, vendor_prefix,
 };
 use crate::{context::LintContext, rules::CssRule};
 
@@ -263,7 +264,7 @@ impl PropertiesOrder {
 struct PropData<'a> {
     child_index: usize,
     name: &'a str,
-    unprefixed: String,
+    unprefixed: Cow<'a, str>,
     order_data: Option<&'a OrderData>,
 }
 
@@ -273,7 +274,7 @@ impl PropertiesOrder {
             unreachable!("called only for declarations");
         };
         let unprefixed = normalized_property_name(prop);
-        let order_data = self.config.order_map.get(&unprefixed);
+        let order_data = self.config.order_map.get(unprefixed.as_ref());
         PropData {
             child_index: index,
             name: prop,
@@ -295,6 +296,7 @@ impl PropertiesOrder {
         if properties.len() < 2 {
             return;
         }
+        let mut cached_inner: Option<Option<String>> = None;
         for index in 1..properties.len() {
             let checked = self.check_order_pair(&properties, index);
             if checked.is_correct {
@@ -315,18 +317,26 @@ impl PropertiesOrder {
                     second.name, first.name
                 ),
             };
-            let fix = sort_properties(
-                container,
-                PropertySortMode::Ordered {
-                    flat_order: &self.config.flat_order,
-                    unspecified: match self.config.unspecified {
-                        Unspecified::Top => SortUnspecified::Top,
-                        Unspecified::BottomAlphabetical => SortUnspecified::BottomAlphabetical,
-                        Unspecified::Bottom | Unspecified::Ignore => SortUnspecified::Bottom,
-                    },
-                },
-            )
-            .map(|inner| container.fix_inner(inner));
+            let fix = cached_inner
+                .get_or_insert_with(|| {
+                    sort_properties(
+                        container,
+                        PropertySortMode::Ordered {
+                            flat_order: &self.config.flat_order,
+                            unspecified: match self.config.unspecified {
+                                Unspecified::Top => SortUnspecified::Top,
+                                Unspecified::BottomAlphabetical => {
+                                    SortUnspecified::BottomAlphabetical
+                                }
+                                Unspecified::Bottom | Unspecified::Ignore => {
+                                    SortUnspecified::Bottom
+                                }
+                            },
+                        },
+                    )
+                })
+                .clone()
+                .map(|inner| container.fix_inner(inner));
             ctx.report_with_fix(
                 NAME,
                 container.children[second.child_index].report_span,
@@ -339,14 +349,14 @@ impl PropertiesOrder {
     fn check_order_pair<'a>(&self, properties: &[PropData<'a>], index: usize) -> OrderCheck {
         let first = &properties[index - 1];
         let second = &properties[index];
-        let first_prop_name = first.name.to_ascii_lowercase();
-        let second_prop_name = second.name.to_ascii_lowercase();
-        let first_unprefixed = first.unprefixed.to_ascii_lowercase();
-        let second_unprefixed = second.unprefixed.to_ascii_lowercase();
+        let first_prop_name = ascii_lowercase_cow(first.name);
+        let second_prop_name = ascii_lowercase_cow(second.name);
+        let first_unprefixed = ascii_lowercase_cow(first.unprefixed.as_ref());
+        let second_unprefixed = ascii_lowercase_cow(second.unprefixed.as_ref());
 
         if first_unprefixed == second_unprefixed {
-            if vendor_prefix(&first_prop_name).is_empty()
-                && !vendor_prefix(&second_prop_name).is_empty()
+            if vendor_prefix(first_prop_name.as_ref()).is_empty()
+                && !vendor_prefix(second_prop_name.as_ref()).is_empty()
             {
                 return OrderCheck::incorrect(index - 1, index);
             }
@@ -384,9 +394,9 @@ impl PropertiesOrder {
             Unspecified::BottomAlphabetical if !first_specified && !second_specified => {
                 let correct = check_alphabetical_order(
                     first.name,
-                    &first.unprefixed,
+                    first.unprefixed.as_ref(),
                     second.name,
-                    &second.unprefixed,
+                    second.unprefixed.as_ref(),
                 );
                 OrderCheck::from_bool(correct, index - 1, index)
             }

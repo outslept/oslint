@@ -1,11 +1,13 @@
 //! Specifies the alphabetical order of properties
 //! (`order/properties-alphabetical-order`).
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::common::{
     ChildKind, Container, PropertySortMode, check_alphabetical_order, collect_containers,
-    has_children, sort_properties, vendor_unprefixed,
+    has_children, normalized_property_name, sort_properties,
 };
 use crate::{context::LintContext, rules::CssRule};
 
@@ -63,11 +65,12 @@ impl CssRule for PropertiesAlphabeticalOrder {
 
 crate::impl_rule_runner!(PropertiesAlphabeticalOrder, run_once);
 
-fn check_container(container: &Container<'_>, ctx: &mut LintContext<'_>) {
+fn check_container<'a>(container: &Container<'a>, ctx: &mut LintContext<'_>) {
     if !has_children(container) {
         return;
     }
-    let mut previous: Option<(&str, String)> = None;
+    let mut previous: Option<(&'a str, Cow<'a, str>)> = None;
+    let mut cached_inner: Option<Option<String>> = None;
     for child in &container.children {
         let ChildKind::Declaration {
             prop,
@@ -78,14 +81,18 @@ fn check_container(container: &Container<'_>, ctx: &mut LintContext<'_>) {
         else {
             continue;
         };
-        let mut unprefixed = vendor_unprefixed(prop).to_owned();
-        if unprefixed.starts_with("osx-") {
-            unprefixed = unprefixed[4..].to_owned();
-        }
+        let unprefixed: Cow<'a, str> = normalized_property_name(prop);
         if let Some((previous_name, previous_unprefixed)) = &previous
-            && !check_alphabetical_order(previous_name, previous_unprefixed, prop, &unprefixed)
+            && !check_alphabetical_order(
+                previous_name,
+                previous_unprefixed.as_ref(),
+                prop,
+                unprefixed.as_ref(),
+            )
         {
-            let fix = sort_properties(container, PropertySortMode::Alphabetical)
+            let fix = cached_inner
+                .get_or_insert_with(|| sort_properties(container, PropertySortMode::Alphabetical))
+                .clone()
                 .map(|inner| container.fix_inner(inner));
             ctx.report_with_fix(
                 NAME,
