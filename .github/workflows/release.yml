@@ -4,6 +4,17 @@ on:
   push:
     branches: [dev, main]
     tags: ['v*']
+    # Tags ignore path filters; branch pushes only need release work for
+    # changesets, version bumps and the release workflow itself.
+    paths:
+      - "napi/.changeset/**"
+      - "napi/package.json"
+      - "napi/package-lock.json"
+      - "napi/CHANGELOG.md"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/release.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
     inputs:
       dry-run:

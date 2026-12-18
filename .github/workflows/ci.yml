@@ -22,9 +22,99 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_WARNINGS: deny
 
+# Heavy jobs are filtered by changed paths so documentation-only and area-specific
+# changes don't run the full matrix. Keep the workflow triggered on every push/PR and
+# skip at job level: skipped jobs count as passing required checks, while top-level
+# `paths` filters would leave required checks pending. Merge queue, manual and release
+# runs always execute every job.
 jobs:
+  changes:
+    name: Changed files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # Checks out the branch for push change detection.
+      pull-requests: read # Lists changed files for the paths filter.
+    outputs:
+      rust: ${{ steps.outputs.outputs.rust }}
+      conformance: ${{ steps.outputs.outputs.conformance }}
+      native: ${{ steps.outputs.outputs.native }}
+    steps:
+      - name: Checkout branch
+        if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Detect changed areas
+        id: filter
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          # Compare pushes against the previous tip of the same branch; for pull
+          # requests the action uses the PR base and the REST API.
+          base: ${{ github.ref }}
+          # Ignore documentation-only changes in every area.
+          predicate-quantifier: 'some-with-excludes'
+          filters: |
+            rust:
+              - '!**/*.md'
+              - 'crates/**'
+              - 'tasks/conformance/**'
+              - 'tasks/benchmark/**'
+              - 'napi/Cargo.toml'
+              - 'napi/build.rs'
+              - 'napi/src/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - '.github/workflows/ci.yml'
+            conformance:
+              - '!**/*.md'
+              - 'crates/oxstyle/**'
+              - 'tasks/conformance/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - '.github/workflows/ci.yml'
+            native:
+              - '!**/*.md'
+              - '!napi/.changeset/**'
+              - 'crates/**'
+              - 'napi/**'
+              - 'system-tests/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - '.github/workflows/ci.yml'
+      - name: Set change outputs
+        id: outputs
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUST: ${{ steps.filter.outputs.rust }}
+          CONFORMANCE: ${{ steps.filter.outputs.conformance }}
+          NATIVE: ${{ steps.filter.outputs.native }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = 'workflow_dispatch' ] || [ "$EVENT_NAME" = 'merge_group' ] || [ "$EVENT_NAME" = 'workflow_call' ]; then
+            RUST=true
+            CONFORMANCE=true
+            NATIVE=true
+          fi
+          {
+            echo "rust=${RUST:-false}"
+            echo "conformance=${CONFORMANCE:-false}"
+            echo "native=${NATIVE:-false}"
+          } >> "$GITHUB_OUTPUT"
+
   rust:
     name: Rust
+    needs: changes
+    if: ${{ inputs.release || needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -67,6 +157,8 @@ jobs:
 
   rust-platforms:
     name: Rust (${{ matrix.target }})
+    needs: changes
+    if: ${{ inputs.release || needs.changes.outputs.rust == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
@@ -98,6 +190,8 @@ jobs:
 
   conformance:
     name: Conformance
+    needs: changes
+    if: ${{ inputs.release || needs.changes.outputs.conformance == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -140,6 +234,8 @@ jobs:
 
   native:
     name: Native (${{ matrix.target }})
+    needs: changes
+    if: ${{ inputs.release || needs.changes.outputs.native == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     defaults:
