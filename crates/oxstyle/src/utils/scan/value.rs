@@ -817,8 +817,7 @@ pub fn for_each_value_token_unit<'a>(
                 }
                 let mut end = token.span.end;
                 if extend_closing_delims {
-                    let mut following = tokens.clone();
-                    while let Some(next) = following.next() {
+                    for next in tokens.clone() {
                         if next.span.start != end || !matches!(next.raw, "}" | "]") {
                             break;
                         }

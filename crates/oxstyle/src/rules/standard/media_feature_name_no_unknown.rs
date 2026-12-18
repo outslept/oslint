@@ -172,7 +172,7 @@ pub(super) fn for_each_media_feature<'a>(
         components.clear();
         i += 1;
         while i < close {
-            let mut component = tokens[i].clone();
+            let mut component = tokens[i];
             if let Some(end) = closes[i] {
                 i = end;
                 component.span.end = tokens[end].span.end;

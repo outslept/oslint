@@ -111,7 +111,7 @@ impl CssRule for AtCharsetRuleNoInvalid {
                     }
                     let mut prelude = vec![token];
                     let mut closers: Vec<TokenKind> = Vec::new();
-                    while let Some(next_token) = tokens.next() {
+                    for next_token in tokens.by_ref() {
                         prelude.push(next_token);
                         match next_token.kind {
                             TokenKind::OpenParen => closers.push(TokenKind::CloseParen),
@@ -278,7 +278,7 @@ fn parse_charset_rule<'a>(source: &'a str, tokens: &[CssToken<'a>]) -> CharsetRu
         has_between = false;
     }
 
-    let rule = CharsetRule {
+    CharsetRule {
         span: Span {
             start: at_word.start as u32,
             end: rule_end as u32,
@@ -289,8 +289,7 @@ fn parse_charset_rule<'a>(source: &'a str, tokens: &[CssToken<'a>]) -> CharsetRu
         has_between,
         has_block,
         ended_without_semicolon,
-    };
-    rule
+    }
 }
 
 /// `node.params` with comments removed.
