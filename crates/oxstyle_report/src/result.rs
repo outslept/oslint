@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, fmt, path::Path, str::FromStr};
 
-use oxstyle::{Linted, RunFile, RunRule, custom_url};
+use oxstyle::{Linted, RunFile, RunRule};
 use serde::{Serialize, Serializer};
 
 use crate::format::{ColorChoice, Context, Terminal, render};
@@ -231,8 +231,9 @@ impl Report {
         files: impl IntoIterator<Item = RunFile>,
         include_config_issues: bool,
     ) -> Self {
-        let mut results = Vec::new();
-        let mut rule_metadata = HashMap::new();
+        let files = files.into_iter();
+        let mut results = Vec::with_capacity(files.size_hint().0);
+        let mut rule_metadata: HashMap<String, RuleMetadata> = HashMap::new();
         for file in files {
             let (result, rules) = from_run_file(file, include_config_issues);
             for rule in rules {
@@ -241,7 +242,12 @@ impl Report {
                 } else {
                     Fixable::No
                 };
-                rule_metadata.insert(rule.name.clone(), RuleMetadata::new(&rule.name, fixable));
+                if let Some(existing) = rule_metadata.get_mut(&rule.name) {
+                    existing.fixable = fixable;
+                } else {
+                    let metadata = RuleMetadata::new(&rule.name, fixable);
+                    rule_metadata.insert(rule.name, metadata);
+                }
             }
             results.push(result);
         }
@@ -362,6 +368,16 @@ fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec
     } else {
         Vec::new()
     };
+    let custom_urls: Option<HashMap<&str, &str>> = if rules.iter().any(|rule| rule.url.is_some()) {
+        Some(
+            rules
+                .iter()
+                .filter_map(|rule| rule.url.as_deref().map(|url| (rule.name.as_str(), url)))
+                .collect(),
+        )
+    } else {
+        None
+    };
     let mut infos = edit_infos.into_iter();
     let warnings: Vec<Warning> = warnings
         .into_iter()
@@ -370,7 +386,10 @@ fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec
                 range: info.range,
                 text: info.text,
             });
-            let url = custom_url(&rules, warning.rule).map(str::to_owned);
+            let url = custom_urls
+                .as_ref()
+                .and_then(|urls| urls.get(warning.rule))
+                .map(|url| (*url).to_owned());
             Warning {
                 line: Some(warning.line),
                 column: Some(warning.column),
