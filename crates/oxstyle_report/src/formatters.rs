@@ -137,7 +137,7 @@ pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
         };
         let mut source_text = file_link(entry.source.as_deref(), ctx);
         if entry.ignored {
-            source_text.push_str(" (ignored)");
+            source_text.to_mut().push_str(" (ignored)");
         }
         output.push_str(&style.apply(ink, &format!("  {source_text}\n")));
     }
@@ -917,21 +917,30 @@ fn rule_counts<'a>(problems: &[&'a PreparedWarning<'_>]) -> Vec<(Option<&'a str>
     counts
 }
 
-fn rule_link(rule: Option<&str>, metadata: Option<&RuleMetadata>, ctx: &Context<'_>) -> String {
+fn rule_link<'a>(
+    rule: Option<&'a str>,
+    metadata: Option<&RuleMetadata>,
+    ctx: &Context<'_>,
+) -> Cow<'a, str> {
     let name = rule.unwrap_or("undefined");
     match metadata.and_then(|metadata| metadata.url.as_deref()) {
-        Some(url) if !url.is_empty() => hyperlink(url, name, ctx.terminal.hyperlinks).into_owned(),
-        _ => name.to_owned(),
+        Some(url) if !url.is_empty() => hyperlink(url, name, ctx.terminal.hyperlinks),
+        _ => Cow::Borrowed(name),
     }
 }
 
-fn file_link(source: Option<&str>, ctx: &Context<'_>) -> String {
+fn file_link<'a>(source: Option<&'a str>, ctx: &Context<'_>) -> Cow<'a, str> {
     match source {
         Some(source) if !source.is_empty() && !source.starts_with('<') => {
-            hyperlink(&format!("file://{source}"), source, ctx.terminal.hyperlinks).into_owned()
+            if ctx.terminal.hyperlinks {
+                let url = format!("file://{source}");
+                hyperlink(&url, source, true)
+            } else {
+                Cow::Borrowed(source)
+            }
         }
-        Some(source) => source.to_owned(),
-        None => "undefined".to_owned(),
+        Some(source) => Cow::Borrowed(source),
+        None => Cow::Borrowed("undefined"),
     }
 }
 
@@ -947,12 +956,12 @@ pub(super) fn log_from(source: &str, ctx: &Context<'_>, style: &Style) -> String
         ctx.cwd
     };
     let relative = relative_path(cwd, Path::new(source), ctx.process_cwd);
-    hyperlink(
-        &format!("file://{source}"),
-        &relative,
-        ctx.terminal.hyperlinks,
-    )
-    .into_owned()
+    if ctx.terminal.hyperlinks {
+        let url = format!("file://{source}");
+        hyperlink(&url, &relative, true).into_owned()
+    } else {
+        relative
+    }
 }
 
 pub(super) fn fixed_rules(entries: &[LintResult]) -> Vec<FixedRule> {
@@ -998,21 +1007,33 @@ fn pluralized(word: &str, count: usize) -> String {
 pub(super) fn relative_path(from: &Path, to: &Path, process_cwd: &Path) -> String {
     let from = normalize(&absolutize(process_cwd, from));
     let to = normalize(&absolutize(process_cwd, to));
-    let from_components: Vec<Component<'_>> = from.components().collect();
-    let to_components: Vec<Component<'_>> = to.components().collect();
-    let common = from_components
-        .iter()
-        .zip(&to_components)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let mut parts: Vec<String> = Vec::new();
-    for _ in common..from_components.len() {
-        parts.push("..".to_owned());
+    let mut from_components = from.components();
+    let mut to_components = to.components();
+    let mut common = 0usize;
+    loop {
+        match (from_components.next(), to_components.next()) {
+            (Some(left), Some(right)) if left == right => common += 1,
+            _ => break,
+        }
     }
-    for component in &to_components[common..] {
-        parts.push(component.as_os_str().to_string_lossy().into_owned());
+    let from_len = from.components().count();
+    let mut output = String::new();
+    let mut wrote = false;
+    for _ in common..from_len {
+        if wrote {
+            output.push('/');
+        }
+        output.push_str("..");
+        wrote = true;
     }
-    parts.join("/")
+    for component in to.components().skip(common) {
+        if wrote {
+            output.push('/');
+        }
+        output.push_str(&component.as_os_str().to_string_lossy());
+        wrote = true;
+    }
+    output
 }
 
 fn absolutize(process_cwd: &Path, path: &Path) -> PathBuf {
