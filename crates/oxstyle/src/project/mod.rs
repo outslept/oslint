@@ -432,7 +432,13 @@ pub fn lint_files_cached(
     let mut lint_inputs: Vec<(PathBuf, usize)> = Vec::new();
     for (path, config_index) in inputs {
         let ignored = configs[*config_index].is_ignored(path);
-        let config_key = format!("{}|{settings:?}", configs[*config_index].cache_key(path));
+        // `has_file_changed` only reads `config_key` while establishing the cache's
+        // first config hash; later files reuse that hash and ignore the argument.
+        let config_key = if !ignored && cache.hash_of_config.is_none() {
+            format!("{}|{settings:?}", configs[*config_index].cache_key(path))
+        } else {
+            String::new()
+        };
         let changed = !ignored && cache.has_file_changed(path, &config_key);
         cached_state.push(!changed && !ignored);
         if changed || ignored {
