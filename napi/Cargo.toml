@@ -1,12 +1,12 @@
 [package]
-name = "oslint-napi"
+name = "oxstyle-napi"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 publish = false
-description = "Node-API bindings for oslint"
+description = "Node-API bindings for oxstyle"
 
 [lib]
 crate-type = ["cdylib"]
@@ -19,9 +19,9 @@ workspace = true
 [dependencies]
 napi = { version = "3.16.3", features = ["napi6", "serde-json"] }
 napi-derive = "3.7.2"
-oslint = { workspace = true }
-oslint_cli = { workspace = true }
-oslint_report = { workspace = true }
+oxstyle = { workspace = true }
+oxstyle_cli = { workspace = true }
+oxstyle_report = { workspace = true }
 serde_json = { workspace = true }
 
 [build-dependencies]

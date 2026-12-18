@@ -1,9 +1,9 @@
 > [!WARNING]
-> oslint is a work in progress.
+> oxstyle is a work in progress.
 
-# oslint
+# oxstyle
 
-oslint is a CSS, SCSS, Sass and Less linter written in Rust. The name is short for
+oxstyle is a CSS, SCSS, Sass and Less linter written in Rust. The name is short for
 "oxidized stylelint". It follows the rule names, configuration model and reporting
 conventions of Stylelint 18.2.0, using `oxc_css_parser` for parsing. It is a separate
 implementation and does not run JavaScript.
@@ -34,24 +34,24 @@ names:
 - `stylelint-config-recommended-less`
 - `stylelint-config-standard-less`
 
-`extends` accepts these names, plus `oslint:recommended`, `stylelint:recommended`,
-`stylelint-config-recommended`, `oslint:standard`, `stylelint:standard` and
+`extends` accepts these names, plus `oxstyle:recommended`, `stylelint:recommended`,
+`stylelint-config-recommended`, `oxstyle:standard`, `stylelint:standard` and
 `stylelint-config-standard`. It also accepts relative JSON/YAML files, JSON/YAML
 packages installed under `node_modules` (resolved from the config directory and then
 the working directory), inline config objects and arrays of those. A missing target is
 a configuration error with Stylelint's message. JavaScript/TypeScript targets are D1.
 
-Autofix is available for rules that are fixable upstream, through `oslint --fix` or
+Autofix is available for rules that are fixable upstream, through `oxstyle --fix` or
 the Node `fix` option.
 
 ## Install
 
 ```sh
-npm install --save-dev oxstyle    # provides the `oslint` binary and Node API
+npm install --save-dev oxstyle    # provides the `oxstyle` binary and Node API
 ```
 
 ```sh
-cargo install --path crates/oslint_cli --bin oslint
+cargo install --path crates/oxstyle_cli --bin oxstyle
 ```
 
 Release builds are published for Linux (x64 and arm64), macOS (x64 and arm64) and
@@ -70,11 +70,11 @@ Create a config next to your stylesheets:
 }
 ```
 
-Run oslint and optionally apply safe fixes:
+Run oxstyle and optionally apply safe fixes:
 
 ```sh
-npx oslint "src/**/*.css"
-npx oslint "src/**/*.css" --fix
+npx oxstyle "src/**/*.css"
+npx oxstyle "src/**/*.css" --fix
 ```
 
 The report is written to stderr. In `--stdin --fix` mode, stdout carries only the fixed
@@ -109,14 +109,14 @@ stylesheet, so redirecting stdout does not capture the report.
 | `--lsp` | Start the Stylelint-compatible language server over stdio |
 | `-v, --version` | Print the version |
 
-With no paths and no piped input, oslint prints help and exits 0.
+With no paths and no piped input, oxstyle prints help and exits 0.
 
 ## Editor integration
 
 Start the Stylelint-compatible language server over stdio with:
 
 ```sh
-oslint --lsp
+oxstyle --lsp
 ```
 
 The server follows the `@stylelint/language-server` protocol surface, so existing editor
@@ -250,9 +250,9 @@ apply in that file (see D10).
 ## JavaScript API
 
 ```js
-const oslint = require('oxstyle')
+const oxstyle = require('oxstyle')
 
-const result = await oslint.lint({
+const result = await oxstyle.lint({
   code: 'a { color: #FFFFFF; }',
   codeFilename: 'a.css',
   config: { rules: { 'color-hex-length': 'short' } },
@@ -271,7 +271,7 @@ console.log(result.results[0].warnings)
 `autofixed`.
 
 Input is supplied with either `code` (with optional `codeFilename`) or `files`. An
-inline `config` applies to every input. Without it, oslint loads `configFile` or
+inline `config` applies to every input. Without it, oxstyle loads `configFile` or
 discovers a config from `cwd`, and errors if none exists. The main options follow
 Stylelint: `fix` (`boolean`, `'strict'` or `'lax'`), `customSyntax` (a built-in syntax
 name), `formatter` (a built-in name or a function or promise of one), `cwd`,
@@ -295,7 +295,7 @@ the Node `customSyntax` option.
 ## Conformance
 
 `tasks/conformance` runs test suites from Stylelint, `stylelint-order`,
-`stylelint-scss` and `stylelint-less` against oslint. Each upstream repository is
+`stylelint-scss` and `stylelint-less` against oxstyle. Each upstream repository is
 pinned by URL and commit SHA, cloned shallowly into git-ignored
 `tasks/conformance/repos/`, and its JavaScript rule tests are extracted at runtime
 (requires Node; no `npm install` or committed fixture corpus). Snapshots live in
@@ -395,7 +395,7 @@ request (`ci: release`). The release pull request bumps `napi/package.json`, upd
 `napi/package-lock.json` and `napi/CHANGELOG.md`, and syncs the version into
 `Cargo.toml` and `Cargo.lock`. Merging it runs the release workflow: it checks the
 repository, builds and tests all targets, attests the CLI archives, publishes the npm
-packages (trusted publishing through the `npm` environment), publishes the `oslint`
+packages (trusted publishing through the `npm` environment), publishes the `oxstyle`
 crate to crates.io (trusted publishing through the `crates` environment), verifies the
 published npm package before creating the `v<version>` tag and GitHub release from the
 changelog. Creating the release pull
@@ -417,7 +417,7 @@ prereleases, and as GitHub prereleases.
 Manual runs are dry-runs by default (`workflow_dispatch` with `dry-run: true`): they
 build and pack everything without publishing. Set `dry-run` to `false` to retry or
 publish manually. Pushing a matching `v<version>` tag also releases that version.
-Only the `oslint` crate is published to crates.io; the report, CLI, LSP and benchmark
+Only the `oxstyle` crate is published to crates.io; the report, CLI, LSP and benchmark
 crates are `publish = false`.
 
 ## License

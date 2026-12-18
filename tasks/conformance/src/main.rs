@@ -1,7 +1,7 @@
-//! Stylelint conformance runner and snapshot ratchet for `oslint`.
+//! Stylelint conformance runner and snapshot ratchet for `oxstyle`.
 //!
 //! Evaluates upstream rule test suites (Stylelint standard, `stylelint-order`,
-//! `stylelint-scss`, `stylelint-less`) against `oslint` across all supported
+//! `stylelint-scss`, `stylelint-less`) against `oxstyle` across all supported
 //! syntaxes (`css`, `scss`, `sass`, `less`), isolating panics per test case and
 //! writing deterministic snapshot files under `tasks/conformance/snapshots/`.
 //!
@@ -16,12 +16,12 @@
 //!   test case with canonical coordinates for `git diff`.
 //!
 //! ```text
-//! cargo run --release -p oslint-conformance                    # full run, write snapshots
-//! cargo run --release -p oslint-conformance -- --check         # CI mode: verify snapshots match
-//! cargo run --release -p oslint-conformance -- color -v        # filter rules & print failures
-//! cargo run --release -p oslint-conformance -- --suite scss    # only selected upstream suite(s)
-//! cargo run --release -p oslint-conformance -- --clone         # clone/update pinned repos only
-//! cargo run --release -p oslint-conformance -- --clean         # remove cloned upstream repos
+//! cargo run --release -p oxstyle-conformance                    # full run, write snapshots
+//! cargo run --release -p oxstyle-conformance -- --check         # CI mode: verify snapshots match
+//! cargo run --release -p oxstyle-conformance -- color -v        # filter rules & print failures
+//! cargo run --release -p oxstyle-conformance -- --suite scss    # only selected upstream suite(s)
+//! cargo run --release -p oxstyle-conformance -- --clone         # clone/update pinned repos only
+//! cargo run --release -p oxstyle-conformance -- --clean         # remove cloned upstream repos
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::Parser;
-use oslint::{
+use oxstyle::{
     LintPatch, LintSettings, LoadedConfig, Syntax, lint_source,
     runner::{FixMode, edit_infos},
 };
@@ -92,7 +92,7 @@ const SUITES: &[Suite] = &[
 
 /// Marker emitted by `scripts/extract-tests.mjs` when a test configuration
 /// or message expectation is a dynamic JavaScript function.
-const JS_FN_MARKER: &str = "__oslint_JS_FUNCTION__";
+const JS_FN_MARKER: &str = "__oxstyle_JS_FUNCTION__";
 
 /// Stack size (64 MiB) for the conformance worker thread so deeply nested CSS
 /// fixtures do not overflow the default stack on Windows (1 MiB) or Linux (8 MiB).
@@ -103,7 +103,7 @@ const MAX_CODE_PREVIEW_CHARS: usize = 100;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "oslint-conformance",
+    name = "oxstyle-conformance",
     about = "Stylelint conformance suite runner"
 )]
 struct Cli {
@@ -630,7 +630,7 @@ fn lint_with(
     fix: bool,
     compute_edit_info: bool,
     path: Option<&Path>,
-) -> oslint::Linted {
+) -> oxstyle::Linted {
     lint_source(
         code,
         path,
@@ -645,16 +645,16 @@ fn lint_with(
 }
 
 fn parse_error_warning(
-    warnings: &[oslint::diagnostic::StylelintWarning],
-) -> Option<&oslint::diagnostic::StylelintWarning> {
+    warnings: &[oxstyle::diagnostic::StylelintWarning],
+) -> Option<&oxstyle::diagnostic::StylelintWarning> {
     warnings
         .iter()
         .find(|warning| warning.rule == "CssSyntaxError")
 }
 
 fn rule_warnings(
-    warnings: Vec<oslint::diagnostic::StylelintWarning>,
-) -> Vec<oslint::diagnostic::StylelintWarning> {
+    warnings: Vec<oxstyle::diagnostic::StylelintWarning>,
+) -> Vec<oxstyle::diagnostic::StylelintWarning> {
     warnings
         .into_iter()
         .filter(|warning| warning.rule != "CssSyntaxError")
@@ -1074,7 +1074,7 @@ fn render_summary_snapshot(
 
     let _ = writeln!(
         out,
-        "# oslint stylelint conformance - `cargo run --release -p oslint-conformance`"
+        "# oxstyle stylelint conformance - `cargo run --release -p oxstyle-conformance`"
     );
     for suite in SUITES {
         let _ = writeln!(out, "# upstream: {} @ {}", suite.url, suite.sha);
@@ -1180,7 +1180,7 @@ fn render_summary_snapshot(
 
 fn render_failures_snapshot(rule_reports: &[RuleReport], total: &Tally) -> String {
     let mut out = String::with_capacity(64 * 1024);
-    let _ = writeln!(out, "# oslint stylelint conformance failures");
+    let _ = writeln!(out, "# oxstyle stylelint conformance failures");
     for suite in SUITES {
         let _ = writeln!(out, "# upstream: {} @ {}", suite.url, suite.sha);
     }
@@ -1377,7 +1377,7 @@ fn execute_suite(
             return ExitCode::SUCCESS;
         }
         eprintln!(
-            "\nsnapshots out of date. Run `cargo run --release -p oslint-conformance` and review `git diff`."
+            "\nsnapshots out of date. Run `cargo run --release -p oxstyle-conformance` and review `git diff`."
         );
         return ExitCode::FAILURE;
     }
@@ -1508,7 +1508,7 @@ fn main() -> ExitCode {
     panic::set_hook(Box::new(|_| {}));
 
     let worker = std::thread::Builder::new()
-        .name("oslint-conformance".to_string())
+        .name("oxstyle-conformance".to_string())
         .stack_size(WORKER_STACK_SIZE)
         .spawn(move || execute_suite(&cli, &extracted, full_run));
 

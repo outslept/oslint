@@ -1,5 +1,5 @@
 // Records `snapshots/formatters.snap`: what the real formatters of Stylelint print for
-// fixed inputs. The tests of `crates/oslint/src/format.rs` compare the Rust formatters
+// fixed inputs. The tests of `crates/oxstyle/src/format.rs` compare the Rust formatters
 // with it.
 //
 //   node tasks/conformance/scripts/formatters.mjs

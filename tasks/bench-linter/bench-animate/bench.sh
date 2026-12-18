@@ -17,5 +17,5 @@ echo "============================================"
 echo ""
 
 hyperfine -w 1 -i "$@" \
-    -n oslint "$OSLINT_CMD --config \"$CONFIG\" $TARGETS" \
+    -n oxstyle "$OXSTYLE_CMD --config \"$CONFIG\" $TARGETS" \
     -n stylelint "$STYLELINT_CMD --config \"$CONFIG\" $TARGETS"

@@ -1,0 +1,27 @@
+[package]
+name = "oxstyle_cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+description = "Command line interface and language server entry point for oxstyle"
+
+[lints]
+workspace = true
+
+[lib]
+name = "oxstyle_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oxstyle"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+oxstyle = { workspace = true }
+oxstyle_language_server = { workspace = true }
+oxstyle_report = { workspace = true }
+serde_json = { workspace = true }

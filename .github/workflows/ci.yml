@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           version=$(jq -er .version napi/package.json)
-          rust_version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "oslint") | .version')
+          rust_version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "oxstyle") | .version')
           if [[ "$version" != "$rust_version" ]]; then
             printf '::error::npm version %s does not match Cargo version %s\n' "$version" "$rust_version"
             exit 1
@@ -59,7 +59,7 @@ jobs:
       - run: cargo test --locked --workspace --all-targets --all-features
       - run: cargo test --locked --workspace --doc --all-features
       - name: Check publishable crate
-        run: cargo package --locked -p oslint
+        run: cargo package --locked -p oxstyle
       - name: Check docs
         env:
           RUSTDOCFLAGS: -D warnings
@@ -94,7 +94,7 @@ jobs:
           key: cargo-registry-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-registry-${{ matrix.target }}-
-      - run: cargo test --locked --workspace --exclude oslint-napi --all-features
+      - run: cargo test --locked --workspace --exclude oxstyle-napi --all-features
 
   conformance:
     name: Conformance
@@ -121,7 +121,7 @@ jobs:
             cargo-release-${{ runner.os }}-${{ github.workflow }}-
             cargo-release-${{ runner.os }}-
       - name: Check conformance snapshots
-        run: cargo run --locked --release -p oslint-conformance -- --check
+        run: cargo run --locked --release -p oxstyle-conformance -- --check
 
   hygiene:
     name: Hygiene
@@ -226,17 +226,17 @@ jobs:
           RUN_TESTS: ${{ matrix.run_tests }}
         run: |
           if [[ $TARGET == *-musl ]]; then
-            cargo zigbuild --locked --release --bin oslint --target "$TARGET"
+            cargo zigbuild --locked --release --bin oxstyle --target "$TARGET"
           else
-            cargo build --locked --release --bin oslint --target "$TARGET"
+            cargo build --locked --release --bin oxstyle --target "$TARGET"
           fi
-          executable=oslint
-          if [[ "$RUNNER_OS" == Windows ]]; then executable=oslint.exe; fi
+          executable=oxstyle
+          if [[ "$RUNNER_OS" == Windows ]]; then executable=oxstyle.exe; fi
           if [[ $RUN_TESTS == true ]]; then
             "target/$TARGET/release/$executable" --version
           fi
           if [[ "$RELEASE" == true ]]; then
-            tar -czf "oslint-$TARGET.tar.gz" -C "target/$TARGET/release" "$executable"
+            tar -czf "oxstyle-$TARGET.tar.gz" -C "target/$TARGET/release" "$executable"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.release
@@ -252,6 +252,6 @@ jobs:
         if: inputs.release
         with:
           name: cli-${{ matrix.target }}
-          path: oslint-${{ matrix.target }}.tar.gz
+          path: oxstyle-${{ matrix.target }}.tar.gz
           if-no-files-found: error
           retention-days: 7

@@ -7,7 +7,7 @@ import { caseFilePath } from '../systemTestUtils.mjs';
 
 const CASE_NUMBER = '007';
 
-// D1: Stylelint loads TypeScript config files; oslint has no JavaScript runtime
+// D1: Stylelint loads TypeScript config files; oxstyle has no JavaScript runtime
 // and rejects them before linting.
 test('typescript_config_differs_from_stylelint_it_is_unsupported', async () => {
 	await assert.rejects(

@@ -6,14 +6,14 @@ import { parentPort } from 'node:worker_threads';
 
 const require = createRequire(import.meta.url);
 
-// ---- oslint binding ----------------------------------------------------------------
+// ---- oxstyle binding ----------------------------------------------------------------
 
 function bindingCandidates() {
   const fromHere = (relative) => fileURLToPath(new URL(relative, import.meta.url));
   return [
-    process.env.OSLINT_NAPI && resolve(process.cwd(), process.env.OSLINT_NAPI),
+    process.env.OXSTYLE_NAPI && resolve(process.cwd(), process.env.OXSTYLE_NAPI),
     fromHere('../../napi/index.js'),
-    fromHere('../../napi/oslint.win32-x64-msvc.node'),
+    fromHere('../../napi/oxstyle.win32-x64-msvc.node'),
   ].filter(Boolean);
 }
 
@@ -30,15 +30,15 @@ function loadBinding() {
     tried.push(candidate);
   }
   throw new Error(
-    `oslint binding not found. Tried:\n${tried.join('\n')}\n` +
-      'Set OSLINT_NAPI to the path of index.js or of the .node file.',
+    `oxstyle binding not found. Tried:\n${tried.join('\n')}\n` +
+      'Set OXSTYLE_NAPI to the path of index.js or of the .node file.',
   );
 }
 
 function exported(name) {
   const b = loadBinding();
   if (typeof b[name] !== 'function') {
-    throw new Error(`the oslint binding has no "${name}" export (exports: ${Object.keys(b).join(', ')})`);
+    throw new Error(`the oxstyle binding has no "${name}" export (exports: ${Object.keys(b).join(', ')})`);
   }
   return b[name];
 }
@@ -119,7 +119,7 @@ const handlers = {
     return lintData(result, lintOptions.fix, stylelintVersion());
   },
 
-  async oslint({ code, syntax, config, options = {} }) {
+  async oxstyle({ code, syntax, config, options = {} }) {
     const lint = exported('lint');
     const lintOptions = requestOptions(options);
     if (!lintOptions.codeFilename) lintOptions.codeFilename = `input.${syntax}`;

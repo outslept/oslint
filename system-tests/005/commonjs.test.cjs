@@ -4,7 +4,7 @@ const path = require('node:path');
 
 const stylelint = require('../../napi/api.cjs');
 
-// D1: Stylelint loads CommonJS config files; oslint has no JavaScript runtime
+// D1: Stylelint loads CommonJS config files; oxstyle has no JavaScript runtime
 // and rejects them before linting.
 test(
 	'commonjs_api_and_config_differs_from_stylelint_it_is_unsupported',

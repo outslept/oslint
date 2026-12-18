@@ -88,7 +88,7 @@ jobs:
 
           version=$(jq -er .version napi/package.json)
           cargo_version=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "oslint") | .version')
+            jq -er '.packages[] | select(.name == "oxstyle") | .version')
           if [[ $version != "$cargo_version" ]]; then
             printf '::error::napi/package.json version %s does not match Cargo version %s\n' \
               "$version" "$cargo_version" >&2
@@ -167,7 +167,7 @@ jobs:
           merge-multiple: true
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: cli/oslint-*.tar.gz
+          subject-path: cli/oxstyle-*.tar.gz
 
   pack:
     name: Pack npm packages
@@ -205,13 +205,13 @@ jobs:
           npm pack --ignore-scripts --pack-destination "$packages"
       - name: Test clean install from tarballs
         run: | # zizmor: ignore[adhoc-packages] installs local release tarballs offline for the smoke test
-          smoke="$RUNNER_TEMP/oslint-smoke"
+          smoke="$RUNNER_TEMP/oxstyle-smoke"
           packages="$RUNNER_TEMP/packages"
           npm install --offline --ignore-scripts --no-package-lock --no-audit --no-fund --prefix "$smoke" \
             "$packages/"*.tgz "$packages/bindings/"*-linux-x64-gnu-*.tgz
           cp test.mjs "$smoke/"
           node --test "$smoke/test.mjs"
-          "$smoke/node_modules/.bin/oslint" --version
+          "$smoke/node_modules/.bin/oxstyle" --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: npm-packages
@@ -223,7 +223,7 @@ jobs:
   npm:
     name: Publish npm packages
     needs: [check, pack]
-    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oxstyle'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: npm
@@ -274,7 +274,7 @@ jobs:
   crates:
     name: Publish crate
     needs: [check, build, security]
-    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oxstyle'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: crates
@@ -287,7 +287,7 @@ jobs:
           persist-credentials: false
       - uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
         id: auth
-      - name: Publish oslint
+      - name: Publish oxstyle
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
@@ -295,22 +295,22 @@ jobs:
         run: |
           set -euo pipefail
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
-            -H 'User-Agent: oslint-release' \
-            "https://crates.io/api/v1/crates/oslint/$VERSION")
+            -H 'User-Agent: oxstyle-release' \
+            "https://crates.io/api/v1/crates/oxstyle/$VERSION")
           if [[ $status == 200 ]]; then
-            echo "oslint $VERSION is already published on crates.io; skipping."
+            echo "oxstyle $VERSION is already published on crates.io; skipping."
             exit 0
           fi
           if [[ $status != 404 ]]; then
-            echo "crates.io API returned HTTP $status for oslint $VERSION" >&2
+            echo "crates.io API returned HTTP $status for oxstyle $VERSION" >&2
             exit 1
           fi
-          cargo publish --locked -p oslint
+          cargo publish --locked -p oxstyle
 
   verify:
     name: Verify published npm package
     needs: [check, npm, crates]
-    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oxstyle'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -324,17 +324,17 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
         run: | # zizmor: ignore[adhoc-packages] installs the published npm package from the registry
           set -euo pipefail
-          prefix="$RUNNER_TEMP/oslint-published"
+          prefix="$RUNNER_TEMP/oxstyle-published"
           mkdir -p "$prefix"
           npm install --prefix "$prefix" --no-package-lock --no-audit --no-fund \
             --ignore-scripts "oxstyle@$VERSION"
           cd "$prefix"
-          version=$(./node_modules/.bin/oslint --version | tr -d '\r')
-          test "$version" = "oslint $VERSION"
+          version=$(./node_modules/.bin/oxstyle --version | tr -d '\r')
+          test "$version" = "oxstyle $VERSION"
           printf '{"rules":{"color-no-invalid-hex":true}}\n' > .stylelintrc.json
           printf 'a { color: #12; }\n' > sample.css
           set +e
-          output=$(./node_modules/.bin/oslint sample.css 2>&1)
+          output=$(./node_modules/.bin/oxstyle sample.css 2>&1)
           status=$?
           set -e
           test "$status" -eq 2
@@ -343,7 +343,7 @@ jobs:
   github-release:
     name: Publish GitHub release
     needs: [check, attest, npm, crates, verify]
-    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oxstyle'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -379,20 +379,20 @@ jobs:
           NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
           set -euo pipefail
-          sha256sum oslint-*.tar.gz > SHA256SUMS
+          sha256sum oxstyle-*.tar.gz > SHA256SUMS
           tag="v${VERSION}"
           flags=()
           if [[ $VERSION == *-* ]]; then flags+=(--prerelease); fi
 
           if gh release view "$tag" --repo "$REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$tag" --repo "$REPOSITORY" --clobber oslint-*.tar.gz SHA256SUMS
-            gh release edit "$tag" --repo "$REPOSITORY" --title "oslint $tag" \
+            gh release upload "$tag" --repo "$REPOSITORY" --clobber oxstyle-*.tar.gz SHA256SUMS
+            gh release edit "$tag" --repo "$REPOSITORY" --title "oxstyle $tag" \
               --notes-file "$NOTES_FILE" "${flags[@]}"
           elif [[ $REF_TYPE == tag ]]; then
-            gh release create "$tag" --repo "$REPOSITORY" --title "oslint $tag" \
-              --notes-file "$NOTES_FILE" "${flags[@]}" oslint-*.tar.gz SHA256SUMS
+            gh release create "$tag" --repo "$REPOSITORY" --title "oxstyle $tag" \
+              --notes-file "$NOTES_FILE" "${flags[@]}" oxstyle-*.tar.gz SHA256SUMS
           else
-            gh release create "$tag" --repo "$REPOSITORY" --title "oslint $tag" \
+            gh release create "$tag" --repo "$REPOSITORY" --title "oxstyle $tag" \
               --notes-file "$NOTES_FILE" --target "$TARGET_SHA" "${flags[@]}" \
-              oslint-*.tar.gz SHA256SUMS
+              oxstyle-*.tar.gz SHA256SUMS
           fi

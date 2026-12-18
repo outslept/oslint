@@ -1,12 +1,12 @@
 [package]
-name = "oslint-conformance"
+name = "oxstyle-conformance"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 publish = false
-description = "Stylelint conformance runner and snapshot ratchet for oslint"
+description = "Stylelint conformance runner and snapshot ratchet for oxstyle"
 readme = "../../README.md"
 keywords = ["css", "scss", "lint", "stylelint", "conformance"]
 categories = ["development-tools", "testing"]
@@ -15,12 +15,12 @@ categories = ["development-tools", "testing"]
 workspace = true
 
 [[bin]]
-name = "oslint-conformance"
+name = "oxstyle-conformance"
 path = "src/main.rs"
 
 [dependencies]
 clap = { workspace = true }
-oslint = { workspace = true }
+oxstyle = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

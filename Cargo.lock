@@ -856,95 +856,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 
 [[package]]
-name = "oslint"
-version = "0.0.2"
-dependencies = [
- "globset",
- "ignore",
- "memchr",
- "oxc-css-parser",
- "oxc-yaml-parser",
- "rayon",
- "regex",
- "regress",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oslint-benchmark"
-version = "0.0.2"
-dependencies = [
- "clap",
- "criterion2",
- "oslint",
- "serde",
- "serde_json",
- "ureq",
-]
-
-[[package]]
-name = "oslint-conformance"
-version = "0.0.2"
-dependencies = [
- "clap",
- "oslint",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oslint-napi"
-version = "0.0.2"
-dependencies = [
- "napi",
- "napi-build",
- "napi-derive",
- "oslint",
- "oslint_cli",
- "oslint_report",
- "serde_json",
-]
-
-[[package]]
-name = "oslint_cli"
-version = "0.0.2"
-dependencies = [
- "clap",
- "oslint",
- "oslint_language_server",
- "oslint_report",
- "serde_json",
-]
-
-[[package]]
-name = "oslint_language_server"
-version = "0.0.2"
-dependencies = [
- "memchr",
- "oslint",
- "oslint_report",
- "serde",
- "serde_json",
- "tokio",
- "tower-lsp-server",
-]
-
-[[package]]
-name = "oslint_report"
-version = "0.0.2"
-dependencies = [
- "icu_properties",
- "oslint",
- "serde",
- "serde_json",
- "terminal_size",
- "unicode-properties",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "oxc-css-parser"
 version = "0.0.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -992,6 +903,95 @@ dependencies = [
  "itoa",
  "oxc_data_structures",
  "zmij_ecma",
+]
+
+[[package]]
+name = "oxstyle"
+version = "0.0.3"
+dependencies = [
+ "globset",
+ "ignore",
+ "memchr",
+ "oxc-css-parser",
+ "oxc-yaml-parser",
+ "rayon",
+ "regex",
+ "regress",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxstyle-benchmark"
+version = "0.0.3"
+dependencies = [
+ "clap",
+ "criterion2",
+ "oxstyle",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "oxstyle-conformance"
+version = "0.0.3"
+dependencies = [
+ "clap",
+ "oxstyle",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxstyle-napi"
+version = "0.0.3"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "oxstyle",
+ "oxstyle_cli",
+ "oxstyle_report",
+ "serde_json",
+]
+
+[[package]]
+name = "oxstyle_cli"
+version = "0.0.3"
+dependencies = [
+ "clap",
+ "oxstyle",
+ "oxstyle_language_server",
+ "oxstyle_report",
+ "serde_json",
+]
+
+[[package]]
+name = "oxstyle_language_server"
+version = "0.0.3"
+dependencies = [
+ "memchr",
+ "oxstyle",
+ "oxstyle_report",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower-lsp-server",
+]
+
+[[package]]
+name = "oxstyle_report"
+version = "0.0.3"
+dependencies = [
+ "icu_properties",
+ "oxstyle",
+ "serde",
+ "serde_json",
+ "terminal_size",
+ "unicode-properties",
+ "unicode-segmentation",
 ]
 
 [[package]]

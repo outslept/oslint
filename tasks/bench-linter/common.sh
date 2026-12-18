@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared setup for the real-world oslint vs Stylelint benchmarks.
+# Shared setup for the real-world oxstyle vs Stylelint benchmarks.
 # shellcheck disable=SC2034 # Variables are used by the scripts that source this file.
 
 set -euo pipefail
@@ -15,20 +15,20 @@ native_path() {
     fi
 }
 
-if [[ -n "${OSLINT_BIN:-}" ]]; then
-    OSLINT="$OSLINT_BIN"
-    if [[ ! $OSLINT =~ ^(/|[A-Za-z]:) ]]; then
-        OSLINT="$BENCH_ROOT/$OSLINT"
+if [[ -n "${OXSTYLE_BIN:-}" ]]; then
+    OXSTYLE="$OXSTYLE_BIN"
+    if [[ ! $OXSTYLE =~ ^(/|[A-Za-z]:) ]]; then
+        OXSTYLE="$BENCH_ROOT/$OXSTYLE"
     fi
 else
-    OSLINT="$REPO_ROOT/target/release/oslint"
+    OXSTYLE="$REPO_ROOT/target/release/oxstyle"
 fi
-if [[ ! -x "$OSLINT" && -x "$OSLINT.exe" ]]; then
-    OSLINT="$OSLINT.exe"
+if [[ ! -x "$OXSTYLE" && -x "$OXSTYLE.exe" ]]; then
+    OXSTYLE="$OXSTYLE.exe"
 fi
-if [[ ! -x "$OSLINT" ]]; then
-    echo "oslint release binary not found at $OSLINT" >&2
-    echo "Run ./init.sh or: cargo build --locked --release --bin oslint" >&2
+if [[ ! -x "$OXSTYLE" ]]; then
+    echo "oxstyle release binary not found at $OXSTYLE" >&2
+    echo "Run ./init.sh or: cargo build --locked --release --bin oxstyle" >&2
     exit 1
 fi
 
@@ -38,9 +38,9 @@ if [[ ! -f "$STYLELINT_JS" ]]; then
     exit 1
 fi
 
-OSLINT_NATIVE="$(native_path "$OSLINT")"
+OXSTYLE_NATIVE="$(native_path "$OXSTYLE")"
 ROOT_NATIVE="$(native_path "$BENCH_ROOT")"
 STYLELINT_JS_NATIVE="$(native_path "$STYLELINT_JS")"
 
-OSLINT_CMD="\"$OSLINT_NATIVE\""
+OXSTYLE_CMD="\"$OXSTYLE_NATIVE\""
 STYLELINT_CMD="node \"$STYLELINT_JS_NATIVE\""

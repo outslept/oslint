@@ -5,7 +5,7 @@ import { warningRange, type Selection } from '../offsets';
 
 interface Props {
   stylelint: ApiState<LintData>;
-  oslint: ApiState<LintData>;
+  oxstyle: ApiState<LintData>;
   code: string;
   fix: boolean;
   onSelect: (selection: Selection) => void;
@@ -41,42 +41,42 @@ function Section({
   );
 }
 
-export function CompareTab({ stylelint, oslint, code, fix, onSelect }: Props) {
+export function CompareTab({ stylelint, oxstyle, code, fix, onSelect }: Props) {
   const diff = useMemo(
-    () => (stylelint.data && oslint.data ? compare(stylelint.data.warnings, oslint.data.warnings) : null),
-    [stylelint.data, oslint.data],
+    () => (stylelint.data && oxstyle.data ? compare(stylelint.data.warnings, oxstyle.data.warnings) : null),
+    [stylelint.data, oxstyle.data],
   );
-  const loading = stylelint.loading || oslint.loading;
+  const loading = stylelint.loading || oxstyle.loading;
 
   return (
     <div className="tab">
       <div className="muted">
         {loading ? 'running... ' : ''}
         {stylelint.data && `stylelint ${stylelint.data.version} (${stylelint.ms} ms)`}
-        {oslint.data && ` - oslint ${oslint.data.version} (${oslint.ms} ms)`}
+        {oxstyle.data && ` - oxstyle ${oxstyle.data.version} (${oxstyle.ms} ms)`}
       </div>
       {stylelint.error && <pre className="error">stylelint: {stylelint.error}</pre>}
-      {oslint.error && <pre className="error">oslint: {oslint.error}</pre>}
+      {oxstyle.error && <pre className="error">oxstyle: {oxstyle.error}</pre>}
       {diff && (
         <>
           <Section title="Only in stylelint" items={diff.onlyStylelint} code={code} onSelect={onSelect} tone="warning" />
-          <Section title="Only in oslint" items={diff.onlyOslint} code={code} onSelect={onSelect} tone="warning" />
+          <Section title="Only in oxstyle" items={diff.onlyOxstyle} code={code} onSelect={onSelect} tone="warning" />
           <Section title="Same in both" items={diff.both} code={code} onSelect={onSelect} tone="ok" />
-          {stylelint.data && oslint.data && (
+          {stylelint.data && oxstyle.data && (
             <div className="muted">
-              warnings: stylelint {stylelint.data.warnings.length} / oslint {oslint.data.warnings.length}
-              {' - '}invalid options: stylelint {stylelint.data.invalidOptionWarnings.length} / oslint{' '}
-              {oslint.data.invalidOptionWarnings.length}
-              {' - '}parse errors: stylelint {stylelint.data.parseErrors.length} / oslint{' '}
-              {oslint.data.parseErrors.length}
+              warnings: stylelint {stylelint.data.warnings.length} / oxstyle {oxstyle.data.warnings.length}
+              {' - '}invalid options: stylelint {stylelint.data.invalidOptionWarnings.length} / oxstyle{' '}
+              {oxstyle.data.invalidOptionWarnings.length}
+              {' - '}parse errors: stylelint {stylelint.data.parseErrors.length} / oxstyle{' '}
+              {oxstyle.data.parseErrors.length}
             </div>
           )}
         </>
       )}
-      {fix && stylelint.data && oslint.data && (
+      {fix && stylelint.data && oxstyle.data && (
         <>
           <h4>Fixed output</h4>
-          {stylelint.data.fixed === oslint.data.fixed ? (
+          {stylelint.data.fixed === oxstyle.data.fixed ? (
             <div className="ok">identical</div>
           ) : (
             <div className="cols">
@@ -85,8 +85,8 @@ export function CompareTab({ stylelint, oslint, code, fix, onSelect }: Props) {
                 <pre>{stylelint.data.fixed}</pre>
               </div>
               <div>
-                <b>oslint</b>
-                <pre>{oslint.data.fixed}</pre>
+                <b>oxstyle</b>
+                <pre>{oxstyle.data.fixed}</pre>
               </div>
             </div>
           )}

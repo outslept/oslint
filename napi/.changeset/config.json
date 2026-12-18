@@ -3,7 +3,7 @@
   "changelog": [
     "@changesets/changelog-github",
     {
-      "repo": "outslept/oslint"
+      "repo": "outslept/oxstyle"
     }
   ],
   "commit": false,

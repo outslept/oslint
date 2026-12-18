@@ -1,10 +1,10 @@
 {
   "name": "oxstyle",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "CSS, SCSS, Sass, and Less linter",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/outslept/oslint.git",
+    "url": "git+https://github.com/outslept/oxstyle.git",
     "directory": "napi"
   },
   "type": "commonjs",
@@ -15,7 +15,6 @@
     "default": "./api.cjs"
   },
   "bin": {
-    "oslint": "cli.cjs",
     "oxstyle": "cli.cjs"
   },
   "files": [
@@ -39,7 +38,7 @@
     "version": "changeset version && node ../.github/scripts/sync-cargo-version.mjs"
   },
   "napi": {
-    "binaryName": "oslint",
+    "binaryName": "oxstyle",
     "packageName": "oxstyle-napi",
     "targets": [
       "aarch64-apple-darwin",

@@ -47,7 +47,7 @@ export interface ApiState<T> {
   ms?: number;
 }
 
-export type Kind = 'parse' | 'stylelint' | 'oslint';
+export type Kind = 'parse' | 'stylelint' | 'oxstyle';
 
 const DEBOUNCE_MS = 250;
 

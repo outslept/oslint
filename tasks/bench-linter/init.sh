@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Clone the pinned benchmark projects, install Stylelint, and build oslint.
+# Clone the pinned benchmark projects, install Stylelint, and build oxstyle.
 
 set -euo pipefail
 
@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
 
 echo "============================================"
-echo "Initializing oslint vs Stylelint benchmarks"
+echo "Initializing oxstyle vs Stylelint benchmarks"
 echo "============================================"
 echo ""
 
@@ -37,8 +37,8 @@ cd "$ROOT"
 npm ci --ignore-scripts --no-audit --no-fund
 
 echo ""
-echo "Building oslint release binary..."
-(cd "$REPO_ROOT" && cargo build --locked --release --bin oslint)
+echo "Building oxstyle release binary..."
+(cd "$REPO_ROOT" && cargo build --locked --release --bin oxstyle)
 
 echo ""
 echo "============================================"

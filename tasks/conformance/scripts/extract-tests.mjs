@@ -40,7 +40,7 @@ const SUITES = {
 
 const conformanceDir = path.resolve(import.meta.dirname, '..');
 const reposDir = path.join(conformanceDir, 'repos');
-const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oslint-extract-'));
+const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oxstyle-extract-'));
 
 const fileUrl = (file) => pathToFileURL(file).href;
 const suiteRepo = (suite) => path.join(reposDir, suite.repo);
@@ -219,7 +219,7 @@ __EXPORTS__
 `,
   'stylelint-test-rule-node': `
 const fn = (arg) => {
-  if (globalThis.__oslintRecord) globalThis.__oslintRecord(arg);
+  if (globalThis.__oxstyleRecord) globalThis.__oxstyleRecord(arg);
   return fn;
 };
 fn.only = fn;
@@ -231,10 +231,10 @@ export default fn;
 `,
   'jest-preset-stylelint': `
 export const getTestRule = () => (arg) => {
-  if (globalThis.__oslintRecord) globalThis.__oslintRecord(arg);
+  if (globalThis.__oxstyleRecord) globalThis.__oxstyleRecord(arg);
 };
 export const testRule = (arg) => {
-  if (globalThis.__oslintRecord) globalThis.__oslintRecord(arg);
+  if (globalThis.__oxstyleRecord) globalThis.__oxstyleRecord(arg);
 };
 export default { getTestRule };
 `,
@@ -363,7 +363,7 @@ recordRule.only = recordRule;
 
 recordRule.skip = () => {};
 
-globalThis.__oslintRecord = recordRule;
+globalThis.__oxstyleRecord = recordRule;
 
 globalThis.describe = (_name, fn) => fn();
 
@@ -384,7 +384,7 @@ globalThis.dedent = (strings) =>
 
 globalThis.stripIndent = stripIndent;
 
-const JS_FN_MARKER = '__oslint_JS_FUNCTION__';
+const JS_FN_MARKER = '__oxstyle_JS_FUNCTION__';
 
 function normValue(value) {
   if (typeof value === 'function') {

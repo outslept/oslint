@@ -3,7 +3,7 @@ import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from
 export const SYNTAXES = ['css', 'scss', 'sass', 'less'] as const;
 export type Syntax = (typeof SYNTAXES)[number];
 
-export const TABS = ['parser', 'stylelint', 'oslint', 'compare'] as const;
+export const TABS = ['parser', 'stylelint', 'oxstyle', 'compare'] as const;
 export type Tab = (typeof TABS)[number];
 
 export const FORMATTERS = ['compact', 'json', 'string', 'tap', 'unix', 'verbose'] as const;
@@ -74,8 +74,8 @@ export interface State {
   code: string;
   syntax: Syntax;
   config: string;
-  /** `null` means "the oslint tab uses the same config as Stylelint". */
-  oslintConfig: string | null;
+  /** `null` means "the oxstyle tab uses the same config as Stylelint". */
+  oxstyleConfig: string | null;
   fix: boolean;
   fixMode: FixMode;
   options: LintOptions;
@@ -96,7 +96,7 @@ export const DEFAULT_STATE: State = {
     null,
     2,
   ),
-  oslintConfig: null,
+  oxstyleConfig: null,
   fix: false,
   fixMode: 'strict',
   options: { ...DEFAULT_OPTIONS },

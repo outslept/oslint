@@ -26,5 +26,5 @@ if (heading !== -1) {
   console.warn(`napi/CHANGELOG.md has no section for ${version}; using a stub release note`)
 }
 
-const notes = [`# oslint v${version}`, '', body || 'No release notes.', ''].join('\n')
+const notes = [`# oxstyle v${version}`, '', body || 'No release notes.', ''].join('\n')
 writeFileSync(output, notes)

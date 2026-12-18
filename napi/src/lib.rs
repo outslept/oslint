@@ -3,12 +3,12 @@ use napi::{
     bindgen_prelude::{AsyncTask, Either},
 };
 use napi_derive::napi;
-use oslint::{
+use oxstyle::{
     ConfigPool, ErrorKind, IoError, LintError, LintFlags, LintSettings, LoadedConfig, ProjectError,
     RunCache, RunConfig, RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, Syntax,
     UsageError, absolute, file_kind::syntax_from_name, run, runner::FixMode,
 };
-use oslint_report::{
+use oxstyle_report::{
     ColorChoice, Deprecation, Fixable, FixedRule, Formatter,
     InvalidOptionWarning as ReportInvalidOption, LintResult as ReportLintResult,
     ParseError as ReportParseError, Report, RuleMetadata, Severity, Terminal,
@@ -470,7 +470,7 @@ impl Task for LintTask {
 
 #[napi(js_name = "__runCli", skip_typescript, strict, catch_unwind)]
 pub fn run_cli(args: Vec<String>) -> u32 {
-    u32::from(oslint_cli::run(args.into_iter().map(OsString::from)))
+    u32::from(oxstyle_cli::run(args.into_iter().map(OsString::from)))
 }
 
 /// Resolves the effective configuration for a file as JSON, backing `resolveConfig`
@@ -502,7 +502,7 @@ pub fn resolve_config_json(
         .filter(|value| !value.is_null())
         .cloned();
     let file = absolute(&cwd, Path::new(&file_path));
-    let patch = oslint::LintPatch::default();
+    let patch = oxstyle::LintPatch::default();
     let value = if let Some(config) = inline {
         let base = config_basedir.clone().unwrap_or_else(|| cwd.clone());
         let loaded = LoadedConfig::from_json_with_cwd(config, &base, &cwd, patch)

@@ -26,11 +26,11 @@ export declare const formatters: {
   readonly verbose: Promise<Formatter>
 }
 
-declare const oslint: {
+declare const oxstyle: {
   version: string
   lint: typeof lint
   resolveConfig: typeof resolveConfig
   formatters: typeof formatters
 }
 
-export default oslint
+export default oxstyle

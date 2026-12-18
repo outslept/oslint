@@ -24,7 +24,7 @@ measure() {
     local manifest="$workspace/Cargo.toml"
     local benches
 
-    benches=$(cargo build --locked --release --benches -p oslint-benchmark \
+    benches=$(cargo build --locked --release --benches -p oxstyle-benchmark \
         --features criterion2/callgrind --manifest-path "$manifest" \
         --message-format=json |
         jq -r 'select(.reason == "compiler-artifact" and .target.kind == ["bench"]) | .executable' |
@@ -113,7 +113,7 @@ report() {
     fi
 
     {
-        echo '<!-- oslint-benchmark-instructions -->'
+        echo '<!-- oxstyle-benchmark-instructions -->'
         echo '### Benchmark instructions'
         echo
         if ((has_base)); then

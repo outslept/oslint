@@ -115,7 +115,7 @@ test('maps typed errors to node error codes', async (t) => {
     () => lint({ code, config: [] }),
     (error) => error.code === 'InvalidArg' && /config must be an object/.test(error.message),
   )
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oslint-errors-')))
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oxstyle-errors-')))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   await assert.rejects(
     () => lint({ cwd, files: 'missing/**/*.css' }),
@@ -126,7 +126,7 @@ test('maps typed errors to node error codes', async (t) => {
 const cliPath = join(dirname(createRequire(import.meta.url).resolve('oxstyle')), 'cli.cjs')
 
 function cliProject(t, files) {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oslint-cli-')))
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oxstyle-cli-')))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   for (const [name, contents] of Object.entries(files)) {
     const path = join(cwd, name)

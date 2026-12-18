@@ -1,4 +1,4 @@
-# oslint stylelint conformance failures
+# oxstyle stylelint conformance failures
 # upstream: https://github.com/stylelint/stylelint.git @ 02f81bf67fe4f4b388ef1f87d66839d39269d57c
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015

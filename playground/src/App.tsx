@@ -26,7 +26,7 @@ export function App() {
   const [state, setState] = useState<State>(readHash);
   const [cursor, setCursor] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [configTarget, setConfigTarget] = useState<'stylelint' | 'oslint'>('stylelint');
+  const [configTarget, setConfigTarget] = useState<'stylelint' | 'oxstyle'>('stylelint');
 
   const patch = (changes: Partial<State>) => setState((previous) => ({ ...previous, ...changes }));
 
@@ -36,14 +36,14 @@ export function App() {
   }, [state]);
 
   const { code, syntax, fix, fixMode, tab } = state;
-  const split = state.oslintConfig !== null;
-  const editingOslint = split && configTarget === 'oslint';
-  const editedText = editingOslint ? state.oslintConfig! : state.config;
+  const split = state.oxstyleConfig !== null;
+  const editingOxstyle = split && configTarget === 'oxstyle';
+  const editedText = editingOxstyle ? state.oxstyleConfig! : state.config;
 
   const stylelintConfig = useMemo(() => parseConfig(state.config), [state.config]);
-  const oslintConfig = useMemo(
-    () => parseConfig(state.oslintConfig ?? state.config),
-    [state.oslintConfig, state.config],
+  const oxstyleConfig = useMemo(
+    () => parseConfig(state.oxstyleConfig ?? state.config),
+    [state.oxstyleConfig, state.config],
   );
   const editedConfig = useMemo(() => parseConfig(editedText), [editedText]);
   const lintOptions = useMemo(
@@ -52,7 +52,7 @@ export function App() {
   );
 
   const wantStylelint = tab === 'stylelint' || tab === 'compare';
-  const wantOslint = tab === 'oslint' || tab === 'compare';
+  const wantOxstyle = tab === 'oxstyle' || tab === 'compare';
 
   const parse = useApi<ParseData>('parse', tab === 'parser' ? { code, syntax } : null);
   const stylelint = useApi<LintData>(
@@ -61,10 +61,10 @@ export function App() {
       ? { code, syntax, config: stylelintConfig.value, options: lintOptions }
       : null,
   );
-  const oslint = useApi<LintData>(
-    'oslint',
-    wantOslint && oslintConfig.ok
-      ? { code, syntax, config: oslintConfig.value, options: lintOptions }
+  const oxstyle = useApi<LintData>(
+    'oxstyle',
+    wantOxstyle && oxstyleConfig.ok
+      ? { code, syntax, config: oxstyleConfig.value, options: lintOptions }
       : null,
   );
 
@@ -88,29 +88,29 @@ export function App() {
       });
     }
     if (tab === 'stylelint') return toMarkers(stylelint.data?.warnings ?? []);
-    if (tab === 'oslint') return toMarkers(oslint.data?.warnings ?? []);
-    if (tab === 'compare' && stylelint.data && oslint.data) {
-      const diff = compare(stylelint.data.warnings, oslint.data.warnings);
+    if (tab === 'oxstyle') return toMarkers(oxstyle.data?.warnings ?? []);
+    if (tab === 'compare' && stylelint.data && oxstyle.data) {
+      const diff = compare(stylelint.data.warnings, oxstyle.data.warnings);
       return [
         ...toMarkers(diff.onlyStylelint, '[stylelint only] '),
-        ...toMarkers(diff.onlyOslint, '[oslint only] '),
+        ...toMarkers(diff.onlyOxstyle, '[oxstyle only] '),
       ];
     }
     return [];
-  }, [tab, code, parse.data, stylelint.data, oslint.data]);
+  }, [tab, code, parse.data, stylelint.data, oxstyle.data]);
 
   const select = (next: Selection) => setSelection({ ...next });
   const setConfigText = (text: string) =>
-    editingOslint ? patch({ oslintConfig: text }) : patch({ config: text });
+    editingOxstyle ? patch({ oxstyleConfig: text }) : patch({ config: text });
 
   const currentConfigError =
     tab === 'stylelint'
       ? !stylelintConfig.ok && stylelintConfig.error
-      : tab === 'oslint'
-        ? !oslintConfig.ok && oslintConfig.error
+      : tab === 'oxstyle'
+        ? !oxstyleConfig.ok && oxstyleConfig.error
         : tab === 'compare'
           ? (!stylelintConfig.ok && stylelintConfig.error) ||
-            (!oslintConfig.ok && oslintConfig.error)
+            (!oxstyleConfig.ok && oxstyleConfig.error)
           : false;
 
   return (
@@ -163,25 +163,25 @@ export function App() {
               checked={split}
               onChange={(e) => {
                 if (!e.target.checked) setConfigTarget('stylelint');
-                patch({ oslintConfig: e.target.checked ? state.config : null });
+                patch({ oxstyleConfig: e.target.checked ? state.config : null });
               }}
             />{' '}
-            separate oslint config
+            separate oxstyle config
           </label>
           {split && (
             <select
               value={configTarget}
-              onChange={(e) => setConfigTarget(e.target.value as 'stylelint' | 'oslint')}
+              onChange={(e) => setConfigTarget(e.target.value as 'stylelint' | 'oxstyle')}
             >
               <option>stylelint</option>
-              <option>oslint</option>
+              <option>oxstyle</option>
             </select>
           )}
           {!editedConfig.ok && <span className="error">{editedConfig.error}</span>}
         </div>
         <div className="pane config-pane">
           <Editor
-            key={editingOslint ? 'oslint' : 'stylelint'}
+            key={editingOxstyle ? 'oxstyle' : 'stylelint'}
             value={editedText}
             language="json"
             onChange={setConfigText}
@@ -208,11 +208,11 @@ export function App() {
                 <ParserTab api={parse} code={code} cursor={cursor} onSelect={select} />
               )}
               {tab === 'stylelint' && <LintTab api={stylelint} code={code} onSelect={select} />}
-              {tab === 'oslint' && <LintTab api={oslint} code={code} onSelect={select} />}
+              {tab === 'oxstyle' && <LintTab api={oxstyle} code={code} onSelect={select} />}
               {tab === 'compare' && (
                 <CompareTab
                   stylelint={stylelint}
-                  oslint={oslint}
+                  oxstyle={oxstyle}
                   code={code}
                   fix={fix}
                   onSelect={select}

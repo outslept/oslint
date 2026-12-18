@@ -4,17 +4,17 @@ exclude = ["tasks/bench-linter"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 rust-version = "1.100.0"
-repository = "https://github.com/outslept/oslint"
+repository = "https://github.com/outslept/oxstyle"
 license = "MIT"
 
 [workspace.dependencies]
-oslint = { path = "crates/oslint", version = "0.0.2" }
-oslint_cli = { path = "crates/oslint_cli", version = "0.0.2" }
-oslint_language_server = { path = "crates/oslint_language_server", version = "0.0.2" }
-oslint_report = { path = "crates/oslint_report", version = "0.0.2" }
+oxstyle = { path = "crates/oxstyle", version = "0.0.3" }
+oxstyle_cli = { path = "crates/oxstyle_cli", version = "0.0.3" }
+oxstyle_language_server = { path = "crates/oxstyle_language_server", version = "0.0.3" }
+oxstyle_report = { path = "crates/oxstyle_report", version = "0.0.3" }
 clap = { version = "4.6.8", features = ["derive"] }
 criterion2 = { version = "3.2.0", default-features = false } # Benchmarking
 globset = "0.4.21"

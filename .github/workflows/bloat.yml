@@ -41,11 +41,11 @@ jobs:
             echo ""
             echo "## Largest functions"
             echo '```'
-            cargo bloat --locked --profile release-with-debug -p oslint_cli --bin oslint -n 20
+            cargo bloat --locked --profile release-with-debug -p oxstyle_cli --bin oxstyle -n 20
             echo '```'
             echo ""
             echo "## Largest crates"
             echo '```'
-            cargo bloat --locked --profile release-with-debug -p oslint_cli --bin oslint --crates -n 20
+            cargo bloat --locked --profile release-with-debug -p oxstyle_cli --bin oxstyle --crates -n 20
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

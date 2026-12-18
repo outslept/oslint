@@ -1,7 +1,7 @@
 import { Runner } from './runner.mjs';
 
 const MAX_BODY_BYTES = 1_000_000;
-const KINDS = ['parse', 'stylelint', 'oslint'];
+const KINDS = ['parse', 'stylelint', 'oxstyle'];
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -21,7 +21,7 @@ function readBody(req) {
   });
 }
 
-/** Vite plugin that serves `/api/{parse,stylelint,oslint}`. One worker thread per kind. */
+/** Vite plugin that serves `/api/{parse,stylelint,oxstyle}`. One worker thread per kind. */
 export function apiPlugin() {
   const workerUrl = new URL('./worker.mjs', import.meta.url);
   const runners = Object.fromEntries(KINDS.map((kind) => [kind, new Runner(workerUrl)]));

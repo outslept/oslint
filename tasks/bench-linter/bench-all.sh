@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every real-world oslint vs Stylelint benchmark.
+# Run every real-world oxstyle vs Stylelint benchmark.
 
 set -euo pipefail
 

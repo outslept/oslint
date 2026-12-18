@@ -12,7 +12,7 @@ it('fs - invalid twbs buttons and their config', { timeout: 10000 }, async (t) =
 			await stylelint.lint({
 				files: caseFiles(CASE_NUMBER),
 				configFile: caseConfigFile(CASE_NUMBER),
-				// oslint takes a built-in syntax name; JavaScript syntax modules are unsupported (D2).
+				// oxstyle takes a built-in syntax name; JavaScript syntax modules are unsupported (D2).
 				customSyntax: 'postcss-scss',
 			}),
 		),

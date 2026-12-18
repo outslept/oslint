@@ -29,7 +29,7 @@ node --test --test-update-snapshots system-tests/001/fs.test.mjs
 | 003 | Zen Garden CSS with standard config and `fix: true` | fs and no-fs snapshots, including fixed `code` |
 | 004 | needless-disable reporting on and off | fs and no-fs snapshots |
 | 005 | CommonJS config | D1 deviation: the `.cjs` config is rejected before linting |
-| 006 | Yarn PnP templates | D1 deviation: the `.mjs` config is rejected; the package-resolution runner is not ported because oslint distributes native bindings as separate platform packages |
+| 006 | Yarn PnP templates | D1 deviation: the `.mjs` config is rejected; the package-resolution runner is not ported because oxstyle distributes native bindings as separate platform packages |
 | 007 | TypeScript config | D1 deviation: the `.ts` config is rejected before linting |
 
 Cases 005-007 keep their fixtures and pin the D1 behavior in tests whose names

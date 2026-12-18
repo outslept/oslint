@@ -1,0 +1,21 @@
+[package]
+name = "oxstyle_report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+description = "Stylelint-compatible result model and formatters for oxstyle"
+
+[lints]
+workspace = true
+
+[dependencies]
+icu_properties = "2.4.0"
+oxstyle = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+terminal_size = "0.4.4"
+unicode-properties = "0.1.5"
+unicode-segmentation = "1.13.3"

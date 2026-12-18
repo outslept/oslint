@@ -1,12 +1,12 @@
 [package]
-name = "oslint-benchmark"
+name = "oxstyle-benchmark"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 publish = false
-description = "Criterion benchmarks for oslint"
+description = "Criterion benchmarks for oxstyle"
 readme = "README.md"
 keywords = ["css", "scss", "less", "linter", "benchmark"]
 categories = ["development-tools::testing"]
@@ -28,13 +28,13 @@ name = "fix"
 harness = false
 
 [[bin]]
-name = "oslint-bench"
-path = "src/bin/oslint-bench/main.rs"
+name = "oxstyle-bench"
+path = "src/bin/oxstyle-bench/main.rs"
 
 [dependencies]
 clap = { workspace = true }
 criterion2 = { workspace = true }
-oslint = { workspace = true }
+oxstyle = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ureq = { workspace = true, features = ["rustls"] }

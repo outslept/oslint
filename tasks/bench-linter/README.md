@@ -1,6 +1,6 @@
-# Benchmark for oslint and Stylelint
+# Benchmark for oxstyle and Stylelint
 
-Real-world CLI benchmarks comparing [oslint](https://github.com/outslept/oslint)
+Real-world CLI benchmarks comparing [oxstyle](https://github.com/outslept/oxstyle)
 and [Stylelint](https://stylelint.io), modeled after
 [oxc-project/bench-linter](https://github.com/oxc-project/bench-linter).
 
@@ -21,7 +21,7 @@ git.
 
 Requirements:
 
--   Rust and Cargo (to build the release `oslint` binary)
+-   Rust and Cargo (to build the release `oxstyle` binary)
 -   Node.js and npm
 -   Git
 -   [hyperfine](https://github.com/sharkdp/hyperfine)
@@ -34,13 +34,13 @@ On Windows, run the scripts from Git Bash or MSYS2 UCRT64 and make sure
 ```
 
 `init.sh` clones the benchmark projects, installs Stylelint and the standard
-config packages, and builds `target/release/oslint` from this repository.
+config packages, and builds `target/release/oxstyle` from this repository.
 
-Set `OSLINT_BIN` to benchmark a different `oslint` binary. Relative paths are
+Set `OXSTYLE_BIN` to benchmark a different `oxstyle` binary. Relative paths are
 resolved from `tasks/bench-linter`, for example:
 
 ```sh
-OSLINT_BIN=../../target/debug/oslint ./bench-all.sh
+OXSTYLE_BIN=../../target/debug/oxstyle ./bench-all.sh
 ```
 
 ## Run
@@ -80,9 +80,9 @@ locally to reproduce them.
 -   Stylelint: 18.2.0 (`stylelint-config-standard` 41.1.0,
     `stylelint-config-standard-scss` 18.0.0, `stylelint-config-standard-less`
     5.0.1)
--   oslint: release build from this repository
+-   oxstyle: release build from this repository
 
-| Benchmark | oslint | Stylelint | Stylelint is |
+| Benchmark | oxstyle | Stylelint | Stylelint is |
 | --- | --- | --- | --- |
 | Bootstrap SCSS | 186.5 ms ± 8.8 ms | 1839.5 ms ± 85.4 ms | 9.9x slower |
 | Vant Less | 62.6 ms ± 5.4 ms | 1104.4 ms ± 11.0 ms | 17.6x slower |
@@ -93,7 +93,7 @@ Raw hyperfine output:
 Bootstrap SCSS:
 
 ```text
-Benchmark 1: oslint (15 runs)
+Benchmark 1: oxstyle (15 runs)
                 mean     ±       σ          min     …     max
   Wall Time    186.5 ms  ±     8.8 ms     178.1 ms  …   211.9 ms
 
@@ -105,7 +105,7 @@ Benchmark 2: stylelint (10 runs)
 Vant Less:
 
 ```text
-Benchmark 1: oslint (45 runs)
+Benchmark 1: oxstyle (45 runs)
                 mean     ±       σ          min     …     max
   Wall Time     62.6 ms  ±     5.4 ms      55.5 ms  …    88.6 ms
 
@@ -117,7 +117,7 @@ Benchmark 2: stylelint (10 runs)
 Animate.css:
 
 ```text
-Benchmark 1: oslint (130 runs)
+Benchmark 1: oxstyle (130 runs)
                 mean     ±       σ          min     …     max
   Wall Time     24.0 ms  ±     1.8 ms      21.8 ms  …    30.6 ms
 

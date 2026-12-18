@@ -1,4 +1,4 @@
-//! Shared inputs and harness re-exports for oslint benchmarks.
+//! Shared inputs and harness re-exports for oxstyle benchmarks.
 //!
 //! Like the oxc benchmarks, real-world inputs are pinned by URL and cached in
 //! `target/benchmark-inputs` on first use, so repeated runs are offline.
@@ -10,7 +10,7 @@ use std::{
 };
 
 pub use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
-use oslint::{LintPatch, LoadedConfig, Syntax};
+use oxstyle::{LintPatch, LoadedConfig, Syntax};
 
 pub struct BenchmarkFile {
     pub name: String,

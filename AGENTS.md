@@ -1,12 +1,12 @@
-# AGENTS.md - AI Assistant Guide for oslint
+# AGENTS.md - AI Assistant Guide for oxstyle
 
-`oslint` is a **drop-in replacement for Stylelint**: same CLI, same config files, same rule
+`oxstyle` is a **drop-in replacement for Stylelint**: same CLI, same config files, same rule
 names, options, messages, positions, fixes and exit codes, implemented in Rust for speed.
 It parses with `oxc_css_parser` (an AST, no compilation of preprocessor syntax) and runs rules
-over that AST. The workspace has `crates/oslint` (the linter library), `crates/oslint_report`
-(the canonical result model and Stylelint-compatible formatters), `crates/oslint_cli`
-(the `oslint` binary and CLI: argument parsing, reporting, exit codes, `--lsp`),
-`crates/oslint_language_server` (the Stylelint-compatible LSP library built on
+over that AST. The workspace has `crates/oxstyle` (the linter library), `crates/oxstyle_report`
+(the canonical result model and Stylelint-compatible formatters), `crates/oxstyle_cli`
+(the `oxstyle` binary and CLI: argument parsing, reporting, exit codes, `--lsp`),
+`crates/oxstyle_language_server` (the Stylelint-compatible LSP library built on
 `tower-lsp-server`), and `tasks/*` (conformance and benchmark tooling).
 
 Conversation with the maintainer is in Russian. **Everything in the repository is English**:
@@ -14,11 +14,11 @@ code comments (`//`, `///`, `//!`), test comments, commit messages, docs, this f
 
 ## Compatibility contract (read first)
 
-A user must be able to replace `stylelint` with `oslint` in `package.json` scripts, CI and
+A user must be able to replace `stylelint` with `oxstyle` in `package.json` scripts, CI and
 editor settings and get the same results. Therefore:
 
-- **Stylelint is the single owner of behaviour.** When oslint and Stylelint differ, oslint is
-  wrong, even if oslint's answer looks more sensible. Match bugs that users' output depends on;
+- **Stylelint is the single owner of behaviour.** When oxstyle and Stylelint differ, oxstyle is
+  wrong, even if oxstyle's answer looks more sensible. Match bugs that users' output depends on;
   do not "improve" a rule.
 - **A deviation is allowed only when it is listed in "Known deviations" below** with an id,
   the reason (technical impossibility or a scheduled gap) and the test that pins it. No silent
@@ -36,7 +36,7 @@ editor settings and get the same results. Therefore:
 | Syntaxes | CSS, SCSS, Sass, Less, plus the file-extension to syntax mapping Stylelint uses |
 
 - Do not invent flags, options, rules or config keys that Stylelint does not have. An
-  oslint-only extension is a deviation and needs a table row and an owner decision.
+  oxstyle-only extension is a deviation and needs a table row and an owner decision.
 - Where Stylelint behaviour is unknown, say so and ask the maintainer to run Stylelint on the
   case; do not guess and do not assume the AST parser's behaviour equals postcss.
 
@@ -56,7 +56,7 @@ Keep this table current. Every row has a test whose name says what differs.
 | D9 | Invalid regex in options silently falls back to an exact match | legacy | gap; Stylelint fails the config |
 | D10 | After a fatal syntax error the rules run over an empty tree and the full text, so rules that scan raw text report next to the `CssSyntaxError`; `stylelint-disable` comments do not apply in that file. Stylelint reports only the `CssSyntaxError` (verify). For inputs PostCSS accepts but the parser rejects, `--fix` leaves the file untouched while Stylelint fixes it | the parser rejects inputs PostCSS accepts (`KNOWN_PARSE_FAILURES`); the fallback keeps their raw-text diagnostics | gap; pinned by `a_fatal_syntax_error_still_runs_text_scanning_rules_differs_from_stylelint` and `a_stray_closing_paren_skips_the_autofix_differs_from_stylelint` |
 | D11 | In the primary option of the `*-pattern` rules a string such as `"/re/"` is read as a regex literal; Stylelint builds `new RegExp(string)` from it, so the slashes would be matched literally (checked in `custom-media-pattern` and `container-name-pattern`) | the upstream tests pass `RegExp` objects, which JSON cannot carry; the literal form lets a JSON config spell them | gap; maintainer decision pending; pinned by `regex_literal_strings_differ_from_stylelint_regexp_objects` and `regex_literal_string_differs_from_stylelint_regexp_object` |
-| D12 | `custom-media-pattern` skips an at-rule whose params do not match `/^--(\S+)\b/`; Stylelint throws `Unexpected at-rule params: "<params>"` | oslint rules do not throw; the original code skips | gap; decide: skip, report or fail the file; pinned by `malformed_params_differ_from_stylelint_throw` |
+| D12 | `custom-media-pattern` skips an at-rule whose params do not match `/^--(\S+)\b/`; Stylelint throws `Unexpected at-rule params: "<params>"` | oxstyle rules do not throw; the original code skips | gap; decide: skip, report or fail the file; pinned by `malformed_params_differ_from_stylelint_throw` |
 | D13 | `at-rule-prelude-no-invalid` checks preludes against a hand-written subset of the `css-tree` grammars (list in the module docs); every other at-rule is accepted | no `css-tree` port | gap; pinned by `media_prelude_grammar_is_not_checked_differs_from_stylelint` |
 | D14 | The keys of `languageOptions.syntax` (`atRules`, `cssWideKeywords`, `properties`, `units`) are lower-cased on load; Stylelint does not normalise them (verify) | simplification so the rules compare lower-case names | gap; pinned by `language_option_keys_are_lower_cased_differs_from_stylelint` |
 | D16 | A prelude that contains an empty `:is()`, `:matches()` or `:-webkit-any()` argument is not parsed as selectors when another `:` follows, so no selector rule sees it: `:is(), :matches() {}` and `a:matches() {}` produce no warnings, and `.Foo` in `a:is(), .Foo {}` is not checked. Without a following `:` (`:-webkit-any() {}`) the file gets a `CssSyntaxError` (see D10). Stylelint reports `:matches` and both `-any` pseudo-classes | the parser rejects an empty pseudo-class argument that PostCSS accepts; the failed rule is kept without selectors | gap; pinned by `an_empty_pseudo_class_argument_hides_the_selector_differs_from_stylelint` |
@@ -102,27 +102,27 @@ utils   lint::diagnostic              leaves: no crate-internal dependencies upw
 
 Workspace crates above the core library:
 
-- `crates/oslint_report` — the canonical owned result model (`Report`, `LintResult`,
-  `Warning`, ...) and the six Stylelint-compatible formatters; depends on `oslint` for
+- `crates/oxstyle_report` — the canonical owned result model (`Report`, `LintResult`,
+  `Warning`, ...) and the six Stylelint-compatible formatters; depends on `oxstyle` for
   engine results and terminal text helpers. The CLI, Node API and LSP depend on it; core
   does not depend on it.
-- `crates/oslint_language_server` — library with no `main.rs`; depends on `oslint` and
-  `oslint_report` and owns
+- `crates/oxstyle_language_server` — library with no `main.rs`; depends on `oxstyle` and
+  `oxstyle_report` and owns
   the Stylelint-compatible LSP surface (settings under `stylelint`, diagnostics, code
   actions, completions, formatting, commands).
-- `crates/oslint_cli` - the `oslint` binary and CLI app crate (`src/lib.rs` plus a thin
+- `crates/oxstyle_cli` - the `oxstyle` binary and CLI app crate (`src/lib.rs` plus a thin
   `src/main.rs`, with flat `error`, `lsp` and `output` modules); owns argument
-  parsing, printing issues, exit codes and `--lsp`; depends on `oslint`, `oslint_report` and
-  `oslint_language_server`.
-- `crates/oslint` — the linter library only. The root of `crates/oslint/src` stays flat and
+  parsing, printing issues, exit codes and `--lsp`; depends on `oxstyle`, `oxstyle_report` and
+  `oxstyle_language_server`.
+- `crates/oxstyle` — the linter library only. The root of `crates/oxstyle/src` stays flat and
   small: `lib.rs` and the module directories `config`, `lint`, `project`, `rules`, `utils`.
   Internal modules are private; the public surface is re-exported from `lib.rs`
   (`diagnostic`, `file_kind`, `runner` and rule-authoring traits remain module paths;
-  `Formatter` is the run-level formatter selector re-exported for `oslint_report`). `diagnostic`
+  `Formatter` is the run-level formatter selector re-exported for `oxstyle_report`). `diagnostic`
   (with `LineIndex` and `Issue`) is part of `lint`; `LintPatch` lives with `LintOptions` in
   `lint/options.rs`. `file_kind`, `runner`, `pass`, `fix`, `walk` and `run` live under
   `project`.
-- The CLI prints issues and picks exit codes. Nothing in `oslint` prints or exits.
+- The CLI prints issues and picks exit codes. Nothing in `oxstyle` prints or exits.
 - Domain errors are typed in `project/error.rs`: `ProjectError::kind()` returns
   `Usage`, `Config`, `Io` or `Lint`; the CLI maps the kind to its exit code, NAPI to its
   node error status, and LSP notices keep the kind. Never recover a category from message
@@ -201,7 +201,7 @@ Helpers shared between files are `pub(super)`; do not widen further.
 - **Port the rule from Stylelint's source and tests**: same option handling, same ordering of
   checks, same message. Port every `accept` and `reject` case of Stylelint's test file for
   that rule (code, options, message, line, column, endLine, endColumn, fix output) before
-  adding oslint-specific cases.
+  adding oxstyle-specific cases.
 - Options are parsed once into a typed struct when the rule is built, never per node. Invalid
   options are config errors reported through `rules/validate.rs` with Stylelint's wording
   (`Invalid option value ... for rule ...`), not panics at lint time.
@@ -222,7 +222,7 @@ Helpers shared between files are `pub(super)`; do not widen further.
   `node_modules` (from the config directory, then `cwd`), inline objects and arrays
   recursively, including `overrides[].extends`. Presets are JSON under `config/presets/`.
 - Goal: accept every config Stylelint accepts. Current config gaps are D1 (JS/TS only), D7,
-  D8, D9, D17 and D18; do not add oslint-only keys.
+  D8, D9, D17 and D18; do not add oxstyle-only keys.
 - Overrides are limited to `MAX_OVERRIDES` (64) across the resolved config tree; `files` made
   only of `!` globs is an error. `extends` inside an override follows Stylelint's merge
   order (root and override own fields beat all extended configs; later extends win).
@@ -236,7 +236,7 @@ Helpers shared between files are `pub(super)`; do not widen further.
 Tests are co-located (`#[cfg(test)] mod tests`) and follow RED -> GREEN -> REFACTOR: write the
 failing test first, keep it, name it after the behaviour.
 
-- Rule tests are Stylelint's own cases first (see "Rules"); oslint-only cases are additions.
+- Rule tests are Stylelint's own cases first (see "Rules"); oxstyle-only cases are additions.
 - `assert_eq!` with a message naming the input; `Result`-returning tests with `?` where setup
   can fail; independent tests; no `sleep`; no `#[ignore]`.
 - Table tests for scanners: one `cases` list, the input printed on failure.
@@ -244,7 +244,7 @@ failing test first, keep it, name it after the behaviour.
 - Do not add a test framework (`mockall`, `rstest`, doctests) unless the existing helpers
   cannot express the case.
 
-| Command (from `crates/oslint`) | Covers |
+| Command (from `crates/oxstyle`) | Covers |
 | --- | --- |
 | `cargo check` | compile + warnings (dead code and unused imports are bugs) |
 | `cargo test -q --lib utils::scan` | a layer or file: swap the path |
@@ -270,7 +270,7 @@ runs the formatters of the pinned Stylelint checkout on Node for fixed cases, ea
 process with a minimal environment and a host or simulated platform, and writes
 `tasks/conformance/snapshots/formatters.snap`. The test
 `the_formatters_match_the_output_of_stylelint_for_every_case` in
-`crates/oslint_report/src/format.rs` renders every case with the Rust formatters and compares
+`crates/oxstyle_report/src/format.rs` renders every case with the Rust formatters and compares
 the text byte for byte. It needs no `npm ci`: the
 formatters import only `node:` modules.
 

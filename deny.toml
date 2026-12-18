@@ -9,7 +9,7 @@
 # than 0.18 it may ask for `version = 2` under [advisories] and [licenses].
 
 [graph]
-# oslint ships exactly these targets (see napi/package.json), so a dependency
+# oxstyle ships exactly these targets (see napi/package.json), so a dependency
 # that is only compiled elsewhere cannot break a release and should not fail CI.
 targets = [
     "x86_64-unknown-linux-gnu",
@@ -32,7 +32,7 @@ yanked = "warn"
 ignore = []
 
 [licenses]
-# oslint and oslint-napi are MIT. Everything below comes from dependencies.
+# oxstyle and oxstyle-napi are MIT. Everything below comes from dependencies.
 allow = [
     "Apache-2.0",
     "BSD-3-Clause", # subtle, aws-lc-sys
@@ -60,7 +60,7 @@ exceptions = [
 #   "BSD-2-Clause"         -> per-crate exception for the same reason.
 #   "MPL-2.0"              -> weak copyleft. oxc allows it globally; we would rather
 #                             see it appear once, in an exception, than turn a blind eye.
-#   "OpenSSL"              -> oxc needs it for `ring`. Nothing in oslint should.
+#   "OpenSSL"              -> oxc needs it for `ring`. Nothing in oxstyle should.
 #   "CC0-1.0"              -> data crates (root certificates and the like).
 #   "CDLA-Permissive-2.0"  -> data crates, same story.
 #   "Apache-2.0 WITH LLVM-exception" -> only if some dependency declares it literally;
@@ -69,7 +69,7 @@ exceptions = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# napi declares `oslint = { path = ".." }` with no version requirement, which reads
+# napi declares `oxstyle = { path = ".." }` with no version requirement, which reads
 # as a wildcard. Path dependencies are fine; a wildcard from crates.io is not.
 allow-wildcard-paths = true
 deny = []
@@ -77,7 +77,7 @@ skip = []
 skip-tree = []
 
 # Cargo features are additive: one dependency can silently re-enable a feature
-# we turned off. oxc uses this to keep `seize/fast-barrier` out; nothing in oslint
+# we turned off. oxc uses this to keep `seize/fast-barrier` out; nothing in oxstyle
 # needs it today, but this is where it goes when something does:
 #
 #   [[bans.features]]
@@ -85,7 +85,7 @@ skip-tree = []
 #   deny = ["..."]
 
 [sources]
-# oslint has no git dependencies now, and if one ever
+# oxstyle has no git dependencies now, and if one ever
 # appears it should be an explicit, reviewed decision rather than a warning
 # that nobody reads.
 unknown-registry = "deny"

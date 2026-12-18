@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use oslint::{LintSettings, lint_source};
-use oslint_benchmark::{
+use oxstyle::{LintSettings, lint_source};
+use oxstyle_benchmark::{
     BenchmarkId, Criterion, black_box, config_for, criterion_group, criterion_main, inputs,
 };
 

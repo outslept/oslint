@@ -1,9 +1,9 @@
 {
-  "name": "oslint-bench-linter",
+  "name": "oxstyle-bench-linter",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
-  "description": "Real-world benchmarks comparing oslint and Stylelint",
+  "description": "Real-world benchmarks comparing oxstyle and Stylelint",
   "scripts": {
     "init": "bash init.sh",
     "bench": "bash bench-all.sh"

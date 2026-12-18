@@ -1,4 +1,4 @@
-# oslint task runner.
+# oxstyle task runner.
 #
 # Every recipe here mirrors .github/workflows/ci.yml. If you change one,
 # change the other — the point of this file is that `just check` and CI
@@ -52,24 +52,24 @@ workflows:
 
 # Run Stylelint conformance suite and update snapshots (or filter: `just conformance color -v`).
 conformance *args:
-    cargo run --locked --release -p oslint-conformance -- {{args}}
+    cargo run --locked --release -p oxstyle-conformance -- {{args}}
 
 # Verify Stylelint conformance snapshots match disk and zero panics occur.
 conformance-check:
-    cargo run --locked --release -p oslint-conformance -- --check
+    cargo run --locked --release -p oxstyle-conformance -- --check
 
 # Run benchmarks (or filter: `just benchmark --bench linter`).
 benchmark *args:
-    cargo bench --locked -p oslint-benchmark {{args}}
+    cargo bench --locked -p oxstyle-benchmark {{args}}
 
 # Run system benchmarks over synthetic workspaces (API and CLI modes).
 benchmark-system *args:
-    cargo build --locked --release --bin oslint
-    cargo run --locked --release -p oslint-benchmark --bin oslint-bench -- system {{args}}
+    cargo build --locked --release --bin oxstyle
+    cargo run --locked --release -p oxstyle-benchmark --bin oxstyle-bench -- system {{args}}
 
 # Run a single-rule benchmark: `just benchmark-rule value-keyword-case lower`.
 benchmark-rule *args:
-    cargo run --locked --release -p oslint-benchmark --bin oslint-bench -- rule {{args}}
+    cargo run --locked --release -p oxstyle-benchmark --bin oxstyle-bench -- rule {{args}}
 
 # The full CI quality gate, runnable locally.
 check: check-versions fmt-check clippy-strict test conformance-check shear typos deny workflows
@@ -81,11 +81,11 @@ system-tests *args:
 # --- Build and run -----------------------------------------------------------
 
 build:
-    cargo build --locked --release --bin oslint
+    cargo build --locked --release --bin oxstyle
 
 # just run "src/**/*.css" --fix
 run *args:
-    cargo run --locked --quiet --bin oslint -- {{args}}
+    cargo run --locked --quiet --bin oxstyle -- {{args}}
 
 # --- Node-API package --------------------------------------------------------
 
