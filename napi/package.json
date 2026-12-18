@@ -39,6 +39,7 @@
   },
   "napi": {
     "binaryName": "oslint",
+    "packageName": "oslint-napi",
     "targets": [
       "aarch64-apple-darwin",
       "aarch64-pc-windows-msvc",
