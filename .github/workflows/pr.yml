@@ -1,0 +1,45 @@
+name: Pull request
+
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: Check PR title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate title
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          pattern='^(build|chore|ci|docs|feat|fix|perf|refactor|release|revert|style|test)(\([a-z0-9/_-]+(, ?[a-z0-9/_-]+)*\))?!?: .+'
+          if [[ ! $TITLE =~ $pattern ]]; then
+            {
+              echo "::error title=Invalid PR title::PR title must follow Conventional Commits."
+              echo ""
+              echo "Got:      $TITLE"
+              echo "Expected: <type>(<scope>): <subject>    e.g.  fix(parser): handle trailing comma"
+              echo "          <type>: <subject>             e.g.  fix: handle trailing comma"
+              echo ""
+              echo "Allowed types: build, chore, ci, docs, feat, fix, perf, refactor, release, revert, style, test"
+              echo "Scope:         optional; chars a-z 0-9 / _ -"
+              echo "Breaking:      append ! before the colon (e.g. feat(ast)!: ... or feat!: ...)"
+            } >&2
+            exit 1
+          fi
+
+      - name: Accept merge group
+        if: github.event_name == 'merge_group'
+        run: "true"
