@@ -288,6 +288,7 @@ const fn sgr(ink: Ink) -> (u8, u8) {
 /// leaves the inner close code in place rather than re-opening the outer
 /// style. Codes are literal so output matches Stylelint byte for byte:
 /// `39` closes the four colours, `22` closes dim and `24` closes underline.
+#[cfg(test)]
 #[must_use]
 pub(super) fn paint(ink: Ink, text: &str, color: bool) -> String {
     let mut output = String::with_capacity(if color { text.len() + 10 } else { text.len() });
@@ -297,13 +298,24 @@ pub(super) fn paint(ink: Ink, text: &str, color: bool) -> String {
 
 /// Writes `text` with SGR codes for `ink` into `output`.
 pub(super) fn write_painted(output: &mut String, ink: Ink, text: &str, color: bool) {
+    write_styled(output, ink, color, |output| output.push_str(text));
+}
+
+/// Writes arbitrary content surrounded by the SGR pair for `ink`.
+pub(super) fn write_styled(
+    output: &mut String,
+    ink: Ink,
+    color: bool,
+    write: impl FnOnce(&mut String),
+) {
     if !color {
-        output.push_str(text);
+        write(output);
         return;
     }
     let (open, close) = sgr(ink);
-    write!(output, "\u{1b}[{open}m{text}\u{1b}[{close}m")
-        .expect("writing to a `String` cannot fail");
+    write!(output, "\u{1b}[{open}m").expect("writing to a `String` cannot fail");
+    write(output);
+    write!(output, "\u{1b}[{close}m").expect("writing to a `String` cannot fail");
 }
 
 /// Inclusive ranges of the East Asian Wide and Fullwidth code points.

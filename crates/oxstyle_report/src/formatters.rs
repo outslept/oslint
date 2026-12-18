@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::format::Context;
 use crate::presentation::{
-    ASSUMED_COLUMNS, Ink, hyperlink, paint, text_width, wrap_text, write_painted,
+    ASSUMED_COLUMNS, Ink, hyperlink, text_width, wrap_text, write_painted, write_styled,
 };
 use crate::result::{
     Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, RuleMetadata,
@@ -90,7 +90,7 @@ fn is_false(value: &bool) -> bool {
 #[must_use]
 pub fn string_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
     let prepared = prepared_warnings(entries);
-    string_report_prepared(entries, &prepared, ctx)
+    string_report_prepared(entries, &prepared, ctx, ctx.style())
 }
 
 /// Renders the report used by the `verbose` formatter.
@@ -108,24 +108,25 @@ pub fn string_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
 pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
     let style = ctx.style();
     let prepared = prepared_warnings(entries);
-    let mut output = string_report_prepared(entries, &prepared, ctx);
+    let mut output = string_report_prepared(entries, &prepared, ctx, style);
     if output.is_empty() {
         output.push('\n');
     }
 
     let sources = entries.len();
     let ignored = entries.iter().filter(|entry| entry.ignored).count();
-    let checked_display = if ignored > 0 {
-        format!("{} of {sources}", sources - ignored)
-    } else {
-        sources.to_string()
-    };
     // `pluralize('source', results.length)` uses the total, not the checked
     // count: the original prints "0 of 1 source checked".
-    output.push_str(&style.underline(&format!(
-        "{checked_display} {} checked\n",
-        pluralized("source", sources),
-    )));
+    style.write(Ink::Underline, &mut output, |output| {
+        if ignored > 0 {
+            write!(output, "{} of {sources} ", sources - ignored)
+                .expect("writing to a `String` cannot fail");
+        } else {
+            write!(output, "{sources} ").expect("writing to a `String` cannot fail");
+        }
+        push_pluralized(output, "source", sources);
+        output.push_str(" checked\n");
+    });
 
     for (entry, warnings) in entries.iter().zip(&prepared) {
         let ink = if entry.errored {
@@ -139,7 +140,9 @@ pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
         if entry.ignored {
             source_text.to_mut().push_str(" (ignored)");
         }
-        output.push_str(&style.apply(ink, &format!("  {source_text}\n")));
+        style.write(ink, &mut output, |output| {
+            writeln!(output, "  {source_text}").expect("writing to a `String` cannot fail");
+        });
     }
 
     let all_warnings: Vec<&PreparedWarning> = prepared.iter().flatten().collect();
@@ -156,51 +159,56 @@ pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
                 continue;
             }
             output.push('\n');
-            output.push_str(&style.underline(&format!(
-                "{} {} found\n",
-                problems.len(),
-                pluralized(severity.as_str(), problems.len()),
-            )));
+            style.write(Ink::Underline, &mut output, |output| {
+                write!(output, "{} ", problems.len()).expect("writing to a `String` cannot fail");
+                push_pluralized(output, severity.as_str(), problems.len());
+                output.push_str(" found\n");
+            });
             for (rule, count) in rule_counts(&problems) {
                 let metadata = rule.and_then(|rule| ctx.rule_metadata.get(rule));
                 let displayed = rule_link(rule, metadata, ctx);
-                let mut parts = Vec::new();
-                if metadata.is_some_and(|metadata| metadata.fixable.is_truthy()) {
-                    parts.push("maybe fixable");
-                }
-                if metadata.is_some_and(|metadata| metadata.deprecated) {
-                    parts.push("deprecated");
-                }
-                let additional = if parts.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", parts.join(", "))
-                };
-                write!(
-                    output,
-                    "{}",
-                    style.dim(&format!("  {displayed}: {count}{additional}\n"))
-                )
-                .expect("writing to a `String` cannot fail");
+                let fixable = metadata.is_some_and(|metadata| metadata.fixable.is_truthy());
+                let deprecated = metadata.is_some_and(|metadata| metadata.deprecated);
+                style.write(Ink::Dim, &mut output, |output| {
+                    write!(output, "  {displayed}: {count}")
+                        .expect("writing to a `String` cannot fail");
+                    if fixable || deprecated {
+                        output.push_str(" (");
+                        if fixable {
+                            output.push_str("maybe fixable");
+                            if deprecated {
+                                output.push_str(", ");
+                            }
+                        }
+                        if deprecated {
+                            output.push_str("deprecated");
+                        }
+                        output.push(')');
+                    }
+                    output.push('\n');
+                });
             }
         }
     }
 
     let fixed = fixed_rules(entries);
     if !fixed.is_empty() {
-        let mut lines = String::from("\n");
-        let mut total = 0;
+        let total: usize = fixed.iter().map(|fixed| fixed.count).sum();
+        output.push('\n');
+        style.write(Ink::Underline, &mut output, |output| {
+            write!(output, "{total} ").expect("writing to a `String` cannot fail");
+            push_pluralized(output, "problem", total);
+            output.push_str(" fixed");
+        });
+        output.push('\n');
         for fixed in &fixed {
             let metadata = ctx.rule_metadata.get(fixed.rule.as_str());
             let displayed = rule_link(Some(fixed.rule.as_str()), metadata, ctx);
-            lines.push_str(&style.dim(&format!("  {displayed}: {}\n", fixed.count)));
-            total += fixed.count;
+            style.write(Ink::Dim, &mut output, |output| {
+                writeln!(output, "  {displayed}: {}", fixed.count)
+                    .expect("writing to a `String` cannot fail");
+            });
         }
-        output.push('\n');
-        output.push_str(
-            &style.underline(&format!("{total} {} fixed", pluralized("problem", total),)),
-        );
-        output.push_str(&lines);
     }
     output.push('\n');
     output
@@ -210,10 +218,11 @@ pub(super) fn string_report_prepared(
     entries: &[LintResult],
     prepared: &[Vec<PreparedWarning<'_>>],
     ctx: &Context<'_>,
+    style: Style,
 ) -> String {
-    let style = ctx.style();
-    let mut output = invalid_options_formatter(entries, &style);
-    output.push_str(&deprecations_formatter(entries, &style));
+    let mut output = String::new();
+    write_invalid_options(entries, &style, &mut output);
+    write_deprecations(entries, &style, &mut output);
 
     let mut result_counts = SeverityCounts::default();
     let mut fixable_counts = SeverityCounts::default();
@@ -234,64 +243,62 @@ pub(super) fn string_report_prepared(
 
     // Trimming removes the broken spacing the two banner formatters leave
     // behind.
-    let trimmed = trim_report(&output);
-    if trimmed.is_empty() {
+    let leading = output.len() - output.trim_start_matches(is_report_whitespace).len();
+    let trailing = output.trim_end_matches(is_report_whitespace).len();
+    if leading >= trailing {
         return String::new();
     }
-    let mut result = format!("\n{trimmed}\n");
+    output.truncate(trailing);
+    if leading > 0 {
+        output.drain(..leading);
+    }
+    output.insert(0, '\n');
+    output.push('\n');
 
     let total = result_counts.error + result_counts.warning;
     if total > 0 {
-        let error = style.red(&format!(
-            "{} {}",
-            result_counts.error,
-            pluralized("error", result_counts.error),
-        ));
-        let warning = style.yellow(&format!(
-            "{} {}",
-            result_counts.warning,
-            pluralized("warning", result_counts.warning),
-        ));
+        output.push('\n');
         let severity = if result_counts.error > 0 {
             Severity::Error
         } else {
             Severity::Warning
         };
-        let symbol = format_symbol(&severity, ctx.terminal.unicode, &style);
-        write!(
-            result,
-            "\n{symbol} {total} {} ({error}, {warning})",
-            pluralized("problem", total),
-        )
-        .expect("writing to a `String` cannot fail");
+        write_symbol(&mut output, &severity, ctx.terminal.unicode, &style);
+        write!(output, " {total} ").expect("writing to a `String` cannot fail");
+        push_pluralized(&mut output, "problem", total);
+        output.push_str(" (");
+        style.write(Ink::Red, &mut output, |output| {
+            write!(output, "{} ", result_counts.error).expect("writing to a `String` cannot fail");
+            push_pluralized(output, "error", result_counts.error);
+        });
+        output.push_str(", ");
+        style.write(Ink::Yellow, &mut output, |output| {
+            write!(output, "{} ", result_counts.warning)
+                .expect("writing to a `String` cannot fail");
+            push_pluralized(output, "warning", result_counts.warning);
+        });
+        output.push(')');
     }
 
     if fixable_counts.error > 0 || fixable_counts.warning > 0 {
-        let mut parts = Vec::new();
+        output.push_str("\n  ");
         if fixable_counts.error > 0 {
-            parts.push(format!(
-                "{} {}",
-                fixable_counts.error,
-                pluralized("error", fixable_counts.error),
-            ));
+            write!(output, "{} ", fixable_counts.error).expect("writing to a `String` cannot fail");
+            push_pluralized(&mut output, "error", fixable_counts.error);
+        }
+        if fixable_counts.error > 0 && fixable_counts.warning > 0 {
+            output.push_str(" and ");
         }
         if fixable_counts.warning > 0 {
-            parts.push(format!(
-                "{} {}",
-                fixable_counts.warning,
-                pluralized("warning", fixable_counts.warning),
-            ));
+            write!(output, "{} ", fixable_counts.warning)
+                .expect("writing to a `String` cannot fail");
+            push_pluralized(&mut output, "warning", fixable_counts.warning);
         }
-        write!(
-            result,
-            "\n  {} potentially fixable with the \"--fix\" option.",
-            parts.join(" and "),
-        )
-        .expect("writing to a `String` cannot fail");
+        output.push_str(" potentially fixable with the \"--fix\" option.");
     }
 
-    result.push_str("\n\n");
-    result
+    output.push_str("\n\n");
+    output
 }
 
 static DEFAULT_SEVERITY: Severity = Severity::Error;
@@ -610,78 +617,66 @@ pub(super) struct Style {
 }
 
 impl Style {
-    fn apply(&self, ink: Ink, text: &str) -> String {
-        paint(ink, text, self.color)
-    }
-
-    fn red(&self, text: &str) -> String {
-        self.apply(Ink::Red, text)
-    }
-
-    fn yellow(&self, text: &str) -> String {
-        self.apply(Ink::Yellow, text)
-    }
-
-    fn dim(&self, text: &str) -> String {
-        self.apply(Ink::Dim, text)
-    }
-
-    fn underline(&self, text: &str) -> String {
-        self.apply(Ink::Underline, text)
+    fn write(&self, ink: Ink, output: &mut String, write: impl FnOnce(&mut String)) {
+        write_styled(output, ink, self.color, write);
     }
 }
 
-fn invalid_options_formatter(entries: &[LintResult], style: &Style) -> String {
+fn push_pluralized(output: &mut String, word: &str, count: usize) {
+    output.push_str(word);
+    output.push_str(plural(count));
+}
+
+fn write_invalid_options(entries: &[LintResult], style: &Style, output: &mut String) {
     let mut seen: Vec<&str> = Vec::new();
-    let mut output = String::from("\n");
+    output.push('\n');
     for entry in entries {
         for warning in &entry.invalid_option_warnings {
             if seen.contains(&warning.text.as_str()) {
                 continue;
             }
             seen.push(warning.text.as_str());
-            output.push_str(&style.red("Invalid Option: "));
+            style.write(Ink::Red, output, |output| {
+                output.push_str("Invalid Option: ")
+            });
             output.push_str(&warning.text);
             output.push('\n');
         }
     }
-    output
 }
 
-fn deprecations_formatter(entries: &[LintResult], style: &Style) -> String {
-    let deprecations: Vec<&Deprecation> = entries
-        .iter()
-        .flat_map(|entry| &entry.deprecations)
-        .collect();
-    if deprecations.is_empty() {
-        return String::new();
+fn write_deprecations(entries: &[LintResult], style: &Style, output: &mut String) {
+    if !entries.iter().any(|entry| !entry.deprecations.is_empty()) {
+        return;
     }
+    output.push('\n');
+    style.write(Ink::Yellow, output, |output| {
+        output.push_str("Deprecation warnings:");
+    });
     let mut seen: Vec<&str> = Vec::new();
-    let mut lines = Vec::new();
-    for deprecation in deprecations {
+    for deprecation in entries.iter().flat_map(|entry| &entry.deprecations) {
         if seen.contains(&deprecation.text.as_str()) {
             continue;
         }
         seen.push(deprecation.text.as_str());
-        let mut line = format!(" {} {}", style.dim("-"), deprecation.text);
+        output.push('\n');
+        output.push(' ');
+        style.write(Ink::Dim, output, |output| output.push('-'));
+        output.push(' ');
+        output.push_str(&deprecation.text);
         // `if (reference)`: an empty string is falsy in JavaScript.
         if let Some(reference) = deprecation
             .reference
             .as_deref()
             .filter(|value| !value.is_empty())
         {
-            line.push_str(&style.dim(&format!(" See: {}", style.underline(reference))));
+            style.write(Ink::Dim, output, |output| {
+                output.push_str(" See: ");
+                style.write(Ink::Underline, output, |output| output.push_str(reference));
+            });
         }
-        lines.push(line);
-    }
-    let mut output = String::from("\n");
-    output.push_str(&style.yellow("Deprecation warnings:"));
-    for line in lines {
-        output.push('\n');
-        output.push_str(&line);
     }
     output.push('\n');
-    output
 }
 
 fn formatter_block(
@@ -898,9 +893,9 @@ fn ink_for(severity: &Severity) -> Option<Ink> {
     }
 }
 
-fn format_symbol(severity: &Severity, unicode: bool, style: &Style) -> String {
+fn write_symbol(output: &mut String, severity: &Severity, unicode: bool, style: &Style) {
     match (severity_symbol(severity, unicode), ink_for(severity)) {
-        (Some(symbol), Some(ink)) => style.apply(ink, symbol),
+        (Some(symbol), Some(ink)) => write_painted(output, ink, symbol, style.color),
         _ => panic!("Unknown severity: \"{severity}\""),
     }
 }
@@ -946,7 +941,11 @@ fn file_link<'a>(source: Option<&'a str>, ctx: &Context<'_>) -> Cow<'a, str> {
 
 pub(super) fn log_from(source: &str, ctx: &Context<'_>, style: &Style) -> String {
     if source.starts_with('<') {
-        return style.underline(source);
+        let mut output = String::new();
+        style.write(Ink::Underline, &mut output, |output| {
+            output.push_str(source)
+        });
+        return output;
     }
     // `(returnValue && returnValue.cwd) || process.cwd()`: an empty `cwd`
     // is falsy and falls back to the process directory.
@@ -988,6 +987,7 @@ fn is_report_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
+#[cfg(test)]
 pub(super) fn trim_report(text: &str) -> &str {
     text.trim_matches(is_report_whitespace)
 }
