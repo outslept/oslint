@@ -138,7 +138,7 @@ pub fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
             let problems: Vec<&Warning> = all_warnings
                 .iter()
                 .copied()
-                .filter(|warning| warning.severity == Some(severity))
+                .filter(|warning| warning.severity.as_ref() == Some(&severity))
                 .collect();
             if problems.is_empty() {
                 continue;
@@ -213,7 +213,7 @@ pub(super) fn string_report_prepared(
             &style,
         ));
         for warning in warnings {
-            let severity = warning.severity.unwrap_or(Severity::Error);
+            let severity = warning.severity.as_ref().unwrap_or(&Severity::Error);
             result_counts.count(severity);
             let fixable = warning
                 .rule
@@ -251,7 +251,7 @@ pub(super) fn string_report_prepared(
         } else {
             Severity::Warning
         };
-        let symbol = format_symbol(severity, ctx.terminal.unicode, &style);
+        let symbol = format_symbol(&severity, ctx.terminal.unicode, &style);
         write!(
             result,
             "\n{symbol} {total} {} ({error}, {warning})",
@@ -301,8 +301,12 @@ pub(super) fn preprocess_warnings(entry: &LintResult) -> Vec<Warning> {
         .map(|warning| {
             let mut warning = warning.clone();
             // `warning.severity || DEFAULT_SEVERITY` also turns `''` into
-            // `"error"`; the enum cannot hold an empty string.
-            if warning.severity.is_none() {
+            // `"error"`.
+            if warning
+                .severity
+                .as_ref()
+                .is_none_or(|severity| severity.as_str().is_empty())
+            {
                 warning.severity = Some(Severity::Error);
             }
             warning
@@ -353,7 +357,10 @@ pub(super) fn compact_report(entries: &[LintResult]) -> String {
                 "{source}: line {}, col {}, {} - {}",
                 optional_number(warning.line),
                 optional_number(warning.column),
-                warning.severity.map_or("undefined", Severity::as_str),
+                warning
+                    .severity
+                    .as_ref()
+                    .map_or("undefined", Severity::as_str),
                 warning.text,
             )
             .expect("writing to a `String` cannot fail");
@@ -368,13 +375,16 @@ pub(super) fn unix_report(entries: &[LintResult]) -> String {
     for entry in entries {
         let source = entry.source.as_deref().unwrap_or("undefined");
         for warning in preprocess_warnings(entry) {
-            counts.count(warning.severity.unwrap_or(Severity::Error));
+            counts.count(warning.severity.as_ref().unwrap_or(&Severity::Error));
             lines.push(format!(
                 "{source}:{}:{}: {} [{}]",
                 optional_number(warning.line),
                 optional_number(warning.column),
                 warning.text,
-                warning.severity.map_or("undefined", Severity::as_str),
+                warning
+                    .severity
+                    .as_ref()
+                    .map_or("undefined", Severity::as_str),
             ));
         }
     }
@@ -421,7 +431,10 @@ pub(super) fn tap_report(entries: &[LintResult]) -> String {
                 ));
                 lines.push(format!(
                     "      severity: {}",
-                    warning.severity.map_or("undefined", Severity::as_str),
+                    warning
+                        .severity
+                        .as_ref()
+                        .map_or("undefined", Severity::as_str),
                 ));
                 lines.push(format!("      line: {}", optional_number(warning.line)));
                 lines.push(format!("      column: {}", optional_number(warning.column)));
@@ -537,16 +550,17 @@ impl SeverityCounts {
     ///
     /// # Panics
     ///
-    /// Panics for [`Severity::Info`] and [`Severity::Success`]. Stylelint never
-    /// produces them: its severities are `error` and `warning`, and a missing
-    /// severity defaults to `error`. This is a guard against undercounting; the
-    /// two extra variants exist because the formatter symbols and colors know how
-    /// to render them.
-    fn count(&mut self, severity: Severity) {
+    /// Panics for [`Severity::Info`], [`Severity::Success`] and
+    /// [`Severity::Unknown`]. Stylelint never produces the first two from a rule:
+    /// its severities are `error` and `warning`, and a missing severity defaults to
+    /// `error`. The two extra known variants exist because the formatter symbols
+    /// and colors know how to render them; an unknown value is preserved for JSON
+    /// and panics here just as Stylelint throws `Unknown severity`.
+    fn count(&mut self, severity: &Severity) {
         match severity {
             Severity::Error => self.error += 1,
             Severity::Warning => self.warning += 1,
-            severity @ (Severity::Info | Severity::Success) => {
+            Severity::Info | Severity::Success | Severity::Unknown(_) => {
                 panic!("Unknown severity: \"{severity}\"")
             }
         }
@@ -678,11 +692,11 @@ fn create_row(warning: &Warning, unicode: bool) -> Row {
         .column
         .filter(|value| *value != 0)
         .map_or_else(String::new, |value| value.to_string());
-    let (symbol, ink) = match warning.severity {
-        Some(severity) => (
-            severity_symbol(severity, unicode).to_owned(),
-            Some(ink_for(severity)),
-        ),
+    let (symbol, ink) = match warning.severity.as_ref() {
+        Some(severity) => match (severity_symbol(severity, unicode), ink_for(severity)) {
+            (Some(symbol), Some(ink)) => (symbol.to_owned(), Some(ink)),
+            _ => (severity.as_str().to_owned(), None),
+        },
         None => (String::new(), None),
     };
     Row {
@@ -858,30 +872,35 @@ pub(super) fn format_message_text(warning: &Warning) -> String {
     text
 }
 
-const fn severity_symbol(severity: Severity, unicode: bool) -> &'static str {
+fn severity_symbol(severity: &Severity, unicode: bool) -> Option<&'static str> {
     match (severity, unicode) {
-        (Severity::Error, true) => "✖",
-        (Severity::Error, false) => "×",
-        (Severity::Warning, true) => "⚠",
-        (Severity::Warning, false) => "‼",
-        (Severity::Info, true) => "ℹ",
-        (Severity::Info, false) => "i",
-        (Severity::Success, true) => "✔",
-        (Severity::Success, false) => "√",
+        (Severity::Error, true) => Some("✖"),
+        (Severity::Error, false) => Some("×"),
+        (Severity::Warning, true) => Some("⚠"),
+        (Severity::Warning, false) => Some("‼"),
+        (Severity::Info, true) => Some("ℹ"),
+        (Severity::Info, false) => Some("i"),
+        (Severity::Success, true) => Some("✔"),
+        (Severity::Success, false) => Some("√"),
+        (Severity::Unknown(_), _) => None,
     }
 }
 
-const fn ink_for(severity: Severity) -> Ink {
+fn ink_for(severity: &Severity) -> Option<Ink> {
     match severity {
-        Severity::Error => Ink::Red,
-        Severity::Warning => Ink::Yellow,
-        Severity::Info => Ink::Blue,
-        Severity::Success => Ink::Green,
+        Severity::Error => Some(Ink::Red),
+        Severity::Warning => Some(Ink::Yellow),
+        Severity::Info => Some(Ink::Blue),
+        Severity::Success => Some(Ink::Green),
+        Severity::Unknown(_) => None,
     }
 }
 
-fn format_symbol(severity: Severity, unicode: bool, style: &Style) -> String {
-    style.apply(ink_for(severity), severity_symbol(severity, unicode))
+fn format_symbol(severity: &Severity, unicode: bool, style: &Style) -> String {
+    match (severity_symbol(severity, unicode), ink_for(severity)) {
+        (Some(symbol), Some(ink)) => style.apply(ink, symbol),
+        _ => panic!("Unknown severity: \"{severity}\""),
+    }
 }
 
 fn rule_counts<'a>(problems: &[&'a Warning]) -> Vec<(Option<&'a str>, usize)> {

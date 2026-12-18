@@ -1,48 +1,68 @@
 //! The canonical owned result model shared by every reporting frontend.
 
-use std::{collections::HashMap, fmt, path::Path};
+use std::{collections::HashMap, fmt, path::Path, str::FromStr};
 
 use oxstyle::{Linted, RunFile, RunRule, custom_url};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::format::{ColorChoice, Context, Terminal, render};
 
-/// A warning severity, matching Stylelint's `Severity` union.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+/// A warning severity, matching Stylelint's `Severity` union plus unknown values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Severity {
+    #[default]
     Error,
     Warning,
     Info,
     Success,
+    /// A severity outside the known set, preserved as Stylelint receives it.
+    Unknown(String),
 }
 
 impl Severity {
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Error => "error",
             Self::Warning => "warning",
             Self::Info => "info",
             Self::Success => "success",
+            Self::Unknown(name) => name,
         }
     }
 
     #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
+    pub fn from_name(name: &str) -> Self {
         match name {
-            "error" => Some(Self::Error),
-            "warning" => Some(Self::Warning),
-            "info" => Some(Self::Info),
-            "success" => Some(Self::Success),
-            _ => None,
+            "error" => Self::Error,
+            "warning" => Self::Warning,
+            "info" => Self::Info,
+            "success" => Self::Success,
+            _ => Self::Unknown(name.to_owned()),
         }
+    }
+}
+
+impl FromStr for Severity {
+    type Err = std::convert::Infallible;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Self::from_name(value))
     }
 }
 
 impl fmt::Display for Severity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for Severity {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -331,7 +351,7 @@ fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec
                 end_column: Some(warning.end_column),
                 fix,
                 rule: Some(warning.rule.to_owned()),
-                severity: Severity::from_name(warning.severity),
+                severity: Some(Severity::from_name(warning.severity)),
                 text: warning.text,
                 url,
             }
@@ -436,4 +456,21 @@ mod tests {
         assert_eq!(ignored.results[0].source.as_deref(), Some("ignored.css"));
         assert!(ignored.results[0].warnings.is_empty());
     }
+    #[test]
+    fn severity_preserves_unknown_values_and_parses_from_str() {
+        let fatal = Severity::from_name("fatal");
+        assert_eq!(fatal, Severity::Unknown("fatal".to_owned()));
+        assert_eq!(fatal.as_str(), "fatal");
+        assert_eq!("fatal".parse::<Severity>().expect("infallible"), fatal);
+        assert_eq!(
+            serde_json::to_string(&fatal).expect("serialisable"),
+            "\"fatal\""
+        );
+        assert_eq!(Severity::from_name("error"), Severity::Error);
+        assert_eq!(
+            serde_json::to_string(&Severity::Warning).expect("serialisable"),
+            "\"warning\""
+        );
+    }
+
 }

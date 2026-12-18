@@ -1079,9 +1079,9 @@ mod tests {
                         end_line: Some(number(warning, "endLine")),
                         end_column: Some(number(warning, "endColumn")),
                         rule: Some(warning["rule"].as_str().expect("rule").to_owned()),
-                        severity: Severity::from_name(
+                        severity: Some(Severity::from_name(
                             warning["severity"].as_str().expect("severity"),
-                        ),
+                        )),
                         text: warning["text"].as_str().expect("text").to_owned(),
                         fix: None,
                         url: warning["url"].as_str().map(str::to_owned),
@@ -1216,4 +1216,22 @@ mod tests {
                 .join("\n"),
         );
     }
+    #[test]
+    fn unknown_severity_is_preserved_in_json_like_stylelint() {
+        let entry = entry(
+            "a.css",
+            vec![warning(
+                Some(1),
+                Some(1),
+                "r",
+                Severity::Unknown("fatal".to_owned()),
+                "Unexpected foo",
+            )],
+        );
+        assert!(
+            json_report(&[entry]).contains(r#""severity":"fatal""#),
+            "unknown severities must survive JSON serialization"
+        );
+    }
+
 }

@@ -581,7 +581,7 @@ pub fn format_lint_report(
                             severity: warning
                                 .get("severity")
                                 .and_then(Value::as_str)
-                                .and_then(Severity::from_name),
+                                .map(Severity::from_name),
                             text: warning
                                 .get("text")
                                 .and_then(Value::as_str)
