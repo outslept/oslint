@@ -1065,8 +1065,11 @@ mod tests {
             metadata: HashMap<String, RuleMetadata>,
         }
 
-        fn number(value: &Value, key: &str) -> usize {
-            usize::try_from(value[key].as_u64().expect("a number")).expect("fits usize")
+        fn optional_number(value: &Value, key: &str) -> Option<usize> {
+            value
+                .get(key)
+                .and_then(Value::as_u64)
+                .and_then(|number| usize::try_from(number).ok())
         }
 
         fn clip(text: &str) -> String {
@@ -1094,17 +1097,37 @@ mod tests {
                     .expect("warnings")
                     .iter()
                     .map(|warning| Warning {
-                        line: Some(number(warning, "line")),
-                        column: Some(number(warning, "column")),
-                        end_line: Some(number(warning, "endLine")),
-                        end_column: Some(number(warning, "endColumn")),
-                        rule: Some(warning["rule"].as_str().expect("rule").to_owned()),
-                        severity: Some(Severity::from_name(
-                            warning["severity"].as_str().expect("severity"),
-                        )),
-                        text: warning["text"].as_str().expect("text").to_owned(),
-                        fix: None,
-                        url: warning["url"].as_str().map(str::to_owned),
+                        line: optional_number(warning, "line"),
+                        column: optional_number(warning, "column"),
+                        end_line: optional_number(warning, "endLine"),
+                        end_column: optional_number(warning, "endColumn"),
+                        fix: warning.get("fix").and_then(|fix| {
+                            let range = fix.get("range")?.as_array()?;
+                            Some(WarningFix {
+                                range: [
+                                    u32::try_from(range.first()?.as_u64()?).ok()?,
+                                    u32::try_from(range.get(1)?.as_u64()?).ok()?,
+                                ],
+                                text: fix.get("text")?.as_str()?.to_owned(),
+                            })
+                        }),
+                        rule: warning
+                            .get("rule")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        severity: warning
+                            .get("severity")
+                            .and_then(Value::as_str)
+                            .map(Severity::from_name),
+                        text: warning
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        url: warning
+                            .get("url")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                     })
                     .collect();
                 let deprecations = result["deprecations"]
@@ -1114,6 +1137,20 @@ mod tests {
                     .map(|deprecation| Deprecation {
                         text: deprecation["text"].as_str().expect("text").to_owned(),
                         reference: deprecation["reference"].as_str().map(str::to_owned),
+                    })
+                    .collect();
+                let parse_errors = result["parseErrors"]
+                    .as_array()
+                    .expect("parseErrors")
+                    .iter()
+                    .map(|error| ParseError {
+                        line: optional_number(error, "line"),
+                        column: optional_number(error, "column"),
+                        stylelint_type: error["stylelintType"]
+                            .as_str()
+                            .expect("stylelintType")
+                            .to_owned(),
+                        text: error["text"].as_str().expect("text").to_owned(),
                     })
                     .collect();
                 let invalid_option_warnings = result["invalidOptionWarnings"]
@@ -1128,6 +1165,7 @@ mod tests {
                     source: result["source"].as_str().map(str::to_owned),
                     errored: result["errored"].as_bool().expect("errored"),
                     warnings,
+                    parse_errors,
                     deprecations,
                     invalid_option_warnings,
                     ignored: result["ignored"].as_bool().unwrap_or(false),
@@ -1199,18 +1237,59 @@ mod tests {
                 rule_metadata: &data.metadata,
             };
             let formatter = Formatter::from_name(name).expect("known formatter");
-            let actual = render(formatter, &data.entries, &ctx);
-            let expected = output["expected"]
-                .as_str()
-                .expect("the real formatter threw for this input");
-            if actual != expected {
-                *tally.entry(name).or_default() += 1;
-                mismatches.push(format!(
-                    "{case} / {name} / {platform} {}\n  expected {}\n  actual   {}",
+            let actual = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                render(formatter, &data.entries, &ctx)
+            }));
+            let expected = output.get("expected").and_then(Value::as_str);
+            let thrown = output.get("thrown").and_then(Value::as_str);
+            let mismatch = match (expected, thrown, actual) {
+                (Some(expected), None, Ok(actual)) => (actual != expected).then(|| {
+                    format!(
+                        "{case} / {name} / {platform} {}\n  expected {}\n  actual   {}",
+                        variant["env"],
+                        clip(expected),
+                        clip(&actual),
+                    )
+                }),
+                (None, Some(thrown), Err(payload)) => {
+                    let message = payload
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| payload.downcast_ref::<&str>().copied())
+                        .unwrap_or_default();
+                    (message != thrown).then(|| {
+                        format!(
+                            "{case} / {name} / {platform} {}\n  expected throw {}\n  actual throw   {}",
+                            variant["env"],
+                            clip(thrown),
+                            clip(message),
+                        )
+                    })
+                }
+                (Some(expected), None, Err(payload)) => {
+                    let message = payload
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| payload.downcast_ref::<&str>().copied())
+                        .unwrap_or_default();
+                    Some(format!(
+                        "{case} / {name} / {platform} {} panicked unexpectedly (expected {expected}): {message}",
+                        variant["env"],
+                    ))
+                }
+                (None, Some(thrown), Ok(actual)) => Some(format!(
+                    "{case} / {name} / {platform} {} did not panic (Stylelint threw {thrown}): {}",
                     variant["env"],
-                    clip(expected),
                     clip(&actual),
-                ));
+                )),
+                _ => Some(format!(
+                    "{case} / {name} / {platform} {} has no expected output or thrown error",
+                    variant["env"],
+                )),
+            };
+            if let Some(mismatch) = mismatch {
+                *tally.entry(name).or_default() += 1;
+                mismatches.push(mismatch);
             }
         }
         assert!(

@@ -388,6 +388,226 @@
    }
   },
   {
+   "name": "missing-source",
+   "results": [
+    {
+     "deprecations": [],
+     "invalidOptionWarnings": [],
+     "parseErrors": [],
+     "errored": true,
+     "warnings": [
+      {
+       "line": 1,
+       "column": 1,
+       "endLine": 1,
+       "endColumn": 2,
+       "rule": "block-no-empty",
+       "severity": "error",
+       "text": "Unexpected empty block (block-no-empty)"
+      }
+     ]
+    }
+   ],
+   "ruleMetadata": {
+    "block-no-empty": {
+     "url": "https://stylelint.io/user-guide/rules/block-no-empty/"
+    }
+   }
+  },
+  {
+   "name": "parse-errors",
+   "results": [
+    {
+     "source": "/work/a.css",
+     "deprecations": [],
+     "invalidOptionWarnings": [],
+     "parseErrors": [
+      {
+       "stylelintType": "CssSyntaxError",
+       "text": "Unknown word"
+      }
+     ],
+     "errored": true,
+     "warnings": []
+    }
+   ],
+   "ruleMetadata": {}
+  },
+  {
+   "name": "minimal-warning",
+   "results": [
+    {
+     "source": "/work/a.css",
+     "deprecations": [],
+     "invalidOptionWarnings": [],
+     "parseErrors": [],
+     "errored": true,
+     "warnings": [
+      {
+       "text": "Anonymous warning"
+      }
+     ]
+    }
+   ],
+   "ruleMetadata": {}
+  },
+  {
+   "name": "duplicate-diagnostics",
+   "results": [
+    {
+     "source": "/work/a.css",
+     "deprecations": [
+      {
+       "text": "Deprecated x",
+       "reference": ""
+      }
+     ],
+     "invalidOptionWarnings": [
+      {
+       "text": "Invalid option x"
+      }
+     ],
+     "parseErrors": [],
+     "errored": true,
+     "warnings": [
+      {
+       "line": 1,
+       "column": 1,
+       "endLine": 1,
+       "endColumn": 2,
+       "rule": "block-no-empty",
+       "severity": "error",
+       "text": "Unexpected empty block (block-no-empty)"
+      }
+     ]
+    },
+    {
+     "source": "/work/b.css",
+     "deprecations": [
+      {
+       "text": "Deprecated x",
+       "reference": "https://stylelint.io/x"
+      }
+     ],
+     "invalidOptionWarnings": [
+      {
+       "text": "Invalid option x"
+      }
+     ],
+     "parseErrors": [],
+     "errored": true,
+     "warnings": [
+      {
+       "line": 1,
+       "column": 1,
+       "endLine": 1,
+       "endColumn": 2,
+       "rule": "block-no-empty",
+       "severity": "error",
+       "text": "Unexpected empty block (block-no-empty)"
+      }
+     ]
+    }
+   ],
+   "ruleMetadata": {
+    "block-no-empty": {
+     "url": "https://stylelint.io/user-guide/rules/block-no-empty/"
+    }
+   }
+  },
+  {
+   "name": "warning-with-fix",
+   "results": [
+    {
+     "source": "/work/a.css",
+     "deprecations": [],
+     "invalidOptionWarnings": [],
+     "parseErrors": [],
+     "errored": true,
+     "warnings": [
+      {
+       "line": 1,
+       "column": 1,
+       "endLine": 1,
+       "endColumn": 8,
+       "fix": {
+        "range": [
+         0,
+         7
+        ],
+        "text": "#fff"
+       },
+       "rule": "color-hex-length",
+       "severity": "error",
+       "text": "Expected \"#ffffff\" to be \"#fff\" (color-hex-length)"
+      }
+     ]
+    }
+   ],
+   "ruleMetadata": {
+    "color-hex-length": {
+     "url": "https://stylelint.io/user-guide/rules/color-hex-length/"
+    }
+   }
+  },
+  {
+   "name": "ignored-with-warning",
+   "results": [
+    {
+     "source": "/work/ignored.css",
+     "deprecations": [],
+     "invalidOptionWarnings": [],
+     "parseErrors": [],
+     "errored": true,
+     "warnings": [
+      {
+       "line": 1,
+       "column": 1,
+       "endLine": 1,
+       "endColumn": 2,
+       "rule": "block-no-empty",
+       "severity": "error",
+       "text": "Unexpected empty block (block-no-empty)"
+      }
+     ],
+     "ignored": true
+    }
+   ],
+   "ruleMetadata": {
+    "block-no-empty": {
+     "url": "https://stylelint.io/user-guide/rules/block-no-empty/"
+    }
+   }
+  },
+  {
+   "name": "fatal-severity",
+   "results": [
+    {
+     "source": "/work/a.css",
+     "deprecations": [],
+     "invalidOptionWarnings": [],
+     "parseErrors": [],
+     "errored": false,
+     "warnings": [
+      {
+       "line": 1,
+       "column": 1,
+       "endLine": 1,
+       "endColumn": 2,
+       "rule": "block-no-empty",
+       "severity": "fatal",
+       "text": "Unexpected fatal severity (block-no-empty)"
+      }
+     ]
+    }
+   ],
+   "ruleMetadata": {
+    "block-no-empty": {
+     "url": "https://stylelint.io/user-guide/rules/block-no-empty/"
+    }
+   }
+  },
+  {
    "name": "deprecations-and-invalid-options",
    "results": [
     {
@@ -1011,6 +1231,387 @@
    "case": "fixable-and-deprecated-metadata",
    "formatter": "verbose",
    "expected": "\na.css\n  1:1  ×  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ‼  Unexpected legacy thing          legacy-rule\n\n× 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1 (maybe fixable, deprecated)\n\n1 warning found\n  legacy-rule: 1 (maybe fixable)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "compact",
+   "expected": "undefined: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "json",
+   "expected": "[{\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "string",
+   "expected": "\n1:1  ×  Unexpected empty block  block-no-empty\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - undefined\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "unix",
+   "expected": "undefined:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "verbose",
+   "expected": "\n1:1  ×  Unexpected empty block  block-no-empty\n\n× 1 problem (1 error, 0 warnings)\n\n1 source checked\n  undefined\n\n1 error found\n  block-no-empty: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Unknown word (CssSyntaxError)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[{\"stylelintType\":\"CssSyntaxError\",\"text\":\"Unknown word\"}],\"errored\":true,\"warnings\":[]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "string",
+   "expected": "\na.css\n       ×  Unknown word  CssSyntaxError\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  CssSyntaxError:\n    - message: \"Unknown word (CssSyntaxError)\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Unknown word (CssSyntaxError) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "verbose",
+   "expected": "\na.css\n       ×  Unknown word  CssSyntaxError\n\n× 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  CssSyntaxError: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Anonymous warning\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"text\":\"Anonymous warning\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "string",
+   "expected": "\na.css\n       ×  Anonymous warning\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  unknown:\n    - message: \"Anonymous warning\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Anonymous warning [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "verbose",
+   "expected": "\na.css\n       ×  Anonymous warning\n\n× 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  undefined: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n/work/b.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]},{\"source\":\"/work/b.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"https://stylelint.io/x\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "string",
+   "expected": "\nInvalid Option: Invalid option x\n\nDeprecation warnings:\n - Deprecated x\n\na.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\nb.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\n× 2 problems (2 errors, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..2\nnot ok 1 - /work/a.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\nnot ok 2 - /work/b.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Unexpected empty block (block-no-empty) [error]\n/work/b.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n2 problems (2 errors, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "verbose",
+   "expected": "\nInvalid Option: Invalid option x\n\nDeprecation warnings:\n - Deprecated x\n\na.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\nb.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\n× 2 problems (2 errors, 0 warnings)\n\n2 sources checked\n  /work/a.css\n  /work/b.css\n\n2 errors found\n  block-no-empty: 2\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#ffffff\" to be \"#fff\" (color-hex-length)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":8,\"fix\":{\"range\":[0,7],\"text\":\"#fff\"},\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "string",
+   "expected": "\na.css\n  1:1  ×  Expected \"#ffffff\" to be \"#fff\"  color-hex-length\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 8\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#ffffff\" to be \"#fff\" (color-hex-length) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "verbose",
+   "expected": "\na.css\n  1:1  ×  Expected \"#ffffff\" to be \"#fff\"  color-hex-length\n\n× 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "compact",
+   "expected": "/work/ignored.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/ignored.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}],\"ignored\":true}]",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "string",
+   "expected": "\nignored.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/ignored.css # SKIP ignored\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "unix",
+   "expected": "/work/ignored.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "verbose",
+   "expected": "\nignored.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\n× 1 problem (1 error, 0 warnings)\n\n0 of 1 source checked\n  /work/ignored.css (ignored)\n\n1 error found\n  block-no-empty: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, fatal - Unexpected fatal severity (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":false,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"fatal\",\"text\":\"Unexpected fatal severity (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "string",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nok 1 - /work/a.css\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "unix",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "verbose",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
    "variant": {
     "platform": "win32",
     "env": {}
@@ -1765,6 +2366,471 @@
    "case": "fixable-and-deprecated-metadata",
    "formatter": "verbose",
    "expected": "\na.css\n  1:1  ✖  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ⚠  Unexpected legacy thing          legacy-rule\n\n✖ 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1 (maybe fixable, deprecated)\n\n1 warning found\n  legacy-rule: 1 (maybe fixable)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "compact",
+   "expected": "undefined: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "json",
+   "expected": "[{\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "string",
+   "expected": "\n1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - undefined\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "unix",
+   "expected": "undefined:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "verbose",
+   "expected": "\n1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 1 problem (1 error, 0 warnings)\n\n1 source checked\n  undefined\n\n1 error found\n  block-no-empty: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Unknown word (CssSyntaxError)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[{\"stylelintType\":\"CssSyntaxError\",\"text\":\"Unknown word\"}],\"errored\":true,\"warnings\":[]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "string",
+   "expected": "\na.css\n       ✖  Unknown word  CssSyntaxError\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  CssSyntaxError:\n    - message: \"Unknown word (CssSyntaxError)\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Unknown word (CssSyntaxError) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "verbose",
+   "expected": "\na.css\n       ✖  Unknown word  CssSyntaxError\n\n✖ 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  CssSyntaxError: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Anonymous warning\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"text\":\"Anonymous warning\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "string",
+   "expected": "\na.css\n       ✖  Anonymous warning\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  unknown:\n    - message: \"Anonymous warning\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Anonymous warning [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "verbose",
+   "expected": "\na.css\n       ✖  Anonymous warning\n\n✖ 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  undefined: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n/work/b.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]},{\"source\":\"/work/b.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"https://stylelint.io/x\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "string",
+   "expected": "\nInvalid Option: Invalid option x\n\nDeprecation warnings:\n - Deprecated x\n\na.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\nb.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 2 problems (2 errors, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..2\nnot ok 1 - /work/a.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\nnot ok 2 - /work/b.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Unexpected empty block (block-no-empty) [error]\n/work/b.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n2 problems (2 errors, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "verbose",
+   "expected": "\nInvalid Option: Invalid option x\n\nDeprecation warnings:\n - Deprecated x\n\na.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\nb.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 2 problems (2 errors, 0 warnings)\n\n2 sources checked\n  /work/a.css\n  /work/b.css\n\n2 errors found\n  block-no-empty: 2\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#ffffff\" to be \"#fff\" (color-hex-length)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":8,\"fix\":{\"range\":[0,7],\"text\":\"#fff\"},\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "string",
+   "expected": "\na.css\n  1:1  ✖  Expected \"#ffffff\" to be \"#fff\"  color-hex-length\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 8\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#ffffff\" to be \"#fff\" (color-hex-length) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "verbose",
+   "expected": "\na.css\n  1:1  ✖  Expected \"#ffffff\" to be \"#fff\"  color-hex-length\n\n✖ 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "compact",
+   "expected": "/work/ignored.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/ignored.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}],\"ignored\":true}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "string",
+   "expected": "\nignored.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/ignored.css # SKIP ignored\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "unix",
+   "expected": "/work/ignored.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "verbose",
+   "expected": "\nignored.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 1 problem (1 error, 0 warnings)\n\n0 of 1 source checked\n  /work/ignored.css (ignored)\n\n1 error found\n  block-no-empty: 1\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, fatal - Unexpected fatal severity (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":false,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"fatal\",\"text\":\"Unexpected fatal severity (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "string",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nok 1 - /work/a.css\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "unix",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "verbose",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
    "variant": {
     "platform": "win32",
     "env": {
@@ -2610,6 +3676,513 @@
    "case": "fixable-and-deprecated-metadata",
    "formatter": "verbose",
    "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#FFFFFF\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n  \u001b[2m2:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected legacy thing          \u001b[2mlegacy-rule\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m1 error\u001b[39m, \u001b[33m1 warning\u001b[39m)\n  1 error potentially fixable with the \"--fix\" option.\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  color-hex-length: 1 (maybe fixable, deprecated)\n\u001b[22m\n\u001b[4m1 warning found\n\u001b[24m\u001b[2m  legacy-rule: 1 (maybe fixable)\n\u001b[22m\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "compact",
+   "expected": "undefined: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "json",
+   "expected": "[{\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "string",
+   "expected": "\n\u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - undefined\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "unix",
+   "expected": "undefined:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "verbose",
+   "expected": "\n\u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  undefined\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  block-no-empty: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Unknown word (CssSyntaxError)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[{\"stylelintType\":\"CssSyntaxError\",\"text\":\"Unknown word\"}],\"errored\":true,\"warnings\":[]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "string",
+   "expected": "\na.css\n  \u001b[2m   \u001b[22m  \u001b[31m✖\u001b[39m  Unknown word  \u001b[2mCssSyntaxError\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  CssSyntaxError:\n    - message: \"Unknown word (CssSyntaxError)\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Unknown word (CssSyntaxError) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "verbose",
+   "expected": "\na.css\n  \u001b[2m   \u001b[22m  \u001b[31m✖\u001b[39m  Unknown word  \u001b[2mCssSyntaxError\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  CssSyntaxError: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Anonymous warning\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"text\":\"Anonymous warning\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "string",
+   "expected": "\na.css\n  \u001b[2m   \u001b[22m  \u001b[31m✖\u001b[39m  Anonymous warning\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  unknown:\n    - message: \"Anonymous warning\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Anonymous warning [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "verbose",
+   "expected": "\na.css\n  \u001b[2m   \u001b[22m  \u001b[31m✖\u001b[39m  Anonymous warning\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  undefined: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n/work/b.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]},{\"source\":\"/work/b.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"https://stylelint.io/x\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "string",
+   "expected": "\n\u001b[31mInvalid Option: \u001b[39mInvalid option x\n\n\u001b[33mDeprecation warnings:\u001b[39m\n \u001b[2m-\u001b[22m Deprecated x\n\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\nb.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m2 errors\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..2\nnot ok 1 - /work/a.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\nnot ok 2 - /work/b.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Unexpected empty block (block-no-empty) [error]\n/work/b.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n2 problems (2 errors, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "verbose",
+   "expected": "\n\u001b[31mInvalid Option: \u001b[39mInvalid option x\n\n\u001b[33mDeprecation warnings:\u001b[39m\n \u001b[2m-\u001b[22m Deprecated x\n\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\nb.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m2 errors\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m2 sources checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\u001b[31m  /work/b.css\n\u001b[39m\n\u001b[4m2 errors found\n\u001b[24m\u001b[2m  block-no-empty: 2\n\u001b[22m\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#ffffff\" to be \"#fff\" (color-hex-length)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":8,\"fix\":{\"range\":[0,7],\"text\":\"#fff\"},\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "string",
+   "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#ffffff\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 8\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#ffffff\" to be \"#fff\" (color-hex-length) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "verbose",
+   "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#ffffff\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  color-hex-length: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "compact",
+   "expected": "/work/ignored.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/ignored.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}],\"ignored\":true}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "string",
+   "expected": "\nignored.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/ignored.css # SKIP ignored\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "unix",
+   "expected": "/work/ignored.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "verbose",
+   "expected": "\nignored.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m0 of 1 source checked\n\u001b[24m\u001b[31m  /work/ignored.css (ignored)\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  block-no-empty: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, fatal - Unexpected fatal severity (block-no-empty)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":false,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"fatal\",\"text\":\"Unexpected fatal severity (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "string",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nok 1 - /work/a.css\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "unix",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "verbose",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
    "variant": {
     "platform": "win32",
     "env": {
@@ -3321,6 +4894,387 @@
    }
   },
   {
+   "case": "missing-source",
+   "formatter": "compact",
+   "expected": "undefined: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "json",
+   "expected": "[{\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "string",
+   "expected": "\n1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - undefined\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "unix",
+   "expected": "undefined:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "verbose",
+   "expected": "\n1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 1 problem (1 error, 0 warnings)\n\n1 source checked\n  undefined\n\n1 error found\n  block-no-empty: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Unknown word (CssSyntaxError)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[{\"stylelintType\":\"CssSyntaxError\",\"text\":\"Unknown word\"}],\"errored\":true,\"warnings\":[]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "string",
+   "expected": "\na.css\n       ✖  Unknown word  CssSyntaxError\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  CssSyntaxError:\n    - message: \"Unknown word (CssSyntaxError)\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Unknown word (CssSyntaxError) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "verbose",
+   "expected": "\na.css\n       ✖  Unknown word  CssSyntaxError\n\n✖ 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  CssSyntaxError: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Anonymous warning\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"text\":\"Anonymous warning\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "string",
+   "expected": "\na.css\n       ✖  Anonymous warning\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  unknown:\n    - message: \"Anonymous warning\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Anonymous warning [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "verbose",
+   "expected": "\na.css\n       ✖  Anonymous warning\n\n✖ 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  undefined: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n/work/b.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]},{\"source\":\"/work/b.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"https://stylelint.io/x\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "string",
+   "expected": "\nInvalid Option: Invalid option x\n\nDeprecation warnings:\n - Deprecated x\n\na.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\nb.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 2 problems (2 errors, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..2\nnot ok 1 - /work/a.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\nnot ok 2 - /work/b.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Unexpected empty block (block-no-empty) [error]\n/work/b.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n2 problems (2 errors, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "verbose",
+   "expected": "\nInvalid Option: Invalid option x\n\nDeprecation warnings:\n - Deprecated x\n\na.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\nb.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 2 problems (2 errors, 0 warnings)\n\n2 sources checked\n  /work/a.css\n  /work/b.css\n\n2 errors found\n  block-no-empty: 2\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#ffffff\" to be \"#fff\" (color-hex-length)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":8,\"fix\":{\"range\":[0,7],\"text\":\"#fff\"},\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "string",
+   "expected": "\na.css\n  1:1  ✖  Expected \"#ffffff\" to be \"#fff\"  color-hex-length\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 8\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#ffffff\" to be \"#fff\" (color-hex-length) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "verbose",
+   "expected": "\na.css\n  1:1  ✖  Expected \"#ffffff\" to be \"#fff\"  color-hex-length\n\n✖ 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "compact",
+   "expected": "/work/ignored.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/ignored.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}],\"ignored\":true}]",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "string",
+   "expected": "\nignored.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/ignored.css # SKIP ignored\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "unix",
+   "expected": "/work/ignored.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "verbose",
+   "expected": "\nignored.css\n  1:1  ✖  Unexpected empty block  block-no-empty\n\n✖ 1 problem (1 error, 0 warnings)\n\n0 of 1 source checked\n  /work/ignored.css (ignored)\n\n1 error found\n  block-no-empty: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, fatal - Unexpected fatal severity (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":false,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"fatal\",\"text\":\"Unexpected fatal severity (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "string",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nok 1 - /work/a.css\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "unix",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "verbose",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
    "case": "deprecations-and-invalid-options",
    "formatter": "compact",
    "expected": "/work/a.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
@@ -4069,6 +6023,471 @@
    "case": "fixable-and-deprecated-metadata",
    "formatter": "verbose",
    "expected": "\na.css\n  1:1  ×  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ‼  Unexpected legacy thing          legacy-rule\n\n× 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1 (maybe fixable, deprecated)\n\n1 warning found\n  legacy-rule: 1 (maybe fixable)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "compact",
+   "expected": "undefined: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "json",
+   "expected": "[{\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "string",
+   "expected": "\n1:1  ×  Unexpected empty block  block-no-empty\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - undefined\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "unix",
+   "expected": "undefined:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "verbose",
+   "expected": "\n1:1  ×  Unexpected empty block  block-no-empty\n\n× 1 problem (1 error, 0 warnings)\n\n1 source checked\n  undefined\n\n1 error found\n  block-no-empty: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Unknown word (CssSyntaxError)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[{\"stylelintType\":\"CssSyntaxError\",\"text\":\"Unknown word\"}],\"errored\":true,\"warnings\":[]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "string",
+   "expected": "\na.css\n       ×  Unknown word  CssSyntaxError\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  CssSyntaxError:\n    - message: \"Unknown word (CssSyntaxError)\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Unknown word (CssSyntaxError) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "verbose",
+   "expected": "\na.css\n       ×  Unknown word  CssSyntaxError\n\n× 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  CssSyntaxError: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Anonymous warning\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"text\":\"Anonymous warning\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "string",
+   "expected": "\na.css\n       ×  Anonymous warning\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  unknown:\n    - message: \"Anonymous warning\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Anonymous warning [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "verbose",
+   "expected": "\na.css\n       ×  Anonymous warning\n\n× 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  undefined: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n/work/b.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]},{\"source\":\"/work/b.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"https://stylelint.io/x\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "string",
+   "expected": "\nInvalid Option: Invalid option x\n\nDeprecation warnings:\n - Deprecated x\n\na.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\nb.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\n× 2 problems (2 errors, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..2\nnot ok 1 - /work/a.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\nnot ok 2 - /work/b.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Unexpected empty block (block-no-empty) [error]\n/work/b.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n2 problems (2 errors, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "verbose",
+   "expected": "\nInvalid Option: Invalid option x\n\nDeprecation warnings:\n - Deprecated x\n\na.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\nb.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\n× 2 problems (2 errors, 0 warnings)\n\n2 sources checked\n  /work/a.css\n  /work/b.css\n\n2 errors found\n  block-no-empty: 2\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#ffffff\" to be \"#fff\" (color-hex-length)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":8,\"fix\":{\"range\":[0,7],\"text\":\"#fff\"},\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "string",
+   "expected": "\na.css\n  1:1  ×  Expected \"#ffffff\" to be \"#fff\"  color-hex-length\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 8\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#ffffff\" to be \"#fff\" (color-hex-length) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "verbose",
+   "expected": "\na.css\n  1:1  ×  Expected \"#ffffff\" to be \"#fff\"  color-hex-length\n\n× 1 problem (1 error, 0 warnings)\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "compact",
+   "expected": "/work/ignored.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/ignored.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}],\"ignored\":true}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "string",
+   "expected": "\nignored.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\n× 1 problem (1 error, 0 warnings)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/ignored.css # SKIP ignored\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "unix",
+   "expected": "/work/ignored.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "verbose",
+   "expected": "\nignored.css\n  1:1  ×  Unexpected empty block  block-no-empty\n\n× 1 problem (1 error, 0 warnings)\n\n0 of 1 source checked\n  /work/ignored.css (ignored)\n\n1 error found\n  block-no-empty: 1\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, fatal - Unexpected fatal severity (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":false,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"fatal\",\"text\":\"Unexpected fatal severity (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "string",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nok 1 - /work/a.css\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "unix",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "verbose",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
    "variant": {
     "platform": "linux",
     "env": {
@@ -4861,6 +7280,471 @@
    "case": "fixable-and-deprecated-metadata",
    "formatter": "verbose",
    "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#FFFFFF\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n  \u001b[2m2:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected legacy thing          \u001b[2mlegacy-rule\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m1 error\u001b[39m, \u001b[33m1 warning\u001b[39m)\n  1 error potentially fixable with the \"--fix\" option.\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  color-hex-length: 1 (maybe fixable, deprecated)\n\u001b[22m\n\u001b[4m1 warning found\n\u001b[24m\u001b[2m  legacy-rule: 1 (maybe fixable)\n\u001b[22m\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "compact",
+   "expected": "undefined: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "json",
+   "expected": "[{\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "string",
+   "expected": "\n\u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - undefined\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "unix",
+   "expected": "undefined:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "missing-source",
+   "formatter": "verbose",
+   "expected": "\n\u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  undefined\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  block-no-empty: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Unknown word (CssSyntaxError)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[{\"stylelintType\":\"CssSyntaxError\",\"text\":\"Unknown word\"}],\"errored\":true,\"warnings\":[]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "string",
+   "expected": "\na.css\n  \u001b[2m   \u001b[22m  \u001b[31m✖\u001b[39m  Unknown word  \u001b[2mCssSyntaxError\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  CssSyntaxError:\n    - message: \"Unknown word (CssSyntaxError)\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Unknown word (CssSyntaxError) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "parse-errors",
+   "formatter": "verbose",
+   "expected": "\na.css\n  \u001b[2m   \u001b[22m  \u001b[31m✖\u001b[39m  Unknown word  \u001b[2mCssSyntaxError\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  CssSyntaxError: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "compact",
+   "expected": "/work/a.css: line undefined, col undefined, error - Anonymous warning\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"text\":\"Anonymous warning\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "string",
+   "expected": "\na.css\n  \u001b[2m   \u001b[22m  \u001b[31m✖\u001b[39m  Anonymous warning\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  unknown:\n    - message: \"Anonymous warning\"\n      severity: error\n      line: undefined\n      column: undefined\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "unix",
+   "expected": "/work/a.css:undefined:undefined: Anonymous warning [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "minimal-warning",
+   "formatter": "verbose",
+   "expected": "\na.css\n  \u001b[2m   \u001b[22m  \u001b[31m✖\u001b[39m  Anonymous warning\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  undefined: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n/work/b.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]},{\"source\":\"/work/b.css\",\"deprecations\":[{\"text\":\"Deprecated x\",\"reference\":\"https://stylelint.io/x\"}],\"invalidOptionWarnings\":[{\"text\":\"Invalid option x\"}],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "string",
+   "expected": "\n\u001b[31mInvalid Option: \u001b[39mInvalid option x\n\n\u001b[33mDeprecation warnings:\u001b[39m\n \u001b[2m-\u001b[22m Deprecated x\n\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\nb.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m2 errors\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..2\nnot ok 1 - /work/a.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\nnot ok 2 - /work/b.css\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Unexpected empty block (block-no-empty) [error]\n/work/b.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n2 problems (2 errors, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "duplicate-diagnostics",
+   "formatter": "verbose",
+   "expected": "\n\u001b[31mInvalid Option: \u001b[39mInvalid option x\n\n\u001b[33mDeprecation warnings:\u001b[39m\n \u001b[2m-\u001b[22m Deprecated x\n\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\nb.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m2 errors\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m2 sources checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\u001b[31m  /work/b.css\n\u001b[39m\n\u001b[4m2 errors found\n\u001b[24m\u001b[2m  block-no-empty: 2\n\u001b[22m\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#ffffff\" to be \"#fff\" (color-hex-length)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":8,\"fix\":{\"range\":[0,7],\"text\":\"#fff\"},\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "string",
+   "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#ffffff\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#ffffff\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 8\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#ffffff\" to be \"#fff\" (color-hex-length) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "warning-with-fix",
+   "formatter": "verbose",
+   "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#ffffff\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  color-hex-length: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "compact",
+   "expected": "/work/ignored.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/ignored.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"error\",\"text\":\"Unexpected empty block (block-no-empty)\"}],\"ignored\":true}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "string",
+   "expected": "\nignored.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/ignored.css # SKIP ignored\n  ---\n  block-no-empty:\n    - message: \"Unexpected empty block (block-no-empty)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "unix",
+   "expected": "/work/ignored.css:1:1: Unexpected empty block (block-no-empty) [error]\n\n1 problem (1 error, 0 warnings)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "ignored-with-warning",
+   "formatter": "verbose",
+   "expected": "\nignored.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 1 problem (\u001b[31m1 error\u001b[39m, \u001b[33m0 warnings\u001b[39m)\n\n\u001b[4m0 of 1 source checked\n\u001b[24m\u001b[31m  /work/ignored.css (ignored)\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  block-no-empty: 1\n\u001b[22m\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, fatal - Unexpected fatal severity (block-no-empty)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":false,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"block-no-empty\",\"severity\":\"fatal\",\"text\":\"Unexpected fatal severity (block-no-empty)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "string",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nok 1 - /work/a.css\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "unix",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fatal-severity",
+   "formatter": "verbose",
+   "expected": null,
+   "thrown": "Unknown severity: \"fatal\"",
    "variant": {
     "platform": "linux",
     "env": {

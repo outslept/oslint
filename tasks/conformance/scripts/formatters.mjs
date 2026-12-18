@@ -38,13 +38,18 @@ const warn = (line, column, rule, severity, text, url) => ({
 
 const res = (source, warnings, extra = {}) => {
   const invalid = extra.invalidOptionWarnings ?? [];
+  const parseErrors = extra.parseErrors ?? [];
 
   return {
     source,
     deprecations: extra.deprecations ?? [],
     invalidOptionWarnings: invalid,
-    parseErrors: [],
-    errored: invalid.length > 0 || warnings.some((w) => w.severity === 'error'),
+    parseErrors,
+    errored:
+      extra.errored ??
+      (invalid.length > 0 ||
+        parseErrors.length > 0 ||
+        warnings.some((w) => w.severity === 'error')),
     warnings,
     ...(extra.ignored ? { ignored: true } : {}),
     ...(extra.autofixed ? { autofixed: true } : {}),
@@ -150,6 +155,84 @@ const cases = [
       ['color-hex-length', { fixable: true, deprecated: true }],
       ['legacy-rule', { fixable: 1 }],
     ),
+  },
+  {
+    name: 'missing-source',
+    results: [res(undefined, [warn(1, 1, 'block-no-empty', 'error', empty)])],
+    ruleMetadata: meta('block-no-empty'),
+  },
+  {
+    name: 'parse-errors',
+    results: [
+      res('/work/a.css', [], {
+        parseErrors: [{ stylelintType: 'CssSyntaxError', text: 'Unknown word' }],
+      }),
+    ],
+    ruleMetadata: {},
+  },
+  {
+    name: 'minimal-warning',
+    results: [
+      {
+        source: '/work/a.css',
+        deprecations: [],
+        invalidOptionWarnings: [],
+        parseErrors: [],
+        errored: true,
+        warnings: [{ text: 'Anonymous warning' }],
+      },
+    ],
+    ruleMetadata: {},
+  },
+  {
+    name: 'duplicate-diagnostics',
+    results: [
+      res('/work/a.css', [warn(1, 1, 'block-no-empty', 'error', empty)], {
+        deprecations: [{ text: 'Deprecated x', reference: '' }],
+        invalidOptionWarnings: [{ text: 'Invalid option x' }],
+      }),
+      res('/work/b.css', [warn(1, 1, 'block-no-empty', 'error', empty)], {
+        deprecations: [{ text: 'Deprecated x', reference: 'https://stylelint.io/x' }],
+        invalidOptionWarnings: [{ text: 'Invalid option x' }],
+      }),
+    ],
+    ruleMetadata: meta('block-no-empty'),
+  },
+  {
+    name: 'warning-with-fix',
+    results: [
+      res('/work/a.css', [
+        {
+          line: 1,
+          column: 1,
+          endLine: 1,
+          endColumn: 8,
+          fix: { range: [0, 7], text: '#fff' },
+          rule: 'color-hex-length',
+          severity: 'error',
+          text: 'Expected "#ffffff" to be "#fff" (color-hex-length)',
+        },
+      ]),
+    ],
+    ruleMetadata: meta('color-hex-length'),
+  },
+  {
+    name: 'ignored-with-warning',
+    results: [
+      res('/work/ignored.css', [warn(1, 1, 'block-no-empty', 'error', empty)], {
+        ignored: true,
+      }),
+    ],
+    ruleMetadata: meta('block-no-empty'),
+  },
+  {
+    name: 'fatal-severity',
+    results: [
+      res('/work/a.css', [
+        warn(1, 1, 'block-no-empty', 'fatal', 'Unexpected fatal severity (block-no-empty)'),
+      ]),
+    ],
+    ruleMetadata: meta('block-no-empty'),
   },
   {
     name: 'deprecations-and-invalid-options',
