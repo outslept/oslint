@@ -392,8 +392,9 @@ request (`ci: release`). The release pull request bumps `napi/package.json`, upd
 `Cargo.toml` and `Cargo.lock`. Merging it runs the release workflow: it checks the
 repository, builds and tests all targets, attests the CLI archives, publishes the npm
 packages (trusted publishing through the `npm` environment), publishes the `oslint`
-crate to crates.io (trusted publishing through the `crates` environment), and creates
-the `v<version>` tag and GitHub release from the changelog. Creating the release pull
+crate to crates.io (trusted publishing through the `crates` environment), verifies the
+published npm package before creating the `v<version>` tag and GitHub release from the
+changelog. Creating the release pull
 request requires the repository setting "Allow GitHub Actions to create and approve pull
 requests" to be enabled.
 

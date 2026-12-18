@@ -59,7 +59,7 @@ jobs:
       - run: cargo test --locked --workspace --all-targets --all-features
       - run: cargo test --locked --workspace --doc --all-features
       - name: Check publishable crate
-        run: cargo package --locked --no-verify -p oslint
+        run: cargo package --locked -p oslint
       - name: Check docs
         env:
           RUSTDOCFLAGS: -D warnings

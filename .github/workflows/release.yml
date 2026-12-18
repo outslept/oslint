@@ -298,9 +298,42 @@ jobs:
           fi
           cargo publish --locked -p oslint
 
+  verify:
+    name: Verify published npm package
+    needs: [check, npm, crates]
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Install and run the published package
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: | # zizmor: ignore[adhoc-packages] installs the published npm package from the registry
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/oslint-published"
+          mkdir -p "$prefix"
+          npm install --prefix "$prefix" --no-package-lock --no-audit --no-fund \
+            --ignore-scripts "oslint@$VERSION"
+          cd "$prefix"
+          version=$(./node_modules/.bin/oslint --version | tr -d '\r')
+          test "$version" = "oslint $VERSION"
+          printf '{"rules":{"color-no-invalid-hex":true}}\n' > .stylelintrc.json
+          printf 'a { color: #12; }\n' > sample.css
+          set +e
+          output=$(./node_modules/.bin/oslint sample.css 2>&1)
+          status=$?
+          set -e
+          test "$status" -eq 2
+          printf '%s\n' "$output" | grep -F 'color-no-invalid-hex' > /dev/null
+
   github-release:
     name: Publish GitHub release
-    needs: [check, attest, npm, crates]
+    needs: [check, attest, npm, crates, verify]
     if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oslint'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

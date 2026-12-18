@@ -26,6 +26,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: shellcheck@0.12.0,zizmor@1.33.1
@@ -39,6 +43,16 @@ jobs:
           sudo mv actionlint /usr/local/bin/
       - run: actionlint
       - run: zizmor --pedantic --strict-collection --show-audit-urls=always --format=github .github/workflows
+      - name: Check workflow scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in .github/scripts/*.sh; do
+            shellcheck "$script"
+          done
+          for script in .github/scripts/*.mjs; do
+            node --check "$script"
+          done
 
   dependency-review:
     name: Dependency review
