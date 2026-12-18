@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use oxstyle::{
-    ConfigPool, ErrorKind, Ignores, LintFlags, LintPatch, LintSettings, LoadedConfig, ProjectError,
+    ConfigPool, ErrorKind, Ignores, LintFlags, LintSettings, LoadedConfig, ProjectError,
     SourceText, Syntax, UsageError,
     diagnostic::{Issue, LineIndex},
     file_kind::{FileKind, syntax_from_name},
@@ -11,7 +11,6 @@ use oxstyle::{
     runner::FixMode,
 };
 use oxstyle_report::{Report, Severity, Warning};
-use serde_json::Value;
 use tower_lsp_server::gen_lsp_types::{
     Code, CodeDescription, Diagnostic, DiagnosticSeverity, Message, Range, Uri,
 };
@@ -445,43 +444,6 @@ pub(crate) fn lint_text(
         });
         output.diagnostics.push(diagnostic);
     }
-    output
-}
-
-pub(crate) fn lint_in_inline_config(
-    folder: &Path,
-    path: Option<&Path>,
-    language_id: &str,
-    text: &str,
-    rules: Value,
-) -> LintOutput {
-    let options = Options {
-        cwd: folder.to_path_buf(),
-        config: None,
-        config_basedir: None,
-        patch: LintPatch::default(),
-        custom_syntax: None,
-        quiet: false,
-        validate: true,
-        ignore_path: Vec::new(),
-        ignore_pattern: Vec::new(),
-        default_ignores: false,
-    };
-    let settings = Settings {
-        config: Some(serde_json::json!({ "rules": rules })),
-        ..Settings::default()
-    };
-    let (mut workspace, mut notices) = CachedWorkspace::build(&options, &settings, folder);
-    let mut output = lint_text(
-        &mut workspace,
-        &settings,
-        path,
-        language_id,
-        text,
-        Some(FixMode::Strict),
-    );
-    notices.extend(output.notices);
-    output.notices = notices;
     output
 }
 

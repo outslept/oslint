@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use oxstyle::{LintPatch, Syntax};
 
 mod backend;
+mod formatting;
 mod lint;
 mod position;
 mod settings;

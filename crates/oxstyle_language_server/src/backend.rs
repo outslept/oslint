@@ -10,7 +10,7 @@ use std::{
 
 use oxstyle::{diagnostic::LineIndex, runner::FixMode};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tower_lsp_server::{
     Client, LanguageServer,
     gen_lsp_types::{
@@ -22,9 +22,9 @@ use tower_lsp_server::{
         DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
         DocumentChange, DocumentFilter, DocumentFormattingParams, DocumentFormattingProvider,
         DocumentFormattingRegistrationOptions, Documentation, Edit, ExecuteCommandOptions,
-        ExecuteCommandParams, FormattingOptions, GlobPattern, InitializeParams, InitializeResult,
-        InitializedParams, InsertTextFormat, LspAny, LspNotificationMethod, MarkupContent,
-        MarkupKind, Message, MessageDirection, MessageType, Notification as LspNotification,
+        ExecuteCommandParams, GlobPattern, InitializeParams, InitializeResult, InitializedParams,
+        InsertTextFormat, LspAny, LspNotificationMethod, MarkupContent, MarkupKind, Message,
+        MessageDirection, MessageType, Notification as LspNotification,
         OptionalVersionedTextDocumentIdentifier, Position, Range, Registration, Section,
         ServerCapabilities, ShowDocumentParams, TextDocumentEdit, TextDocumentFilterPattern,
         TextDocumentIdentifier, TextDocumentRegistrationOptions, TextDocumentSync,
@@ -647,37 +647,6 @@ fn disable_completion_item(kind: &str, rule: &str) -> CompletionItem {
     }
 }
 
-fn formatting_rules(options: &FormattingOptions) -> Value {
-    let mut rules = Map::new();
-    let indentation = if options.insert_spaces {
-        json!([options.tab_size])
-    } else {
-        json!(["tab"])
-    };
-    rules.insert("indentation".to_owned(), indentation);
-    if let Some(insert_final_newline) = options.insert_final_newline {
-        rules.insert(
-            "no-missing-end-of-source-newline".to_owned(),
-            if insert_final_newline {
-                json!(true)
-            } else {
-                Value::Null
-            },
-        );
-    }
-    if let Some(trim_trailing_whitespace) = options.trim_trailing_whitespace {
-        rules.insert(
-            "no-eol-whitespace".to_owned(),
-            if trim_trailing_whitespace {
-                json!(true)
-            } else {
-                Value::Null
-            },
-        );
-    }
-    Value::Object(rules)
-}
-
 #[derive(Deserialize)]
 struct AutoFixArgs {
     uri: Uri,
@@ -1195,25 +1164,13 @@ impl LanguageServer for Backend {
         if !settings.validates(&doc.language_id) {
             return Ok(None);
         }
-        let folder = {
-            let state = self.state.lock().await;
-            workspace_folder(&state.folders, &state.root, doc.path.as_deref())
-        };
-        let rules = formatting_rules(&params.options);
-        let path = doc.path.clone();
-        let language_id = doc.language_id.clone();
         let text = doc.text.clone();
-        let fixed = tokio::task::spawn_blocking(move || {
-            lint::lint_in_inline_config(&folder, path.as_deref(), &language_id, &text, rules)
+        let options = params.options;
+        let fixed_text = tokio::task::spawn_blocking(move || {
+            crate::formatting::format_document(&text, &options)
         })
         .await
         .map_err(|_| Error::internal_error())?;
-        if fixed.fatal {
-            return Ok(Some(Vec::new()));
-        }
-        let Some(fixed_text) = fixed.fixed else {
-            return Ok(Some(Vec::new()));
-        };
         Ok(Some(create_text_edits(&doc.text, &fixed_text)))
     }
 
@@ -1835,7 +1792,16 @@ mod tests {
             }))
             .await;
         let response = client.recv().await;
-        assert_eq!(response["result"], json!([]));
+        let edits = response["result"].as_array().unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0]["newText"], "\n");
+        assert_eq!(
+            edits[0]["range"],
+            json!({
+                "start": {"line": 0, "character": 21},
+                "end": {"line": 0, "character": 21}
+            })
+        );
 
         client
             .send(json!({
