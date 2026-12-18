@@ -376,7 +376,6 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           VERSION: ${{ needs.check.outputs.version }}
           REF_TYPE: ${{ github.ref_type }}
-          TARGET_SHA: ${{ github.sha }}
           NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
           set -euo pipefail
@@ -394,6 +393,6 @@ jobs:
               --notes-file "$NOTES_FILE" "${flags[@]}" oxstyle-*.tar.gz SHA256SUMS
           else
             gh release create "$tag" --repo "$REPOSITORY" --title "oxstyle $tag" \
-              --notes-file "$NOTES_FILE" --target "$TARGET_SHA" "${flags[@]}" \
+              --notes-file "$NOTES_FILE" "${flags[@]}" \
               oxstyle-*.tar.gz SHA256SUMS
           fi
