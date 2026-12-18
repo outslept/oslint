@@ -189,6 +189,18 @@ impl Backend {
         }
     }
 
+    async fn register_open_formatters(&self) {
+        let uris = {
+            let state = self.state.lock().await;
+            let mut uris: Vec<Uri> = state.documents.keys().cloned().collect();
+            uris.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+            uris
+        };
+        for uri in uris {
+            self.register_formatter(&uri).await;
+        }
+    }
+
     async fn register_formatter(&self, uri: &Uri) {
         let settings = self.settings_for(uri).await;
         let mut state = self.state.lock().await;
@@ -1059,6 +1071,7 @@ impl LanguageServer for Backend {
         }
         self.deregister_all_formatters().await;
         self.validate_all().await;
+        self.register_open_formatters().await;
     }
 
     async fn did_change_watched_files(&self, _params: DidChangeWatchedFilesParams) {
@@ -1092,6 +1105,7 @@ impl LanguageServer for Backend {
         }
         self.deregister_all_formatters().await;
         self.validate_all().await;
+        self.register_open_formatters().await;
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
@@ -2090,6 +2104,91 @@ mod tests {
             publish["params"]["diagnostics"][0]["code"], "color-hex-length",
             "the previous default settings still validate CSS"
         );
+    }
+
+    #[tokio::test]
+    async fn dynamic_formatter_is_reregistered_after_configuration_change() {
+        let dir = TempDir::new("dynamic-format");
+        dir.write(".stylelintrc.json", r#"{"rules":{"block-no-empty":true}}"#);
+        let uri = file_path_to_uri(&dir.0.join("a.css")).unwrap();
+        let mut client = TestClient::spawn(options(dir.0.clone()));
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": null,
+                    "rootUri": null,
+                    "capabilities": {
+                        "textDocument": {"formatting": {"dynamicRegistration": true}}
+                    },
+                    "workspaceFolders": [{"uri": file_path_to_uri(&dir.0).unwrap(), "name": "w"}]
+                }
+            }))
+            .await;
+        let response = client.recv().await;
+        assert_eq!(
+            response["result"]["capabilities"]["documentFormattingProvider"],
+            false
+        );
+        client
+            .send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
+            .await;
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": uri,
+                        "languageId": "css",
+                        "version": 1,
+                        "text": "a {}"
+                    }
+                }
+            }))
+            .await;
+        let register = client.recv_method("client/registerCapability").await;
+        assert_eq!(
+            register["params"]["registrations"][0]["method"],
+            "textDocument/formatting"
+        );
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": register["id"].clone(),
+                "result": null
+            }))
+            .await;
+
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "method": "workspace/didChangeConfiguration",
+                "params": {"settings": {}}
+            }))
+            .await;
+        let unregister = client.recv_method("client/unregisterCapability").await;
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": unregister["id"].clone(),
+                "result": null
+            }))
+            .await;
+        let reregister = client.recv_method("client/registerCapability").await;
+        assert_eq!(
+            reregister["params"]["registrations"][0]["method"], "textDocument/formatting",
+            "open documents are registered again after the cache reset"
+        );
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": reregister["id"].clone(),
+                "result": null
+            }))
+            .await;
     }
 
     #[tokio::test]
