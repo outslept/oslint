@@ -135,6 +135,7 @@ mod tests {
     use super::*;
     use crate::formatters::*;
     use crate::presentation;
+    use crate::presentation::wrap_text;
     use crate::result::{
         Deprecation, Fixable, FixedRule, InvalidOptionWarning, ParseError, Severity, Warning,
     };
@@ -1314,5 +1315,68 @@ mod tests {
             Path::new("C:\\work"),
         );
         assert_eq!(actual, "../../../D:/\\/x/a.css");
+    }
+    #[test]
+    fn wrap_text_handles_zero_width_break_characters_and_clusters() {
+        assert_eq!(wrap_text("", 0), [""]);
+        assert_eq!(wrap_text("a", 0), ["a"]);
+        assert_eq!(wrap_text("ab", 0), ["a", "b"]);
+        assert_eq!(wrap_text("a b", 0), ["a", "b"]);
+        for character in ['\\', '/', '_', '.', ',', ';', '-'] {
+            let text = format!("aa{character}aa");
+            assert_eq!(
+                wrap_text(&text, 3),
+                [format!("aa{character}"), "aa".to_owned()],
+                "break character {character:?}"
+            );
+        }
+        assert_eq!(wrap_text("a//b", 2), ["a/", "/b"]);
+        assert_eq!(wrap_text("a--b", 2), ["a-", "-b"]);
+        assert_eq!(wrap_text("a\u{200B}b", 1), ["a\u{200B}", "b"]);
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(wrap_text(&format!("{family}{family}"), 2), [family, family]);
+        let flag = "\u{1F1FA}\u{1F1F8}";
+        assert_eq!(wrap_text(&format!("{flag}{flag}"), 2), [flag, flag]);
+        let keycap = "1\u{FE0F}\u{20E3}";
+        assert_eq!(wrap_text(keycap, 2), [keycap]);
+    }
+
+    #[test]
+    fn format_message_text_handles_control_boundaries_and_literal_suffixes() {
+        let cases = [
+            (Some("r"), "\u{0}a\u{1B}b", "\u{0}a\u{1B}b"),
+            (Some("r"), "a\u{1A}\u{1A}b", "a b"),
+            (Some("r"), "\u{1}", " "),
+            (Some("r"), "foo..", "foo."),
+            (Some("a.b"), "msg (a.b)", "msg"),
+            (Some("a.b"), "msg (a.b) x", "msg (a.b) x"),
+            (Some("[x]+"), "msg ([x]+)", "msg"),
+            (None, "msg (undefined)", "msg"),
+            (Some(""), "msg ()", "msg"),
+        ];
+        for (rule, text, expected) in cases {
+            let warning = Warning {
+                rule: rule.map(str::to_owned),
+                text: text.to_owned(),
+                ..Warning::default()
+            };
+            assert_eq!(
+                format_message_text(&warning),
+                expected,
+                "rule={rule:?} text={text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tap_report_escapes_backslashes_and_octothorps_in_sources() {
+        let mut skipped = entry("a\\b#c", Vec::new());
+        skipped.errored = false;
+        skipped.ignored = true;
+        let report = tap_report(&[skipped]);
+        assert!(
+            report.contains("ok 1 - a\\\\b\\#c # SKIP ignored\n"),
+            "{report}"
+        );
     }
 }
