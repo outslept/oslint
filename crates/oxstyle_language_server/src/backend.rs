@@ -1561,7 +1561,13 @@ fn disable_line_action(
             format!(" /* stylelint-disable-line {rule} */"),
         ),
         DisableRuleLocation::SeparateLine => {
-            let line_start = byte_offset_of_position(&document.text, Position::new(line, 0));
+            let prefix_units = if line == 0 {
+                bom_units(&document.text)
+            } else {
+                0
+            };
+            let line_start =
+                byte_offset_of_position(&document.text, Position::new(line, prefix_units));
             let line_end = byte_offset_of_position(&document.text, Position::new(line, u32::MAX));
             let line_text = &document.text[line_start..line_end];
             let indentation: String = line_text
@@ -1569,7 +1575,10 @@ fn disable_line_action(
                 .take_while(|ch| *ch == ' ' || *ch == '\t')
                 .collect();
             (
-                Range::new(Position::new(line, 0), Position::new(line, 0)),
+                Range::new(
+                    Position::new(line, prefix_units),
+                    Position::new(line, prefix_units),
+                ),
                 format!("{indentation}/* stylelint-disable-next-line {rule} */{eol}"),
             )
         }
@@ -1587,8 +1596,12 @@ fn disable_line_action(
 }
 
 fn disable_file_action(document: &Document, rule: &str, eol: &str) -> CodeAction {
-    let shebang = document.text.starts_with("#!");
-    let line = u32::from(shebang);
+    let shebang = stripped_text(&document.text).starts_with("#!");
+    let (line, character) = if shebang {
+        (1, 0)
+    } else {
+        (0, bom_units(&document.text))
+    };
     CodeAction {
         title: format!("Disable {rule} for the entire file"),
         kind: Some(CodeActionKind::QuickFix),
@@ -1596,7 +1609,10 @@ fn disable_file_action(document: &Document, rule: &str, eol: &str) -> CodeAction
             &document.uri,
             document.version,
             vec![TextEdit {
-                range: Range::new(Position::new(line, 0), Position::new(line, 0)),
+                range: Range::new(
+                    Position::new(line, character),
+                    Position::new(line, character),
+                ),
                 new_text: format!("/* stylelint-disable {rule} */{eol}"),
             }],
         )),
@@ -2339,5 +2355,57 @@ mod tests {
             })
             .collect();
         assert_eq!(titles, ["Fix all zeta problems", "Fix all alpha problems"]);
+    }
+    fn first_text_edit(action: CodeAction) -> (Range, String) {
+        let edit = action.edit.expect("workspace edit");
+        let Some(DocumentChange::TextDocumentEdit(change)) = edit
+            .document_changes
+            .and_then(|changes| changes.into_iter().next())
+        else {
+            panic!("expected a text document edit");
+        };
+        let Some(Edit::TextEdit(TextEdit { range, new_text })) = change.edits.into_iter().next()
+        else {
+            panic!("expected a text edit");
+        };
+        (range, new_text)
+    }
+
+    #[test]
+    fn disable_actions_keep_a_leading_bom_first() {
+        let uri = "file:///a.css".parse::<Uri>().expect("file uri");
+        let document = Document {
+            uri,
+            path: None,
+            language_id: "css".to_owned(),
+            version: 1,
+            text: "\u{feff}a {}".to_owned(),
+            entries: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        let (range, new_text) =
+            first_text_edit(disable_file_action(&document, "block-no-empty", "\n"));
+        assert_eq!(range.start, Position::new(0, 1));
+        assert_eq!(range.end, Position::new(0, 1));
+        assert_eq!(new_text, "/* stylelint-disable block-no-empty */\n");
+
+        let (range, new_text) = first_text_edit(disable_line_action(
+            &document,
+            0,
+            "block-no-empty",
+            DisableRuleLocation::SeparateLine,
+            "\n",
+        ));
+        assert_eq!(range.start, Position::new(0, 1));
+        assert_eq!(range.end, Position::new(0, 1));
+        assert_eq!(
+            new_text,
+            "/* stylelint-disable-next-line block-no-empty */\n"
+        );
+
+        let mut shebang = document.clone();
+        shebang.text = "\u{feff}#!/usr/bin/css\na {}".to_owned();
+        let (range, _) = first_text_edit(disable_file_action(&shebang, "block-no-empty", "\n"));
+        assert_eq!(range.start, Position::new(1, 0));
     }
 }
