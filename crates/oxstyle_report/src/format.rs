@@ -1307,15 +1307,90 @@ mod tests {
         assert_eq!(texts, ["missing", "two"]);
     }
 
+    #[test]
+    fn relative_path_handles_root_parent_and_normalization_edges() {
+        assert_eq!(
+            relative_path(Path::new("/work/a"), Path::new("/work/a"), Path::new("/")),
+            "",
+        );
+        assert_eq!(
+            relative_path(Path::new("/work/a/b"), Path::new("/work/a"), Path::new("/")),
+            "..",
+        );
+        assert_eq!(
+            relative_path(Path::new("/"), Path::new("/work/a.css"), Path::new("/")),
+            "work/a.css",
+        );
+        assert_eq!(
+            relative_path(Path::new("/"), Path::new("/../a.css"), Path::new("/")),
+            "a.css",
+            "`..` above the root stays at the root",
+        );
+        assert_eq!(
+            relative_path(
+                Path::new("/work/a"),
+                Path::new("/work/a/../c"),
+                Path::new("/")
+            ),
+            "../c",
+        );
+        assert_eq!(
+            relative_path(
+                Path::new("/work/"),
+                Path::new("/work/a.css"),
+                Path::new("/")
+            ),
+            "a.css",
+            "a trailing separator is ignored",
+        );
+        assert_eq!(
+            relative_path(Path::new(""), Path::new("a.css"), Path::new("/work")),
+            "a.css",
+            "an empty base resolves against the process cwd",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_path_replaces_non_utf8_components() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let target = Path::new("/work").join(OsStr::from_bytes(b"\xFF.css"));
+        assert_eq!(
+            relative_path(Path::new("/work"), &target, Path::new("/")),
+            "\u{FFFD}.css",
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_relative_path_differs_from_stylelint_for_other_drives() {
-        let actual = relative_path(
-            Path::new("C:\\work"),
-            Path::new("D:\\x\\a.css"),
-            Path::new("C:\\work"),
+        assert_eq!(
+            relative_path(
+                Path::new("C:\\work"),
+                Path::new("C:\\work\\a.css"),
+                Path::new("C:\\work")
+            ),
+            "a.css",
         );
-        assert_eq!(actual, "../../../D:/\\/x/a.css");
+        assert_eq!(
+            relative_path(
+                Path::new("C:\\work"),
+                Path::new("D:\\x\\a.css"),
+                Path::new("C:\\work")
+            ),
+            "../../../D:/\\/x/a.css",
+        );
+        assert_eq!(
+            relative_path(
+                Path::new("C:\\work"),
+                Path::new("C:\\Work\\a.css"),
+                Path::new("C:\\work")
+            ),
+            "../Work/a.css",
+            "Windows path.relative folds case; this port compares components literally",
+        );
     }
     #[test]
     fn wrap_text_handles_zero_width_break_characters_and_clusters() {
