@@ -925,4 +925,121 @@ mod tests {
         );
         assert_eq!(hyperlink("file:///a", "a", false), "a");
     }
+    #[test]
+    fn teamcity_and_terminal_family_probes_match_the_decision_tables() {
+        for (version, expected) in [
+            ("9.1.0", true),
+            ("9.0.0", false),
+            ("9.1", false),
+            ("10.0", true),
+            ("10", false),
+            ("9.01.0", true),
+            ("91.0", true),
+        ] {
+            assert_eq!(
+                is_teamcity_version(version),
+                expected,
+                "TEAMCITY_VERSION={version}"
+            );
+        }
+        for (term, expected) in [
+            ("screen", true),
+            ("vt100", true),
+            ("vt220", true),
+            ("con80x25", true),
+            ("conx25", true),
+            ("con80x", false),
+            ("con", false),
+            ("xterm-kitty", true),
+            ("rxvt-unicode-24bit", true),
+            ("unknown", false),
+        ] {
+            assert_eq!(
+                term_supports_color(term),
+                expected,
+                "lower-cased TERM={term}"
+            );
+        }
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("TEAMCITY_VERSION", "9.1.0")])
+        ));
+        assert!(!supports_color_depth(
+            false,
+            &env_of(&[("TEAMCITY_VERSION", "9.0.0")])
+        ));
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("FORCE_COLOR", "1"), ("TERM", "dumb")])
+        ));
+    }
+
+    #[test]
+    fn color_support_handles_ci_tmux_and_two_colour_switches() {
+        for provider in CI_PROVIDERS.iter().copied() {
+            assert!(
+                supports_color_depth(false, &env_of(&[("CI", ""), (provider, "")])),
+                "CI provider {provider}"
+            );
+        }
+        assert!(
+            !supports_color_depth(false, &env_of(&[("GITHUB_ACTIONS", "")])),
+            "a provider without CI does not enable colour"
+        );
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("CI", ""), ("CI_NAME", "codeship")])
+        ));
+        assert!(!supports_color_depth(
+            false,
+            &env_of(&[("CI", ""), ("CI_NAME", "other")])
+        ));
+        assert!(supports_color_depth(false, &env_of(&[("TMUX", "1")])));
+        assert!(
+            !supports_color_depth(false, &env_of(&[("TMUX", "")])),
+            "an empty TMUX is ignored"
+        );
+        assert!(supports_color_depth(
+            false,
+            &env_of(&[("TF_BUILD", ""), ("AGENT_NAME", "")])
+        ));
+        assert!(!supports_color_depth(false, &env_of(&[("TF_BUILD", "")])));
+        assert!(!supports_color_depth(
+            false,
+            &env_of(&[("NODE_DISABLE_COLORS", "1")])
+        ));
+        for term in ["screen", "vt100", "vt220", "con80x25", "eterm"] {
+            assert!(
+                supports_color_depth(false, &env_of(&[("TERM", term)])),
+                "TERM={term}"
+            );
+        }
+        assert!(!supports_color_depth(
+            false,
+            &env_of(&[("TERM", "unknown"), ("COLORTERM", "")])
+        ));
+    }
+
+    #[test]
+    fn auto_color_uses_force_color_and_tty_state() {
+        assert!(!use_color_with(
+            ColorChoice::Auto,
+            false,
+            false,
+            &env_of(&[])
+        ));
+        assert!(use_color_with(
+            ColorChoice::Auto,
+            false,
+            false,
+            &env_of(&[("FORCE_COLOR", "1")])
+        ));
+        assert!(use_color_with(ColorChoice::Auto, true, true, &env_of(&[])));
+        assert!(!use_color_with(
+            ColorChoice::Auto,
+            true,
+            false,
+            &env_of(&[])
+        ));
+    }
 }
