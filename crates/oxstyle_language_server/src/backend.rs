@@ -1557,30 +1557,34 @@ fn disable_file_action(document: &Document, rule: &str, eol: &str) -> CodeAction
     }
 }
 
+type RuleEditBatches<'a> = Vec<(&'a str, Vec<(u32, u32, TextEdit)>)>;
+
 fn add_fix_all_for_rule_actions(
     document: &Document,
     actions: &mut Vec<CodeActionResponse>,
     source: &str,
     units: u32,
 ) {
-    let mut by_rule: HashMap<&str, Vec<(u32, u32, TextEdit)>> = HashMap::new();
+    let mut by_rule: RuleEditBatches<'_> = Vec::new();
     for entry in &document.entries {
         let Some(edit_info) = &entry.warning.fix else {
             continue;
         };
         let range =
             lint::range_from_utf16_offsets(source, edit_info.range[0], edit_info.range[1], units);
-        by_rule
-            .entry(entry.warning.rule.as_deref().unwrap_or_default())
-            .or_default()
-            .push((
-                edit_info.range[0],
-                edit_info.range[1],
-                TextEdit {
-                    range,
-                    new_text: edit_info.text.clone(),
-                },
-            ));
+        let rule = entry.warning.rule.as_deref().unwrap_or_default();
+        let edit = (
+            edit_info.range[0],
+            edit_info.range[1],
+            TextEdit {
+                range,
+                new_text: edit_info.text.clone(),
+            },
+        );
+        match by_rule.iter_mut().find(|(existing, _)| *existing == rule) {
+            Some((_, edits)) => edits.push(edit),
+            None => by_rule.push((rule, vec![edit])),
+        }
     }
     for (rule, mut edits) in by_rule {
         if edits.len() < 2 {
@@ -2093,5 +2097,47 @@ mod tests {
             .await;
         let publish = client.recv_method("textDocument/publishDiagnostics").await;
         assert_eq!(publish["params"]["diagnostics"], json!([]));
+    }
+    fn fix_all_entry(rule: &str, start: u32, end: u32) -> lint::WarningEntry {
+        lint::WarningEntry {
+            warning: oxstyle_report::Warning {
+                rule: Some(rule.to_owned()),
+                fix: Some(oxstyle_report::WarningFix {
+                    range: [start, end],
+                    text: "x".to_owned(),
+                }),
+                ..oxstyle_report::Warning::default()
+            },
+            diagnostic: Diagnostic::default(),
+        }
+    }
+
+    #[test]
+    fn fix_all_rule_actions_preserve_first_seen_rule_order() {
+        let uri = "file:///a.css".parse::<Uri>().expect("file uri");
+        let document = Document {
+            uri,
+            path: None,
+            language_id: "css".to_owned(),
+            version: 1,
+            text: "abcd".to_owned(),
+            entries: vec![
+                fix_all_entry("zeta", 0, 1),
+                fix_all_entry("alpha", 0, 1),
+                fix_all_entry("zeta", 2, 3),
+                fix_all_entry("alpha", 2, 3),
+            ],
+            diagnostics: Vec::new(),
+        };
+        let mut actions = Vec::new();
+        add_fix_all_for_rule_actions(&document, &mut actions, "abcd", 0);
+        let titles: Vec<&str> = actions
+            .iter()
+            .map(|action| match action {
+                CodeActionResponse::CodeAction(action) => action.title.as_str(),
+                _ => panic!("expected code action"),
+            })
+            .collect();
+        assert_eq!(titles, ["Fix all zeta problems", "Fix all alpha problems"]);
     }
 }
