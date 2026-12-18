@@ -153,6 +153,7 @@ pub(crate) fn js_trim(text: &str) -> &str {
 /// Takes the first whitespace-delimited word and removes the **first occurrence**
 /// of `prefix` from it, wherever it is, as `String.prototype.replace` does. The
 /// text must already be trimmed the way PostCSS trims `comment.text`.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn extract_configuration_comment(text: &str, prefix: &str) -> String {
     let command = text.split(is_js_whitespace).next().unwrap_or_default();
@@ -162,11 +163,23 @@ pub(crate) fn extract_configuration_comment(text: &str, prefix: &str) -> String 
     }
 }
 
+/// Recognizes one of the four command words without allocating a `String`.
+fn configuration_command(text: &str, prefix: &str) -> Option<&'static str> {
+    let command = text.split(is_js_whitespace).next().unwrap_or_default();
+    let (before, after) = command.split_once(prefix).unwrap_or(("", command));
+    let total = before.len() + after.len();
+    ALL_COMMANDS.iter().copied().find(|known| {
+        known.len() == total
+            && known.as_bytes().starts_with(before.as_bytes())
+            && known.as_bytes()[before.len()..] == *after.as_bytes()
+    })
+}
+
 /// A configuration comment found in the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConfigurationComment<'p> {
     /// One of the four command constants.
-    pub(crate) command: String,
+    pub(crate) command: &'static str,
     /// The entry of `prefixes` that was cut out of the comment's first word.
     pub(crate) prefix: &'p str,
 }
@@ -186,10 +199,7 @@ pub(crate) fn match_configuration_comment<'p>(
         return None;
     }
     prefixes.iter().find_map(|&prefix| {
-        let command = extract_configuration_comment(text, prefix);
-        ALL_COMMANDS
-            .contains(&command.as_str())
-            .then_some(ConfigurationComment { command, prefix })
+        configuration_command(text, prefix).map(|command| ConfigurationComment { command, prefix })
     })
 }
 
@@ -280,14 +290,14 @@ mod configuration_comment_tests {
         assert_eq!(
             match_configuration_comment("oxstyle-disable a", DEFAULT_CONFIGURATION_COMMENTS),
             Some(ConfigurationComment {
-                command: "-disable".to_owned(),
+                command: "-disable",
                 prefix: "oxstyle",
             })
         );
         assert_eq!(
             match_configuration_comment("stylelint-enable a", DEFAULT_CONFIGURATION_COMMENTS),
             Some(ConfigurationComment {
-                command: "-enable".to_owned(),
+                command: "-enable",
                 prefix: "stylelint",
             })
         );

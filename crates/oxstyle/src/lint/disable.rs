@@ -22,7 +22,7 @@ use crate::{
     diagnostic::{Diagnostic, Severity},
     utils::disables::{
         DEFAULT_CONFIGURATION_COMMENTS, DisableComment, DisableError, DisabledRanges,
-        RULE_NAME_ALL, assign_disabled_ranges, js_trim,
+        RULE_NAME_ALL, assign_disabled_ranges, is_configuration_comment, js_trim,
     },
 };
 use oxc_css_parser::{
@@ -44,30 +44,50 @@ pub struct DisableDirectives {
     ///
     /// One entry when the config sets `configurationComment`, the built-in
     /// `stylelint` and `oxstyle` pair otherwise.
-    prefixes: Vec<String>,
+    prefixes: Prefixes,
 }
+
 /// The prefixes one run accepts: the custom one alone, or the built-in pair.
-fn configured_prefixes(options: &LintOptions) -> Vec<String> {
-    match options
-        .configuration_comment
-        .as_deref()
-        .filter(|prefix| !prefix.is_empty())
-    {
-        Some(custom) => vec![custom.to_owned()],
-        None => DEFAULT_CONFIGURATION_COMMENTS
-            .iter()
-            .map(|prefix| (*prefix).to_owned())
-            .collect(),
+#[derive(Debug)]
+enum Prefixes {
+    Default,
+    Custom(String),
+}
+
+impl Prefixes {
+    fn from_options(options: &LintOptions) -> Self {
+        match options
+            .configuration_comment
+            .as_deref()
+            .filter(|prefix| !prefix.is_empty())
+        {
+            Some(custom) => Self::Custom(custom.to_owned()),
+            None => Self::Default,
+        }
+    }
+
+    fn with_slice<R>(&self, f: impl FnOnce(&[&str]) -> R) -> R {
+        match self {
+            Self::Default => f(DEFAULT_CONFIGURATION_COMMENTS),
+            Self::Custom(custom) => {
+                let prefix = custom.as_str();
+                f(std::slice::from_ref(&prefix))
+            }
+        }
     }
 }
 impl DisableDirectives {
     fn empty(options: &LintOptions) -> Self {
+        Self::empty_with_prefixes(options, Prefixes::from_options(options))
+    }
+
+    fn empty_with_prefixes(options: &LintOptions, prefixes: Prefixes) -> Self {
         Self {
             ranges: DisabledRanges::default(),
             directives: Vec::new(),
             ignore_disables: options.ignore_disables,
             disabled_warnings: RefCell::default(),
-            prefixes: configured_prefixes(options),
+            prefixes,
         }
     }
     /// Parses the disable comments of one file.
@@ -85,12 +105,18 @@ impl DisableDirectives {
         line_index: &LineIndex,
         options: &LintOptions,
     ) -> Result<Self, DisableError> {
-        let prefixes = configured_prefixes(options);
+        let prefixes = Prefixes::from_options(options);
+        // Most files have no configuration comments. Avoid copying every
+        // comment and building the range table when none can be a directive.
+        let has_directives = comments.iter().any(|comment| {
+            prefixes
+                .with_slice(|accepted| is_configuration_comment(js_trim(comment.content), accepted))
+        });
+        if !has_directives {
+            return Ok(Self::empty_with_prefixes(options, prefixes));
+        }
         let prepared = prepare(comments, source, line_index);
-        let ranges = {
-            let accepted: Vec<&str> = prefixes.iter().map(String::as_str).collect();
-            assign_disabled_ranges(&prepared, &accepted)?
-        };
+        let ranges = prefixes.with_slice(|accepted| assign_disabled_ranges(&prepared, accepted))?;
         let mut found: Vec<(u32, Span)> = Vec::new();
         for (_, list) in ranges.iter() {
             for range in list.iter().filter(|range| range.strict_start) {
@@ -171,8 +197,9 @@ impl DisableDirectives {
     /// The text is trimmed first, so callers may pass the raw comment content.
     #[must_use]
     pub fn is_configuration_comment(&self, content: &str) -> bool {
-        let prefixes: Vec<&str> = self.prefixes.iter().map(String::as_str).collect();
-        crate::utils::disables::is_configuration_comment(js_trim(content), &prefixes)
+        self.prefixes.with_slice(|prefixes| {
+            crate::utils::disables::is_configuration_comment(js_trim(content), prefixes)
+        })
     }
     /// Runs the five Stylelint meta passes over the recorded ranges and warnings.
     ///

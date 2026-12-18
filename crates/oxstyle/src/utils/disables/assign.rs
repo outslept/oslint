@@ -342,7 +342,7 @@ impl Assigner<'_> {
         let Some(found) = match_configuration_comment(text, self.prefixes) else {
             return Ok(());
         };
-        match found.command.as_str() {
+        match found.command {
             DISABLE_LINE_COMMAND => self.process_disable_line(place, text, found.prefix),
             DISABLE_NEXT_LINE_COMMAND => self.process_disable_next_line(place, text, found.prefix),
             DISABLE_COMMAND => self.process_disable(place, text, found.prefix),
