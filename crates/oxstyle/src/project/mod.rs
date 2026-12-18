@@ -491,7 +491,6 @@ impl FileCache {
                 return Err(CacheError::UnsupportedStrategy(other.to_owned()));
             }
         };
-        let default_name = format!(".stylelintcache_{}", short_hash(&cwd.to_string_lossy()));
         let location = cache_location.unwrap_or("./.stylelintcache");
         let looks_like_dir = location.ends_with(std::path::MAIN_SEPARATOR);
         let raw_path = Path::new(location);
@@ -501,6 +500,7 @@ impl FileCache {
             normalize_path(&cwd.join(raw_path))
         };
         let cache_file = if looks_like_dir || resolved.is_dir() {
+            let default_name = format!(".stylelintcache_{}", short_hash(&cwd.to_string_lossy()));
             resolved.join(default_name)
         } else {
             resolved
