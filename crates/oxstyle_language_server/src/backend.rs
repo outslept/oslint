@@ -78,6 +78,7 @@ struct ServerState {
     workspaces: HashMap<Uri, CachedWorkspace>,
     published: HashSet<Uri>,
     warned_empty_config: HashSet<PathBuf>,
+    warned_invalid_settings: HashSet<Uri>,
     format_dynamic: bool,
     format_registrations: HashMap<Uri, String>,
     format_counter: u64,
@@ -107,6 +108,7 @@ impl Backend {
                 workspaces: HashMap::new(),
                 published: HashSet::new(),
                 warned_empty_config: HashSet::new(),
+                warned_invalid_settings: HashSet::new(),
                 format_dynamic: false,
                 format_registrations: HashMap::new(),
                 format_counter: 0,
@@ -379,7 +381,24 @@ async fn settings_for(
     {
         Ok(mut values) if !values.is_empty() => {
             let value = values.remove(0);
-            Settings::from_json(&value).unwrap_or_default()
+            match Settings::from_json(&value) {
+                Ok(settings) => settings,
+                Err(error) => {
+                    let first = {
+                        let mut state = state.lock().await;
+                        state.warned_invalid_settings.insert(uri.clone())
+                    };
+                    if first {
+                        client
+                            .show_message(
+                                MessageType::Warning,
+                                format!("Stylelint: invalid settings: {error}"),
+                            )
+                            .await;
+                    }
+                    global
+                }
+            }
         }
         _ => Settings::default(),
     };
@@ -1011,6 +1030,7 @@ impl LanguageServer for Backend {
             state.documents.remove(&uri);
             state.workspaces.remove(&uri);
             state.settings_cache.remove(&uri);
+            state.warned_invalid_settings.remove(&uri);
             state.published.remove(&uri);
         }
         self.deregister_formatter(&uri).await;
@@ -1018,12 +1038,24 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
+        let parsed = Settings::from_json(&params.settings);
         {
             let mut state = self.state.lock().await;
             state.settings_cache.clear();
             state.workspaces.clear();
             state.warned_empty_config.clear();
-            state.global_settings = Settings::from_json(&params.settings).unwrap_or_default();
+            state.warned_invalid_settings.clear();
+            if let Ok(settings) = &parsed {
+                state.global_settings = settings.clone();
+            }
+        }
+        if let Err(error) = parsed {
+            self.client
+                .show_message(
+                    MessageType::Warning,
+                    format!("Stylelint: invalid settings: {error}"),
+                )
+                .await;
         }
         self.deregister_all_formatters().await;
         self.validate_all().await;
@@ -1056,6 +1088,7 @@ impl LanguageServer for Backend {
             state.settings_cache.clear();
             state.workspaces.clear();
             state.warned_empty_config.clear();
+            state.warned_invalid_settings.clear();
         }
         self.deregister_all_formatters().await;
         self.validate_all().await;
@@ -1989,6 +2022,74 @@ mod tests {
             .await;
         let empty = client.recv_method("textDocument/publishDiagnostics").await;
         assert_eq!(empty["params"]["diagnostics"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn malformed_configuration_warns_and_keeps_the_previous_settings() {
+        let dir = TempDir::new("bad-settings");
+        dir.write(
+            ".stylelintrc.json",
+            r#"{"rules":{"color-hex-length":"short"}}"#,
+        );
+        let uri = file_path_to_uri(&dir.0.join("a.css")).unwrap();
+        let mut client = TestClient::spawn(options(dir.0.clone()));
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": null,
+                    "rootUri": null,
+                    "capabilities": {},
+                    "workspaceFolders": [{"uri": file_path_to_uri(&dir.0).unwrap(), "name": "w"}]
+                }
+            }))
+            .await;
+        let _ = client.recv().await;
+        client
+            .send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
+            .await;
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "method": "workspace/didChangeConfiguration",
+                "params": {
+                    "settings": {
+                        "stylelint": { "validate": 5 }
+                    }
+                }
+            }))
+            .await;
+        let warning = client.recv_method("window/showMessage").await;
+        assert_eq!(warning["params"]["type"], 2);
+        assert!(
+            warning["params"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Stylelint: invalid settings: "),
+            "{warning}"
+        );
+
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": uri,
+                        "languageId": "css",
+                        "version": 1,
+                        "text": "a { color: #FFFFFF; }"
+                    }
+                }
+            }))
+            .await;
+        let publish = client.recv_method("textDocument/publishDiagnostics").await;
+        assert_eq!(
+            publish["params"]["diagnostics"][0]["code"], "color-hex-length",
+            "the previous default settings still validate CSS"
+        );
     }
 
     #[tokio::test]
