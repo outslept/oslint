@@ -764,14 +764,13 @@ fn message_as_str(message: &Message) -> &str {
     }
 }
 
-fn get_disable_diagnostic_rule(diagnostic: &Diagnostic) -> Option<String> {
+fn get_disable_diagnostic_rule(diagnostic: &Diagnostic) -> Option<&str> {
     let code = code_as_str(diagnostic.code.as_ref())?;
     let message = message_as_str(&diagnostic.message);
     let between = |prefix: &str, suffix: &str| {
         message
             .strip_prefix(prefix)
             .and_then(|rest| rest.strip_suffix(suffix))
-            .map(str::to_owned)
     };
     match code {
         "--report-needless-disables" => between("Needless disable for \"", "\""),
@@ -1131,7 +1130,7 @@ impl LanguageServer for Backend {
         let before = &text[line_start.min(cursor)..cursor];
         let after = &text[cursor..line_end.max(cursor).min(text.len())];
         let disable_type = get_disable_type(before, after);
-        let needless: Vec<(String, Range)> = document
+        let needless: Vec<(&str, Range)> = document
             .entries
             .iter()
             .filter(|entry| {
@@ -1154,14 +1153,14 @@ impl LanguageServer for Backend {
             }
             if needless
                 .iter()
-                .any(|(rule, range)| rule == code && *range == diagnostic.range)
+                .any(|(rule, range)| *rule == code && *range == diagnostic.range)
             {
                 continue;
             }
             if diagnostic.range.start.line == position.line {
-                this_line.insert(code.to_owned());
+                this_line.insert(code);
             } else if diagnostic.range.start.line == position.line.saturating_add(1) {
-                next_line.insert(code.to_owned());
+                next_line.insert(code);
             }
         }
         let mut items = Vec::new();
@@ -1169,7 +1168,7 @@ impl LanguageServer for Backend {
             Some("stylelint-disable-line") => {
                 for rule in this_line {
                     items.push(CompletionItem {
-                        label: rule.clone(),
+                        label: rule.to_owned(),
                         kind: Some(CompletionItemKind::Snippet),
                         detail: Some(format!("disable {rule} rule. (Stylelint)")),
                         ..CompletionItem::default()
@@ -1179,7 +1178,7 @@ impl LanguageServer for Backend {
             Some("stylelint-disable" | "stylelint-disable-next-line") => {
                 for rule in next_line {
                     items.push(CompletionItem {
-                        label: rule.clone(),
+                        label: rule.to_owned(),
                         kind: Some(CompletionItemKind::Snippet),
                         detail: Some(format!("disable {rule} rule. (Stylelint)")),
                         ..CompletionItem::default()
@@ -1188,12 +1187,12 @@ impl LanguageServer for Backend {
             }
             _ => {
                 let line_rule = if this_line.len() == 1 {
-                    this_line.iter().next().map_or("rule", String::as_str)
+                    this_line.iter().next().copied().unwrap_or("rule")
                 } else {
                     "rule"
                 };
                 let next_rule = if next_line.len() == 1 {
-                    next_line.iter().next().map_or("rule", String::as_str)
+                    next_line.iter().next().copied().unwrap_or("rule")
                 } else {
                     "rule"
                 };
@@ -1224,11 +1223,11 @@ impl LanguageServer for Backend {
         if !settings.validates(&doc.language_id) {
             return Ok(Some(Vec::new()));
         }
-        let only: Option<HashSet<String>> = params
+        let only: Option<HashSet<&str>> = params
             .context
             .only
             .as_ref()
-            .map(|kinds| kinds.iter().map(|kind| kind_str(kind).to_owned()).collect());
+            .map(|kinds| kinds.iter().map(kind_str).collect());
         let wants_fix_all = only.as_ref().is_some_and(|only| {
             only.contains("source.fixAll") || only.contains(SOURCE_FIX_ALL_STYLELINT)
         });
@@ -1287,14 +1286,14 @@ impl LanguageServer for Backend {
             let location = settings.disable_rule_location();
             let eol = line_ending();
             let source_index = LineIndex::new(source);
-            let mut seen_line: HashSet<(String, u32)> = HashSet::new();
-            let mut seen_file: HashSet<String> = HashSet::new();
-            let mut seen_docs: HashSet<String> = HashSet::new();
+            let mut seen_line: HashSet<(&str, u32)> = HashSet::new();
+            let mut seen_file: HashSet<&str> = HashSet::new();
+            let mut seen_docs: HashSet<&str> = HashSet::new();
             for diagnostic in &params.context.diagnostics {
                 if diagnostic.source.as_deref() != Some("Stylelint") {
                     continue;
                 }
-                let Some(code) = code_as_str(diagnostic.code.as_ref()).map(str::to_owned) else {
+                let Some(code) = code_as_str(diagnostic.code.as_ref()) else {
                     continue;
                 };
                 let Some(entry) = doc.entries.iter().find(|entry| {
@@ -1326,24 +1325,24 @@ impl LanguageServer for Backend {
                         ..CodeAction::default()
                     }));
                 }
-                if !is_disable_report_rule(&code) {
+                if !is_disable_report_rule(code) {
                     let line = diagnostic.range.start.line;
-                    if seen_line.insert((code.clone(), line)) {
+                    if seen_line.insert((code, line)) {
                         actions.push(CodeActionResponse::CodeAction(disable_line_action(
                             &doc,
                             diagnostic.range.start.line,
-                            &code,
+                            code,
                             location,
                             eol,
                         )));
                     }
-                    if seen_file.insert(code.clone()) {
+                    if seen_file.insert(code) {
                         actions.push(CodeActionResponse::CodeAction(disable_file_action(
-                            &doc, &code, eol,
+                            &doc, code, eol,
                         )));
                     }
                 }
-                if seen_docs.insert(code.clone())
+                if seen_docs.insert(code)
                     && let Some(href) = diagnostic
                         .code_description
                         .as_ref()

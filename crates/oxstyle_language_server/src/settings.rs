@@ -202,29 +202,28 @@ fn contains_id(ids: &[String], language_id: &str) -> bool {
 
 /// Wildcard matching where `*` matches any sequence of characters.
 fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti, mut star, mut retry) = (0usize, 0usize, None, 0usize);
-    while ti < text.len() {
-        if pi < pattern.len() && pattern[pi] == text[ti] {
-            pi += 1;
-            ti += 1;
-        } else if pi < pattern.len() && pattern[pi] == '*' {
-            star = Some(pi);
-            pi += 1;
-            retry = ti;
-        } else if let Some(star_index) = star {
-            pi = star_index + 1;
-            retry += 1;
-            ti = retry;
-        } else {
-            return false;
+    if !pattern.contains('*') {
+        return pattern == text;
+    }
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts = parts.peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() && !pattern.ends_with('*') {
+            return rest.ends_with(part);
         }
+        if part.is_empty() {
+            continue;
+        }
+        let Some(index) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[index + part.len()..];
     }
-    while pi < pattern.len() && pattern[pi] == '*' {
-        pi += 1;
-    }
-    pi == pattern.len()
+    pattern.ends_with('*')
 }
 
 #[cfg(test)]
