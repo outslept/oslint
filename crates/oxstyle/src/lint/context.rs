@@ -281,15 +281,20 @@ impl<'a> LintContext<'a> {
                 .position
                 .unwrap_or_else(|| self.line_index.span_line_col(self.source, d.span));
             let rule_str = d.rule;
-            let has_suffix = d
-                .message
+            let message = d.message;
+            let has_suffix = message
                 .strip_suffix(')')
                 .and_then(|s| s.strip_suffix(rule_str))
                 .is_some_and(|s| s.ends_with('('));
             let text = if has_suffix {
-                d.message
+                message
             } else {
-                format!("{} ({})", d.message, rule_str)
+                let mut text = String::with_capacity(message.len() + rule_str.len() + " ()".len());
+                text.push_str(&message);
+                text.push_str(" (");
+                text.push_str(rule_str);
+                text.push(')');
+                text
             };
             warnings.push(StylelintWarning {
                 line,
