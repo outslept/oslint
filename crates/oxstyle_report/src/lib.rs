@@ -4,6 +4,8 @@
 //! the Node formatter API) and call [`Report::render`] or [`render`].
 
 pub mod format;
+mod formatters;
+mod presentation;
 pub mod result;
 
 pub use format::*;
