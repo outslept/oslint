@@ -321,4 +321,22 @@ mod tests {
         assert!(!wildcard_match("a*b", "a"));
         assert!(wildcard_match("", ""));
     }
+    #[test]
+    fn malformed_settings_are_errors_and_null_yields_defaults() {
+        assert!(Settings::from_json(&json!({ "run": 5 })).is_err());
+        assert!(Settings::from_json(&json!({ "rules": { "customizations": [{}] } })).is_err());
+        let null = Settings::from_json(&json!({ "stylelint": null })).unwrap();
+        assert_eq!(null.run_mode(), RunMode::OnType);
+    }
+
+    #[test]
+    fn wildcard_matching_handles_multiple_stars_and_literals() {
+        assert!(wildcard_match("**", "anything"));
+        assert!(wildcard_match("a*b*c", "axxbyyc"));
+        assert!(!wildcard_match("a*b*c", "axxbyy"));
+        assert!(wildcard_match("color-*-*", "color-hex-length"));
+        assert!(!wildcard_match("color-*-*", "color-hex"));
+        assert!(wildcard_match("literal", "literal"));
+        assert!(!wildcard_match("literal", "literals"));
+    }
 }

@@ -1786,7 +1786,9 @@ mod tests {
 
         async fn recv_method(&mut self, method: &str) -> Value {
             loop {
-                let value = self.recv().await;
+                let value = tokio::time::timeout(Duration::from_secs(5), self.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("timed out waiting for {method}"));
                 if value.get("method").and_then(Value::as_str) == Some(method) {
                     return value;
                 }
@@ -2188,6 +2190,61 @@ mod tests {
                 "result": null
             }))
             .await;
+    }
+
+    #[tokio::test]
+    async fn clear_all_problems_command_clears_published_diagnostics() {
+        let dir = TempDir::new("clear-problems");
+        dir.write(".stylelintrc.json", r#"{"rules":{"block-no-empty":true}}"#);
+        let uri = file_path_to_uri(&dir.0.join("a.css")).unwrap();
+        let mut client = TestClient::spawn(options(dir.0.clone()));
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": null,
+                    "rootUri": null,
+                    "capabilities": {},
+                    "workspaceFolders": [{"uri": file_path_to_uri(&dir.0).unwrap(), "name": "w"}]
+                }
+            }))
+            .await;
+        let _ = client.recv().await;
+        client
+            .send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
+            .await;
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": uri,
+                        "languageId": "css",
+                        "version": 1,
+                        "text": "a {}"
+                    }
+                }
+            }))
+            .await;
+        let publish = client.recv_method("textDocument/publishDiagnostics").await;
+        assert_eq!(
+            publish["params"]["diagnostics"].as_array().unwrap().len(),
+            1
+        );
+        let _ = client.recv_method("stylelint/status").await;
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "workspace/executeCommand",
+                "params": {"command": "stylelint.clearAllProblems", "arguments": []}
+            }))
+            .await;
+        let cleared = client.recv_method("textDocument/publishDiagnostics").await;
+        assert_eq!(cleared["params"]["diagnostics"], json!([]));
     }
 
     #[tokio::test]

@@ -313,4 +313,63 @@ mod tests {
             Position::new(1, 0)
         );
     }
+    #[test]
+    fn positions_clamp_out_of_range_lines_columns_and_utf16_offsets() {
+        let source = "a\r\nb\n";
+        let index = LineIndex::new(source);
+        assert_eq!(
+            position_from_line_col(source, &index, 99, 99),
+            position_from_line_col(source, &index, index.line_count(), 99),
+        );
+        assert_eq!(
+            position_from_line_col("a\nb", &LineIndex::new("a\nb"), 1, 99),
+            Position::new(0, 1)
+        );
+        assert_eq!(byte_offset_of_position("a\nb", Position::new(99, 0)), 3);
+        assert_eq!(byte_offset_of_position("a\nb", Position::new(1, 99)), 3);
+        assert_eq!(
+            byte_offset_of_position("\u{1F600}a", Position::new(0, 1)),
+            0,
+            "a position inside a surrogate pair clamps to the character start"
+        );
+        assert_eq!(
+            position_from_utf16_offset("\u{1F600}a", &LineIndex::new("\u{1F600}a"), 1),
+            Position::new(0, 0)
+        );
+        assert_eq!(
+            position_from_utf16_offset("\u{1F600}a", &LineIndex::new("\u{1F600}a"), 99),
+            Position::new(0, 3)
+        );
+        assert_eq!(
+            position_of_byte("\u{1F600}a", &LineIndex::new("\u{1F600}a"), 99),
+            Position::new(0, 3)
+        );
+    }
+
+    #[test]
+    fn apply_content_changes_swaps_a_reversed_range() {
+        let mut text = "abc".to_owned();
+        apply_content_changes(
+            &mut text,
+            &[partial(
+                Range::new(Position::new(0, 3), Position::new(0, 0)),
+                "x",
+            )],
+        );
+        assert_eq!(text, "x");
+    }
+
+    #[test]
+    fn range_of_warning_keeps_a_missing_end_at_the_start() {
+        let source = "a {}";
+        let index = LineIndex::new(source);
+        let warning = Warning {
+            line: Some(1),
+            column: Some(2),
+            ..Warning::default()
+        };
+        let range = range_of_warning(source, &index, &warning, 1);
+        assert_eq!(range.start, Position::new(0, 2));
+        assert_eq!(range.end, range.start);
+    }
 }
