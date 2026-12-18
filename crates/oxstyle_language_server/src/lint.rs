@@ -3,6 +3,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use oxstyle::{
@@ -83,9 +84,10 @@ pub(crate) struct Document {
     pub path: Option<PathBuf>,
     pub language_id: String,
     pub version: i32,
-    pub text: String,
-    pub entries: Vec<WarningEntry>,
-    pub diagnostics: Vec<Diagnostic>,
+    /// `Arc<String>` lets `didChange` mutate the buffer in place via `Arc::make_mut`.
+    #[allow(clippy::rc_buffer)]
+    pub text: Arc<String>,
+    pub entries: Arc<[WarningEntry]>,
 }
 
 #[derive(Default)]

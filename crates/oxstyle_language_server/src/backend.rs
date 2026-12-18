@@ -157,7 +157,7 @@ impl Backend {
                 Arc::clone(settings),
                 doc.path.clone(),
                 doc.language_id.clone(),
-                doc.text.clone(),
+                Arc::clone(&doc.text),
                 doc.version,
             )
         };
@@ -434,7 +434,8 @@ struct ValidationJob {
     settings: Arc<Settings>,
     path: Option<PathBuf>,
     language_id: String,
-    text: String,
+    #[allow(clippy::rc_buffer)]
+    text: Arc<String>,
     version: i32,
     notices: Vec<Notice>,
 }
@@ -497,9 +498,8 @@ fn prepare_validation(
         });
     };
     if !settings.validates(&doc.language_id) {
-        let had = !doc.diagnostics.is_empty();
-        doc.entries.clear();
-        doc.diagnostics.clear();
+        let had = !doc.entries.is_empty();
+        doc.entries = Arc::from(Vec::new());
         workspaces.remove(uri);
         return PreparedValidation::Immediate(ValidationOutcome {
             publish: had.then(Vec::new),
@@ -519,7 +519,7 @@ fn prepare_validation(
     };
     let path = doc.path.clone();
     let language_id = doc.language_id.clone();
-    let text = doc.text.clone();
+    let text = Arc::clone(&doc.text);
     let version = doc.version;
     PreparedValidation::Lint(Box::new(ValidationJob {
         workspace,
@@ -579,8 +579,7 @@ fn finish_validation(
             messages: Vec::new(),
         };
     };
-    doc.entries = entries;
-    doc.diagnostics = diagnostics.clone();
+    doc.entries = Arc::from(entries);
     ValidationOutcome {
         publish: Some(diagnostics),
         version: Some(doc.version),
@@ -613,7 +612,7 @@ async fn validate_document(client: Client, state: Arc<tokio::sync::Mutex<ServerS
                     &settings,
                     path.as_deref(),
                     &language_id,
-                    &text,
+                    text.as_str(),
                     None,
                 );
                 let mut notices = notices;
@@ -970,9 +969,8 @@ impl LanguageServer for Backend {
             path: uri_to_file_path(&uri),
             language_id: String::from(item.language_id),
             version: item.version,
-            text: item.text,
-            entries: Vec::new(),
-            diagnostics: Vec::new(),
+            text: Arc::new(item.text),
+            entries: Arc::from(Vec::new()),
         };
         self.state
             .lock()
@@ -992,7 +990,7 @@ impl LanguageServer for Backend {
             let Some(document) = state.documents.get_mut(&uri) else {
                 return;
             };
-            apply_content_changes(&mut document.text, &params.content_changes);
+            apply_content_changes(Arc::make_mut(&mut document.text), &params.content_changes);
             document.version = version;
         }
         self.register_formatter(&uri).await;
@@ -1026,7 +1024,7 @@ impl LanguageServer for Backend {
             if let Some(document) = state.documents.get_mut(&uri)
                 && let Some(text) = params.text
             {
-                document.text = text;
+                document.text = Arc::new(text);
             }
         }
         self.register_formatter(&uri).await;
@@ -1124,7 +1122,7 @@ impl LanguageServer for Backend {
         {
             return Ok(Some(Vec::new().into()));
         }
-        let text = &document.text;
+        let text = document.text.as_str();
         let line_start = byte_offset_of_position(text, Position::new(position.line, 0));
         let line_end = byte_offset_of_position(text, Position::new(position.line, u32::MAX));
         let cursor = byte_offset_of_position(text, position).min(text.len());
@@ -1144,7 +1142,7 @@ impl LanguageServer for Backend {
             .collect();
         let mut this_line = BTreeSet::new();
         let mut next_line = BTreeSet::new();
-        for entry in &document.entries {
+        for entry in document.entries.iter() {
             let diagnostic = &entry.diagnostic;
             let Some(code) = code_as_str(diagnostic.code.as_ref()) else {
                 continue;
@@ -1379,10 +1377,10 @@ impl LanguageServer for Backend {
         if !settings.validates(&doc.language_id) {
             return Ok(None);
         }
-        let text = doc.text.clone();
+        let text = Arc::clone(&doc.text);
         let options = params.options;
         let fixed_text = tokio::task::spawn_blocking(move || {
-            crate::formatting::format_document(&text, &options)
+            crate::formatting::format_document(text.as_str(), &options)
         })
         .await
         .map_err(|_| Error::internal_error())?;
@@ -1446,8 +1444,7 @@ impl LanguageServer for Backend {
                     let uris: Vec<Uri> = state.published.drain().collect();
                     for uri in &uris {
                         if let Some(doc) = state.documents.get_mut(uri) {
-                            doc.entries.clear();
-                            doc.diagnostics.clear();
+                            doc.entries = Arc::from(Vec::new());
                         }
                     }
                     uris
@@ -1513,8 +1510,7 @@ impl LanguageServer for Backend {
                         let version = {
                             let mut state = self.state.lock().await;
                             if let Some(doc) = state.documents.get_mut(&uri) {
-                                doc.entries = result.entries;
-                                doc.diagnostics = result.diagnostics.clone();
+                                doc.entries = Arc::from(result.entries);
                                 Some(doc.version)
                             } else {
                                 None
@@ -1616,7 +1612,7 @@ fn add_fix_all_for_rule_actions(
     units: u32,
 ) {
     let mut by_rule: RuleEditBatches<'_> = Vec::new();
-    for entry in &document.entries {
+    for entry in document.entries.iter() {
         let Some(edit_info) = &entry.fix else {
             continue;
         };
@@ -2379,14 +2375,13 @@ mod tests {
             path: None,
             language_id: "css".to_owned(),
             version: 1,
-            text: "abcd".to_owned(),
-            entries: vec![
+            text: Arc::new("abcd".to_owned()),
+            entries: Arc::from(vec![
                 fix_all_entry("zeta", 0, 1),
                 fix_all_entry("alpha", 0, 1),
                 fix_all_entry("zeta", 2, 3),
                 fix_all_entry("alpha", 2, 3),
-            ],
-            diagnostics: Vec::new(),
+            ]),
         };
         let mut actions = Vec::new();
         add_fix_all_for_rule_actions(&document, &mut actions, "abcd", 0);
@@ -2422,9 +2417,8 @@ mod tests {
             path: None,
             language_id: "css".to_owned(),
             version: 1,
-            text: "\u{feff}a {}".to_owned(),
-            entries: Vec::new(),
-            diagnostics: Vec::new(),
+            text: Arc::new("\u{feff}a {}".to_owned()),
+            entries: Arc::from(Vec::new()),
         };
         let (range, new_text) =
             first_text_edit(disable_file_action(&document, "block-no-empty", "\n"));
@@ -2447,7 +2441,7 @@ mod tests {
         );
 
         let mut shebang = document.clone();
-        shebang.text = "\u{feff}#!/usr/bin/css\na {}".to_owned();
+        shebang.text = Arc::new("\u{feff}#!/usr/bin/css\na {}".to_owned());
         let (range, _) = first_text_edit(disable_file_action(&shebang, "block-no-empty", "\n"));
         assert_eq!(range.start, Position::new(1, 0));
     }
