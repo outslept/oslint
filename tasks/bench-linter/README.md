@@ -26,6 +26,9 @@ Requirements:
 -   Git
 -   [hyperfine](https://github.com/sharkdp/hyperfine)
 
+On Windows, run the scripts from Git Bash or MSYS2 UCRT64 and make sure
+`hyperfine` is on `PATH`.
+
 ```sh
 ./init.sh
 ```
@@ -62,3 +65,63 @@ or `./bench-bootstrap/bench.sh --runs 3`.
 Both commands are allowed to exit non-zero because the target repositories
 contain existing Stylelint violations; hyperfine ignores the exit status with
 `--ignore-failure`.
+
+## Results
+
+Single-machine results are committed from time to time; run `./bench-all.sh`
+locally to reproduce them.
+
+### Windows 10 Pro (UCRT64)
+
+-   CPU: 11th Gen Intel Core i3-1115G4 (2 cores / 4 threads, 3.00 GHz)
+-   RAM: 8 GB
+-   OS: Windows 10 Pro (build 19045)
+-   Node.js: 26.13.0
+-   Stylelint: 18.2.0 (`stylelint-config-standard` 41.1.0,
+    `stylelint-config-standard-scss` 18.0.0, `stylelint-config-standard-less`
+    5.0.1)
+-   oslint: release build from this repository
+
+| Benchmark | oslint | Stylelint | Stylelint is |
+| --- | --- | --- | --- |
+| Bootstrap SCSS | 186.5 ms ± 8.8 ms | 1839.5 ms ± 85.4 ms | 9.9x slower |
+| Vant Less | 62.6 ms ± 5.4 ms | 1104.4 ms ± 11.0 ms | 17.6x slower |
+| Animate.css | 24.0 ms ± 1.8 ms | 750.7 ms ± 6.2 ms | 31.3x slower |
+
+Raw hyperfine output:
+
+Bootstrap SCSS:
+
+```text
+Benchmark 1: oslint (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    186.5 ms  ±     8.8 ms     178.1 ms  …   211.9 ms
+
+Benchmark 2: stylelint (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1839.5 ms  ±    85.4 ms    1770.7 ms  …  2053.1 ms          +886.3%  (9.9x slower)
+```
+
+Vant Less:
+
+```text
+Benchmark 1: oslint (45 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     62.6 ms  ±     5.4 ms      55.5 ms  …    88.6 ms
+
+Benchmark 2: stylelint (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1104.4 ms  ±    11.0 ms    1089.9 ms  …  1123.9 ms         +1664.4%  (17.6x slower)
+```
+
+Animate.css:
+
+```text
+Benchmark 1: oslint (130 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.0 ms  ±     1.8 ms      21.8 ms  …    30.6 ms
+
+Benchmark 2: stylelint (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    750.7 ms  ±     6.2 ms     737.8 ms  …   758.7 ms         +3025.0%  (31.3x slower)
+```
