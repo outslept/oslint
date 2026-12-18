@@ -1,5 +1,5 @@
 // Records `snapshots/formatters.snap`: what the real formatters of Stylelint print for
-// fixed inputs. The tests of `crates/oxstyle/src/format.rs` compare the Rust formatters
+// fixed inputs. The tests of `crates/oxstyle_report/src/format.rs` compare the Rust formatters
 // with it.
 //
 //   node tasks/conformance/scripts/formatters.mjs
@@ -51,8 +51,14 @@ const res = (source, warnings, extra = {}) => {
   };
 };
 
-const meta = (...names) =>
-  Object.fromEntries(names.map((n) => [n, { url: `https://stylelint.io/user-guide/rules/${n}/` }]));
+const meta = (...entries) =>
+  Object.fromEntries(
+    entries.map((entry) => {
+      const [name, extra] = typeof entry === 'string' ? [entry, {}] : entry;
+
+      return [name, { url: `https://stylelint.io/user-guide/rules/${name}/`, ...extra }];
+    }),
+  );
 
 const long =
   'Expected "' + 'very-long-value '.repeat(12) + '" to be shorter (declaration-property-value-no-unknown)';
@@ -125,6 +131,25 @@ const cases = [
       res('/work/b.css', [warn(1, 1, 'block-no-empty', 'warning', empty)]),
     ],
     ruleMetadata: meta('color-no-invalid-hex', 'block-no-empty'),
+  },
+  {
+    name: 'fixable-and-deprecated-metadata',
+    results: [
+      res('/work/a.css', [
+        warn(
+          1,
+          1,
+          'color-hex-length',
+          'error',
+          'Expected "#FFFFFF" to be "#fff" (color-hex-length)',
+        ),
+        warn(2, 1, 'legacy-rule', 'warning', 'Unexpected legacy thing (legacy-rule)'),
+      ]),
+    ],
+    ruleMetadata: meta(
+      ['color-hex-length', { fixable: true, deprecated: true }],
+      ['legacy-rule', { fixable: 1 }],
+    ),
   },
   {
     name: 'deprecations-and-invalid-options',

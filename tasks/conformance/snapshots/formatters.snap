@@ -345,6 +345,49 @@
    }
   },
   {
+   "name": "fixable-and-deprecated-metadata",
+   "results": [
+    {
+     "source": "/work/a.css",
+     "deprecations": [],
+     "invalidOptionWarnings": [],
+     "parseErrors": [],
+     "errored": true,
+     "warnings": [
+      {
+       "line": 1,
+       "column": 1,
+       "endLine": 1,
+       "endColumn": 2,
+       "rule": "color-hex-length",
+       "severity": "error",
+       "text": "Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length)"
+      },
+      {
+       "line": 2,
+       "column": 1,
+       "endLine": 2,
+       "endColumn": 2,
+       "rule": "legacy-rule",
+       "severity": "warning",
+       "text": "Unexpected legacy thing (legacy-rule)"
+      }
+     ]
+    }
+   ],
+   "ruleMetadata": {
+    "color-hex-length": {
+     "url": "https://stylelint.io/user-guide/rules/color-hex-length/",
+     "fixable": true,
+     "deprecated": true
+    },
+    "legacy-rule": {
+     "url": "https://stylelint.io/user-guide/rules/legacy-rule/",
+     "fixable": 1
+    }
+   }
+  },
+  {
    "name": "deprecations-and-invalid-options",
    "results": [
     {
@@ -914,6 +957,60 @@
    "case": "many-rules",
    "formatter": "verbose",
    "expected": "\na.css\n  1:1  ×  Unexpected invalid hex color \"#0\"  color-no-invalid-hex\n  2:1  ×  Unexpected invalid hex color \"#1\"  color-no-invalid-hex\n  3:1  ×  Unexpected invalid hex color \"#2\"  color-no-invalid-hex\n  4:1  ‼  Unexpected empty block             block-no-empty\n\nb.css\n  1:1  ‼  Unexpected empty block  block-no-empty\n\n× 5 problems (3 errors, 2 warnings)\n\n2 sources checked\n  /work/a.css\n  /work/b.css\n\n3 errors found\n  color-no-invalid-hex: 3\n\n2 warnings found\n  block-no-empty: 2\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length)\n/work/a.css: line 2, col 1, warning - Unexpected legacy thing (legacy-rule)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"},{\"line\":2,\"column\":1,\"endLine\":2,\"endColumn\":2,\"rule\":\"legacy-rule\",\"severity\":\"warning\",\"text\":\"Unexpected legacy thing (legacy-rule)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "string",
+   "expected": "\na.css\n  1:1  ×  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ‼  Unexpected legacy thing          legacy-rule\n\n× 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  legacy-rule:\n    - message: \"Unexpected legacy thing (legacy-rule)\"\n      severity: warning\n      line: 2\n      column: 1\n      endLine: 2\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length) [error]\n/work/a.css:2:1: Unexpected legacy thing (legacy-rule) [warning]\n\n2 problems (1 error, 1 warning)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "verbose",
+   "expected": "\na.css\n  1:1  ×  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ‼  Unexpected legacy thing          legacy-rule\n\n× 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1 (maybe fixable, deprecated)\n\n1 warning found\n  legacy-rule: 1 (maybe fixable)\n\n",
    "variant": {
     "platform": "win32",
     "env": {}
@@ -1602,6 +1699,72 @@
    "case": "many-rules",
    "formatter": "verbose",
    "expected": "\na.css\n  1:1  ✖  Unexpected invalid hex color \"#0\"  color-no-invalid-hex\n  2:1  ✖  Unexpected invalid hex color \"#1\"  color-no-invalid-hex\n  3:1  ✖  Unexpected invalid hex color \"#2\"  color-no-invalid-hex\n  4:1  ⚠  Unexpected empty block             block-no-empty\n\nb.css\n  1:1  ⚠  Unexpected empty block  block-no-empty\n\n✖ 5 problems (3 errors, 2 warnings)\n\n2 sources checked\n  /work/a.css\n  /work/b.css\n\n3 errors found\n  color-no-invalid-hex: 3\n\n2 warnings found\n  block-no-empty: 2\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length)\n/work/a.css: line 2, col 1, warning - Unexpected legacy thing (legacy-rule)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"},{\"line\":2,\"column\":1,\"endLine\":2,\"endColumn\":2,\"rule\":\"legacy-rule\",\"severity\":\"warning\",\"text\":\"Unexpected legacy thing (legacy-rule)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "string",
+   "expected": "\na.css\n  1:1  ✖  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ⚠  Unexpected legacy thing          legacy-rule\n\n✖ 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  legacy-rule:\n    - message: \"Unexpected legacy thing (legacy-rule)\"\n      severity: warning\n      line: 2\n      column: 1\n      endLine: 2\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length) [error]\n/work/a.css:2:1: Unexpected legacy thing (legacy-rule) [warning]\n\n2 problems (1 error, 1 warning)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "verbose",
+   "expected": "\na.css\n  1:1  ✖  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ⚠  Unexpected legacy thing          legacy-rule\n\n✖ 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1 (maybe fixable, deprecated)\n\n1 warning found\n  legacy-rule: 1 (maybe fixable)\n\n",
    "variant": {
     "platform": "win32",
     "env": {
@@ -2375,6 +2538,78 @@
    "case": "many-rules",
    "formatter": "verbose",
    "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected invalid hex color \"#0\"  \u001b[2mcolor-no-invalid-hex\u001b[22m\n  \u001b[2m2:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected invalid hex color \"#1\"  \u001b[2mcolor-no-invalid-hex\u001b[22m\n  \u001b[2m3:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected invalid hex color \"#2\"  \u001b[2mcolor-no-invalid-hex\u001b[22m\n  \u001b[2m4:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected empty block             \u001b[2mblock-no-empty\u001b[22m\n\nb.css\n  \u001b[2m1:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 5 problems (\u001b[31m3 errors\u001b[39m, \u001b[33m2 warnings\u001b[39m)\n\n\u001b[4m2 sources checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\u001b[33m  /work/b.css\n\u001b[39m\n\u001b[4m3 errors found\n\u001b[24m\u001b[2m  color-no-invalid-hex: 3\n\u001b[22m\n\u001b[4m2 warnings found\n\u001b[24m\u001b[2m  block-no-empty: 2\n\u001b[22m\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length)\n/work/a.css: line 2, col 1, warning - Unexpected legacy thing (legacy-rule)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"},{\"line\":2,\"column\":1,\"endLine\":2,\"endColumn\":2,\"rule\":\"legacy-rule\",\"severity\":\"warning\",\"text\":\"Unexpected legacy thing (legacy-rule)\"}]}]",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "string",
+   "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#FFFFFF\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n  \u001b[2m2:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected legacy thing          \u001b[2mlegacy-rule\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m1 error\u001b[39m, \u001b[33m1 warning\u001b[39m)\n  1 error potentially fixable with the \"--fix\" option.\n\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  legacy-rule:\n    - message: \"Unexpected legacy thing (legacy-rule)\"\n      severity: warning\n      line: 2\n      column: 1\n      endLine: 2\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length) [error]\n/work/a.css:2:1: Unexpected legacy thing (legacy-rule) [warning]\n\n2 problems (1 error, 1 warning)\n",
+   "variant": {
+    "platform": "win32",
+    "env": {
+     "FORCE_COLOR": "1",
+     "WT_SESSION": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "verbose",
+   "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#FFFFFF\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n  \u001b[2m2:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected legacy thing          \u001b[2mlegacy-rule\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m1 error\u001b[39m, \u001b[33m1 warning\u001b[39m)\n  1 error potentially fixable with the \"--fix\" option.\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  color-hex-length: 1 (maybe fixable, deprecated)\n\u001b[22m\n\u001b[4m1 warning found\n\u001b[24m\u001b[2m  legacy-rule: 1 (maybe fixable)\n\u001b[22m\n",
    "variant": {
     "platform": "win32",
     "env": {
@@ -3032,6 +3267,60 @@
    }
   },
   {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length)\n/work/a.css: line 2, col 1, warning - Unexpected legacy thing (legacy-rule)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"},{\"line\":2,\"column\":1,\"endLine\":2,\"endColumn\":2,\"rule\":\"legacy-rule\",\"severity\":\"warning\",\"text\":\"Unexpected legacy thing (legacy-rule)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "string",
+   "expected": "\na.css\n  1:1  ✖  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ⚠  Unexpected legacy thing          legacy-rule\n\n✖ 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  legacy-rule:\n    - message: \"Unexpected legacy thing (legacy-rule)\"\n      severity: warning\n      line: 2\n      column: 1\n      endLine: 2\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length) [error]\n/work/a.css:2:1: Unexpected legacy thing (legacy-rule) [warning]\n\n2 problems (1 error, 1 warning)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "verbose",
+   "expected": "\na.css\n  1:1  ✖  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ⚠  Unexpected legacy thing          legacy-rule\n\n✖ 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1 (maybe fixable, deprecated)\n\n1 warning found\n  legacy-rule: 1 (maybe fixable)\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {}
+   }
+  },
+  {
    "case": "deprecations-and-invalid-options",
    "formatter": "compact",
    "expected": "/work/a.css: line 1, col 1, error - Unexpected empty block (block-no-empty)\n",
@@ -3714,6 +4003,72 @@
    "case": "many-rules",
    "formatter": "verbose",
    "expected": "\na.css\n  1:1  ×  Unexpected invalid hex color \"#0\"  color-no-invalid-hex\n  2:1  ×  Unexpected invalid hex color \"#1\"  color-no-invalid-hex\n  3:1  ×  Unexpected invalid hex color \"#2\"  color-no-invalid-hex\n  4:1  ‼  Unexpected empty block             block-no-empty\n\nb.css\n  1:1  ‼  Unexpected empty block  block-no-empty\n\n× 5 problems (3 errors, 2 warnings)\n\n2 sources checked\n  /work/a.css\n  /work/b.css\n\n3 errors found\n  color-no-invalid-hex: 3\n\n2 warnings found\n  block-no-empty: 2\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length)\n/work/a.css: line 2, col 1, warning - Unexpected legacy thing (legacy-rule)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"},{\"line\":2,\"column\":1,\"endLine\":2,\"endColumn\":2,\"rule\":\"legacy-rule\",\"severity\":\"warning\",\"text\":\"Unexpected legacy thing (legacy-rule)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "string",
+   "expected": "\na.css\n  1:1  ×  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ‼  Unexpected legacy thing          legacy-rule\n\n× 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  legacy-rule:\n    - message: \"Unexpected legacy thing (legacy-rule)\"\n      severity: warning\n      line: 2\n      column: 1\n      endLine: 2\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length) [error]\n/work/a.css:2:1: Unexpected legacy thing (legacy-rule) [warning]\n\n2 problems (1 error, 1 warning)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "TERM": "linux"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "verbose",
+   "expected": "\na.css\n  1:1  ×  Expected \"#FFFFFF\" to be \"#fff\"  color-hex-length\n  2:1  ‼  Unexpected legacy thing          legacy-rule\n\n× 2 problems (1 error, 1 warning)\n  1 error potentially fixable with the \"--fix\" option.\n\n1 source checked\n  /work/a.css\n\n1 error found\n  color-hex-length: 1 (maybe fixable, deprecated)\n\n1 warning found\n  legacy-rule: 1 (maybe fixable)\n\n",
    "variant": {
     "platform": "linux",
     "env": {
@@ -4440,6 +4795,72 @@
    "case": "many-rules",
    "formatter": "verbose",
    "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected invalid hex color \"#0\"  \u001b[2mcolor-no-invalid-hex\u001b[22m\n  \u001b[2m2:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected invalid hex color \"#1\"  \u001b[2mcolor-no-invalid-hex\u001b[22m\n  \u001b[2m3:1\u001b[22m  \u001b[31m✖\u001b[39m  Unexpected invalid hex color \"#2\"  \u001b[2mcolor-no-invalid-hex\u001b[22m\n  \u001b[2m4:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected empty block             \u001b[2mblock-no-empty\u001b[22m\n\nb.css\n  \u001b[2m1:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected empty block  \u001b[2mblock-no-empty\u001b[22m\n\n\u001b[31m✖\u001b[39m 5 problems (\u001b[31m3 errors\u001b[39m, \u001b[33m2 warnings\u001b[39m)\n\n\u001b[4m2 sources checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\u001b[33m  /work/b.css\n\u001b[39m\n\u001b[4m3 errors found\n\u001b[24m\u001b[2m  color-no-invalid-hex: 3\n\u001b[22m\n\u001b[4m2 warnings found\n\u001b[24m\u001b[2m  block-no-empty: 2\n\u001b[22m\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "compact",
+   "expected": "/work/a.css: line 1, col 1, error - Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length)\n/work/a.css: line 2, col 1, warning - Unexpected legacy thing (legacy-rule)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "json",
+   "expected": "[{\"source\":\"/work/a.css\",\"deprecations\":[],\"invalidOptionWarnings\":[],\"parseErrors\":[],\"errored\":true,\"warnings\":[{\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":2,\"rule\":\"color-hex-length\",\"severity\":\"error\",\"text\":\"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"},{\"line\":2,\"column\":1,\"endLine\":2,\"endColumn\":2,\"rule\":\"legacy-rule\",\"severity\":\"warning\",\"text\":\"Unexpected legacy thing (legacy-rule)\"}]}]",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "string",
+   "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#FFFFFF\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n  \u001b[2m2:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected legacy thing          \u001b[2mlegacy-rule\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m1 error\u001b[39m, \u001b[33m1 warning\u001b[39m)\n  1 error potentially fixable with the \"--fix\" option.\n\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "tap",
+   "expected": "TAP version 14\n1..1\nnot ok 1 - /work/a.css\n  ---\n  color-hex-length:\n    - message: \"Expected \\\"#FFFFFF\\\" to be \\\"#fff\\\" (color-hex-length)\"\n      severity: error\n      line: 1\n      column: 1\n      endLine: 1\n      endColumn: 2\n  legacy-rule:\n    - message: \"Unexpected legacy thing (legacy-rule)\"\n      severity: warning\n      line: 2\n      column: 1\n      endLine: 2\n      endColumn: 2\n  ...\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "unix",
+   "expected": "/work/a.css:1:1: Expected \"#FFFFFF\" to be \"#fff\" (color-hex-length) [error]\n/work/a.css:2:1: Unexpected legacy thing (legacy-rule) [warning]\n\n2 problems (1 error, 1 warning)\n",
+   "variant": {
+    "platform": "linux",
+    "env": {
+     "FORCE_COLOR": "1"
+    }
+   }
+  },
+  {
+   "case": "fixable-and-deprecated-metadata",
+   "formatter": "verbose",
+   "expected": "\na.css\n  \u001b[2m1:1\u001b[22m  \u001b[31m✖\u001b[39m  Expected \"#FFFFFF\" to be \"#fff\"  \u001b[2mcolor-hex-length\u001b[22m\n  \u001b[2m2:1\u001b[22m  \u001b[33m⚠\u001b[39m  Unexpected legacy thing          \u001b[2mlegacy-rule\u001b[22m\n\n\u001b[31m✖\u001b[39m 2 problems (\u001b[31m1 error\u001b[39m, \u001b[33m1 warning\u001b[39m)\n  1 error potentially fixable with the \"--fix\" option.\n\n\u001b[4m1 source checked\n\u001b[24m\u001b[31m  /work/a.css\n\u001b[39m\n\u001b[4m1 error found\n\u001b[24m\u001b[2m  color-hex-length: 1 (maybe fixable, deprecated)\n\u001b[22m\n\u001b[4m1 warning found\n\u001b[24m\u001b[2m  legacy-rule: 1 (maybe fixable)\n\u001b[22m\n",
    "variant": {
     "platform": "linux",
     "env": {

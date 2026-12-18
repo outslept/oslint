@@ -1071,6 +1071,16 @@ mod tests {
             format!("{:?}", text.chars().take(400).collect::<String>())
         }
 
+        fn js_truthy(value: &Value) -> bool {
+            match value {
+                Value::Null => false,
+                Value::Bool(value) => *value,
+                Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+                Value::String(text) => !text.is_empty(),
+                Value::Array(_) | Value::Object(_) => true,
+            }
+        }
+
         fn prepare(case: &Value) -> Prepared {
             let mut prepared = Prepared {
                 entries: Vec::new(),
@@ -1124,12 +1134,19 @@ mod tests {
                 });
             }
             for (name, meta) in case["ruleMetadata"].as_object().expect("ruleMetadata") {
+                let fixable = if meta["fixable"] == Value::Bool(true) {
+                    Fixable::Yes
+                } else if js_truthy(&meta["fixable"]) {
+                    Fixable::TruthyOnly
+                } else {
+                    Fixable::No
+                };
                 prepared.metadata.insert(
                     name.clone(),
                     RuleMetadata {
                         url: meta["url"].as_str().map(str::to_owned),
-                        deprecated: false,
-                        fixable: Fixable::No,
+                        deprecated: js_truthy(&meta["deprecated"]),
+                        fixable,
                     },
                 );
             }

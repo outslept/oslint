@@ -694,10 +694,24 @@ pub fn format_lint_report(
             metadata
                 .iter()
                 .map(|(name, meta)| {
-                    let fixable = if meta.get("fixable").and_then(Value::as_bool) == Some(true) {
-                        Fixable::Yes
-                    } else {
-                        Fixable::No
+                    let fixable = match meta.get("fixable") {
+                        Some(Value::Bool(true)) => Fixable::Yes,
+                        Some(Value::Bool(false)) | Some(Value::Null) | None => Fixable::No,
+                        Some(Value::Number(number)) => {
+                            if number.as_f64().is_some_and(|number| number != 0.0) {
+                                Fixable::TruthyOnly
+                            } else {
+                                Fixable::No
+                            }
+                        }
+                        Some(Value::String(text)) => {
+                            if text.is_empty() {
+                                Fixable::No
+                            } else {
+                                Fixable::TruthyOnly
+                            }
+                        }
+                        Some(Value::Array(_) | Value::Object(_)) => Fixable::TruthyOnly,
                     };
                     (
                         name.clone(),
