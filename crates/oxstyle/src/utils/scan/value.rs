@@ -8,7 +8,7 @@ use crate::utils::{
 use oxc_css_parser::{Span, ast::Declaration};
 
 /// Lexical category assigned by [`tokenize_value`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueTokenKind {
     /// Identifier-like text, including names starting with `$` or `@`.
     Ident,
@@ -38,7 +38,7 @@ pub enum ValueTokenKind {
 }
 
 /// A token borrowed from a raw declaration value or other CSS fragment.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct ValueToken<'a> {
     /// Lexical category of the token.
     pub kind: ValueTokenKind,
@@ -236,6 +236,66 @@ impl<'a> Iterator for ValueTokens<'a> {
             });
         }
         None
+    }
+}
+
+const VALUE_TOKEN_INLINE_CAPACITY: usize = 32;
+
+const EMPTY_VALUE_TOKEN: ValueToken<'static> = ValueToken {
+    kind: ValueTokenKind::Other,
+    raw: "",
+    span: Span { start: 0, end: 0 },
+};
+
+/// A small inline buffer for collected [`ValueToken`]s. Values with at most
+/// [`Self::INLINE_CAPACITY`] tokens avoid a heap allocation; longer token lists
+/// spill into a `Vec`.
+pub struct ValueTokenBuffer<'a> {
+    inline: [ValueToken<'a>; VALUE_TOKEN_INLINE_CAPACITY],
+    len: usize,
+    spill: Vec<ValueToken<'a>>,
+}
+
+impl<'a> ValueTokenBuffer<'a> {
+    /// Number of tokens stored inline on the stack before spilling.
+    pub const INLINE_CAPACITY: usize = VALUE_TOKEN_INLINE_CAPACITY;
+
+    /// Creates an empty buffer.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            inline: [EMPTY_VALUE_TOKEN; VALUE_TOKEN_INLINE_CAPACITY],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    /// Replaces the buffer contents with `tokens`.
+    pub fn fill(&mut self, tokens: impl Iterator<Item = ValueToken<'a>>) {
+        self.len = 0;
+        self.spill.clear();
+        for token in tokens {
+            if !self.spill.is_empty() {
+                self.spill.push(token);
+            } else if self.len < Self::INLINE_CAPACITY {
+                self.inline[self.len] = token;
+                self.len += 1;
+            } else {
+                self.spill.extend_from_slice(&self.inline[..self.len]);
+                self.spill.push(token);
+                self.len = 0;
+            }
+        }
+    }
+
+    /// Returns the collected tokens as a slice.
+    #[must_use]
+    pub fn as_slice(&self) -> &[ValueToken<'a>] {
+        if self.spill.is_empty() {
+            &self.inline[..self.len]
+        } else {
+            &self.spill
+        }
     }
 }
 

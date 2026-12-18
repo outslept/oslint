@@ -11,11 +11,11 @@ use crate::{
     lint::semantic::{AstKind, AstNode},
     utils::{
         COLOR_PROPERTIES, FONT_FAMILY_KEYWORDS, NAMED_COLORS_KEYWORDS, OptionMatcher,
-        SYSTEM_COLORS_KEYWORDS, UNITS, ValueToken, ValueTokenKind, contains_ascii_case_insensitive,
-        decl_value_span, find_matching_paren_escaped, function_ident, ident_name,
-        in_set_ignore_case, is_custom_property, is_math_function, is_standard_syntax_value,
-        options_matches, parse_property_matcher_entries, skip_comment, skip_escape, skip_quoted,
-        syntax::is_valid_hex, tokenize_value,
+        SYSTEM_COLORS_KEYWORDS, UNITS, ValueToken, ValueTokenBuffer, ValueTokenKind,
+        contains_ascii_case_insensitive, decl_value_span, find_matching_paren_escaped,
+        function_ident, ident_name, in_set_ignore_case, is_custom_property, is_math_function,
+        is_standard_syntax_value, options_matches, parse_property_matcher_entries, skip_comment,
+        skip_escape, skip_quoted, tokenize_value, value_tokens,
     },
 };
 
@@ -398,7 +398,7 @@ fn ident<'a>(value: &'a ComponentValue<'a>) -> Option<&'a str> {
 
 /// Checks if a color function call (`rgb`, `rgba`, `hsl`, `hsla`, `color-mix`) has invalid arguments.
 fn invalid_color_call(name: &str, func: &Function<'_>) -> bool {
-    if name == "color-mix" {
+    if name.eq_ignore_ascii_case("color-mix") {
         let args = func.args;
         if let [first, second, ..] = args
             && ident(first).is_some_and(|id| id.eq_ignore_ascii_case("in"))
@@ -408,7 +408,9 @@ fn invalid_color_call(name: &str, func: &Function<'_>) -> bool {
         }
         return false;
     }
-    if !matches!(name, "rgb" | "rgba" | "hsl" | "hsla") {
+    let is_rgb = name.eq_ignore_ascii_case("rgb") || name.eq_ignore_ascii_case("rgba");
+    let is_legacy = is_rgb || name.eq_ignore_ascii_case("hsl") || name.eq_ignore_ascii_case("hsla");
+    if !is_legacy {
         return false;
     }
     let args = func.args;
@@ -449,9 +451,9 @@ fn invalid_color_call(name: &str, func: &Function<'_>) -> bool {
         matches!(
             channel,
             ComponentValue::HexColor(_) | ComponentValue::Delimiter(_)
-        ) || (matches!(name, "rgb" | "rgba") && matches!(channel, ComponentValue::Dimension(_)))
+        ) || (is_rgb && matches!(channel, ComponentValue::Dimension(_)))
             || (relative
-                && matches!(name, "rgb" | "rgba")
+                && is_rgb
                 && ident(channel).is_some_and(|id| {
                     !["r", "g", "b", "alpha", "none"]
                         .iter()
@@ -474,19 +476,18 @@ fn typed_mismatch(prop: &str, decl: &Declaration<'_>) -> Option<Span> {
         let Some(name) = function_ident(func) else {
             continue;
         };
-        let name = name.name.to_ascii_lowercase();
-        let invalid = if length && name == "calc" {
+        let name = name.name;
+        let invalid = if length && name.eq_ignore_ascii_case("calc") {
             matches!(func.args, [arg] if is_number_calc(arg))
-        } else if length && name == "calc-size" {
+        } else if length && name.eq_ignore_ascii_case("calc-size") {
             matches!(func.args, [basis, comma, ..] if is_comma(comma)
                 && ident(basis).is_some_and(|id| !is_sizing_keyword(id) && ![
                     "auto", "any", "contain", "e", "pi", "infinity", "-infinity", "nan",
                 ].iter().any(|keyword| id.eq_ignore_ascii_case(keyword))))
-        } else if color && (is_math_function(&name) || name == "random") {
+        } else if color && (is_math_function(name) || name.eq_ignore_ascii_case("random")) {
             true
         } else {
-            (color || matches!(prop, "background" | "box-shadow"))
-                && invalid_color_call(&name, func)
+            (color || matches!(prop, "background" | "box-shadow")) && invalid_color_call(name, func)
         };
         if invalid {
             return Some(func.span);
@@ -505,7 +506,8 @@ fn color_count(tokens: &[ValueToken<'_>]) -> Option<usize> {
             let next = tokens.get(i + 1)?;
             if token.span.end != next.span.start
                 || next.kind != ValueTokenKind::Ident
-                || !is_valid_hex(&format!("#{}", next.raw))
+                || !matches!(next.raw.len(), 3 | 4 | 6 | 8)
+                || !next.raw.bytes().all(|byte| byte.is_ascii_hexdigit())
             {
                 return None;
             }
@@ -1872,8 +1874,8 @@ impl DeclarationPropertyValueNoUnknown {
             return;
         }
         let source = ctx.source;
-        let needs_custom_props =
-            is_custom_property(prop) || contains_ascii_case_insensitive(value, b"var(");
+        let has_var = contains_ascii_case_insensitive(value, b"var(");
+        let needs_custom_props = is_custom_property(prop) || has_var;
         let custom_props = if needs_custom_props {
             Some(state.custom_properties(source))
         } else {
@@ -1886,12 +1888,18 @@ impl DeclarationPropertyValueNoUnknown {
         {
             return;
         }
-        let lower = prop.to_ascii_lowercase();
+        let lower_owned;
+        let lower = if prop.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            lower_owned = prop.to_ascii_lowercase();
+            lower_owned.as_str()
+        } else {
+            prop
+        };
         {
             let language = ctx.language();
             let property_grammar = self
                 .properties_syntax
-                .get(&lower)
+                .get(lower)
                 .map(String::as_str)
                 .or_else(|| language.property_grammar(prop));
             if let Some(grammar) = property_grammar {
@@ -1932,11 +1940,9 @@ impl DeclarationPropertyValueNoUnknown {
             .as_ref()
             .and_then(|cp| cp.typed.get(prop))
             .map(|reg| reg.syntax.as_str());
-        if contains_ascii_case_insensitive(value, b"var(")
-            && let Some(cp) = &custom_props
-        {
+        if has_var && let Some(cp) = &custom_props {
             if let Some(((start, end), var_fns, unknown_val)) =
-                check_var_substitutions(self, prop, &lower, value, cp)
+                check_var_substitutions(self, prop, lower, value, cp)
             {
                 let report_span = Span {
                     start: span.start + start as u32,
@@ -1954,24 +1960,24 @@ impl DeclarationPropertyValueNoUnknown {
             if matches_registered_syntax(reg, value) {
                 return;
             }
-            let tokens = tokenize_value(ctx.source, span);
-            let (report_span, unknown_val) = if let Some(first) = tokens.first() {
-                let s = Span {
-                    start: first.span.start,
-                    end: span.end,
+            let (report_span, unknown_val) =
+                if let Some(first) = value_tokens(ctx.source, span).next() {
+                    let s = Span {
+                        start: first.span.start,
+                        end: span.end,
+                    };
+                    (s, ctx.slice(s).trim())
+                } else {
+                    let rest = &ctx.source[span.start as usize..];
+                    let start = span.start + (rest.len() - rest.trim_start().len()) as u32;
+                    (
+                        Span {
+                            start,
+                            end: start + 1,
+                        },
+                        "",
+                    )
                 };
-                (s, ctx.slice(s).trim())
-            } else {
-                let rest = &ctx.source[span.start as usize..];
-                let start = span.start + (rest.len() - rest.trim_start().len()) as u32;
-                (
-                    Span {
-                        start,
-                        end: start + 1,
-                    },
-                    "",
-                )
-            };
             ctx.report(
                 self.rule_name,
                 report_span,
@@ -1979,22 +1985,24 @@ impl DeclarationPropertyValueNoUnknown {
             );
             return;
         }
-        let tokens = tokenize_value(ctx.source, span);
+        let mut token_buffer = ValueTokenBuffer::new();
+        token_buffer.fill(value_tokens(ctx.source, span));
+        let tokens = token_buffer.as_slice();
         let typed = if ctx.syntax == Syntax::Css && !decl.value_is_raw {
-            typed_mismatch(&lower, decl)
+            typed_mismatch(lower, decl)
         } else {
             None
         };
         let report_span = if let Some(mismatch) =
-            typed.or_else(|| font_or_edge_mismatch(&lower, &tokens))
+            typed.or_else(|| font_or_edge_mismatch(lower, tokens))
         {
             mismatch
         } else {
-            if known_value(&lower, value, &tokens) != Some(false) {
+            if known_value(lower, value, tokens) != Some(false) {
                 return;
             }
             if let Some(bad) = tokens.iter().find(|token| {
-                known_length_property(&lower, token.raw, std::slice::from_ref(token)) == Some(false)
+                known_length_property(lower, token.raw, std::slice::from_ref(token)) == Some(false)
             }) {
                 bad.span
             } else if let Some(first) = tokens.first() {
