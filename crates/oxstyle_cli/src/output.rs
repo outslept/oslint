@@ -21,15 +21,6 @@ pub(super) fn has_output(report: &str, code_printed: bool) -> bool {
     !report.is_empty() || code_printed
 }
 
-/// Wraps `text` in an SGR sequence with the open code `open` and reset code `close`.
-fn style_sgr(colored: bool, open: &str, close: &str, text: &str) -> String {
-    if colored {
-        format!("\u{1b}[{open}m{text}\u{1b}[{close}m")
-    } else {
-        text.to_owned()
-    }
-}
-
 /// Text printed after the report when `--max-warnings` is exceeded.
 pub(super) fn max_warnings_exceeded_text(
     found: usize,
@@ -37,9 +28,30 @@ pub(super) fn max_warnings_exceeded_text(
     colored: bool,
     eol: &str,
 ) -> String {
-    let label = style_sgr(colored, "31", "39", "Max warnings exceeded: ");
-    let allowed = style_sgr(colored, "2", "22", &format!("{max} allowed{eol}{eol}"));
-    format!("{eol}{label}{found} found. {allowed}")
+    use std::fmt::Write as _;
+
+    let mut output = String::with_capacity(eol.len() * 2 + 96 + if colored { 18 } else { 0 });
+    output.push_str(eol);
+    if colored {
+        output.push_str("\u{1b}[31m");
+    }
+    output.push_str("Max warnings exceeded: ");
+    if colored {
+        output.push_str("\u{1b}[39m");
+    }
+    let _ = write!(output, "{found}");
+    output.push_str(" found. ");
+    if colored {
+        output.push_str("\u{1b}[2m");
+    }
+    let _ = write!(output, "{max}");
+    output.push_str(" allowed");
+    output.push_str(eol);
+    output.push_str(eol);
+    if colored {
+        output.push_str("\u{1b}[22m");
+    }
+    output
 }
 
 /// Creates the output file's directory and writes the report without terminal control

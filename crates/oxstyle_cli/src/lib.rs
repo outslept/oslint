@@ -434,7 +434,7 @@ fn print_config(cli: &Cli) -> CliResult<Exit> {
     Ok(Exit::Ok)
 }
 
-fn lint(cli: Cli) -> CliResult<Exit> {
+fn lint(mut cli: Cli) -> CliResult<Exit> {
     if cli.print_config {
         return print_config(&cli);
     }
@@ -457,33 +457,37 @@ fn lint(cli: Cli) -> CliResult<Exit> {
     }
     let cwd = std::env::current_dir().map_err(CliError::io)?;
     let config_basedir = cli.config_basedir.as_deref().map(|dir| absolute(&cwd, dir));
+    let patch = cli_patch(&cli);
+    let settings = lint_settings(&cli);
+    let validate = cli.validate();
+    let cache_choice = cli.cache_choice();
     let (input, stdin_source) = if cli.paths.is_empty() {
         // Decode like a file: invalid UTF-8 is replaced and a BOM is stripped, so a stray
         // byte on stdin does not abort the run and positions match the file case.
         let mut bytes = Vec::new();
         io::stdin().read_to_end(&mut bytes).map_err(CliError::io)?;
-        let source = SourceText::from_bytes(bytes);
-        let text = source.text().to_owned();
+        let mut source = SourceText::from_bytes(bytes);
+        let text = source.take_text();
         (
             RunInput::Code {
                 text,
-                filename: cli.stdin_filename.clone(),
+                filename: cli.stdin_filename.take(),
             },
             Some(source),
         )
     } else {
-        (RunInput::Files(cli.paths.clone()), None)
+        (RunInput::Files(std::mem::take(&mut cli.paths)), None)
     };
     let overrides = RunOverrides {
-        formatter: cli.formatter.clone(),
+        formatter: cli.formatter.take(),
         max_warnings: cli.max_warnings,
         allow_empty_input: cli.allow_empty_input.then_some(true),
-        cache: match cli.cache_choice() {
+        cache: match cache_choice {
             CacheChoice::Enabled => Some(true),
             CacheChoice::Disabled => Some(false),
             CacheChoice::Auto => None,
         },
-        validate: Some(cli.validate()),
+        validate: Some(validate),
     };
     let RunOutput {
         cwd,
@@ -497,21 +501,21 @@ fn lint(cli: Cli) -> CliResult<Exit> {
         cwd,
         input,
         config: RunConfig::File {
-            path: cli.config.clone(),
+            path: cli.config.take(),
             basedir: config_basedir,
         },
-        patch: cli_patch(&cli),
-        settings: lint_settings(&cli),
+        patch,
+        settings,
         overrides,
         default_formatter: Formatter::String,
         ignores: RunIgnores {
-            paths: cli.ignore_path.clone(),
-            patterns: cli.ignore_pattern.clone(),
+            paths: std::mem::take(&mut cli.ignore_path),
+            patterns: std::mem::take(&mut cli.ignore_pattern),
             default_ignores: !cli.disable_default_ignores,
         },
         cache: RunCache {
-            location: cli.cache_location.clone(),
-            strategy: cli.cache_strategy.clone(),
+            location: cli.cache_location.take(),
+            strategy: cli.cache_strategy.take(),
         },
         abort_on_config_error: true,
     })?;
@@ -519,8 +523,8 @@ fn lint(cli: Cli) -> CliResult<Exit> {
     let mut code_printed = false;
     if let Some(fixed) = fixed_code {
         let fixed = match stdin_source {
-            Some(source) => source.restore_bom(&fixed),
-            None => fixed,
+            Some(source) if source.has_bom() => source.restore_bom(&fixed),
+            _ => fixed,
         };
         write_stdout(&fixed)?;
         // The `code` of Stylelint counts only when it is not empty.

@@ -115,6 +115,12 @@ impl SourceText {
         &self.text
     }
 
+    /// Moves the decoded text out, leaving an empty string while keeping the BOM
+    /// and lossy flags for [`Self::restore_bom`].
+    pub fn take_text(&mut self) -> String {
+        std::mem::take(&mut self.text)
+    }
+
     /// Whether the input started with a BOM.
     #[must_use]
     pub fn has_bom(&self) -> bool {
@@ -1027,6 +1033,15 @@ mod tests {
     fn without_a_bom_nothing_is_added_on_output() {
         let source = SourceText::from_bytes(b"a".to_vec());
         assert_eq!(source.restore_bom("b"), "b");
+    }
+
+    #[test]
+    fn taking_text_moves_it_out_without_losing_the_bom() {
+        let mut source = SourceText::from_bytes("\u{feff}a".as_bytes().to_vec());
+        let text = source.take_text();
+        assert_eq!(text, "a");
+        assert_eq!(source.text(), "");
+        assert_eq!(source.restore_bom("b"), "\u{feff}b");
     }
 
     #[test]
