@@ -872,7 +872,7 @@ mod tests {
         let warnings = preprocess_warnings(&entry);
         let names: Vec<String> = group_by_rule(&warnings)
             .into_iter()
-            .map(|(name, _)| name)
+            .map(|(name, _)| name.to_owned())
             .collect();
         // Canonical indices ascend first; "02" is not canonical, so it keeps its
         // insertion slot after "a".

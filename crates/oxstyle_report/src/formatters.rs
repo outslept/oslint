@@ -350,111 +350,135 @@ pub(super) fn preprocess_warnings(entry: &LintResult) -> Vec<PreparedWarning<'_>
     warnings
 }
 
+fn write_optional_number(output: &mut String, value: Option<usize>) {
+    match value {
+        Some(value) => write!(output, "{value}").expect("writing to a `String` cannot fail"),
+        None => output.push_str("undefined"),
+    }
+}
+
 pub(super) fn compact_report(entries: &[LintResult]) -> String {
     let mut output = String::new();
     for entry in entries {
         let source = entry.source.as_deref().unwrap_or("undefined");
         for warning in preprocess_warnings(entry) {
-            writeln!(
-                output,
-                "{source}: line {}, col {}, {} - {}",
-                optional_number(warning.line),
-                optional_number(warning.column),
-                warning.severity.as_str(),
-                warning.text,
-            )
-            .expect("writing to a `String` cannot fail");
+            output.push_str(source);
+            output.push_str(": line ");
+            write_optional_number(&mut output, warning.line);
+            output.push_str(", col ");
+            write_optional_number(&mut output, warning.column);
+            output.push_str(", ");
+            output.push_str(warning.severity.as_str());
+            output.push_str(" - ");
+            output.push_str(&warning.text);
+            output.push('\n');
         }
     }
     output
 }
 
 pub(super) fn unix_report(entries: &[LintResult]) -> String {
-    let mut lines = Vec::new();
+    let mut output = String::new();
     let mut counts = SeverityCounts::default();
     for entry in entries {
         let source = entry.source.as_deref().unwrap_or("undefined");
         for warning in preprocess_warnings(entry) {
             counts.count(warning.severity);
-            lines.push(format!(
-                "{source}:{}:{}: {} [{}]",
-                optional_number(warning.line),
-                optional_number(warning.column),
-                warning.text,
-                warning.severity.as_str(),
-            ));
+            output.push_str(source);
+            output.push(':');
+            write_optional_number(&mut output, warning.line);
+            output.push(':');
+            write_optional_number(&mut output, warning.column);
+            output.push_str(": ");
+            output.push_str(&warning.text);
+            output.push_str(" [");
+            output.push_str(warning.severity.as_str());
+            output.push_str("]\n");
         }
     }
-    if lines.is_empty() {
-        return String::new();
+    if output.is_empty() {
+        return output;
     }
+    output.push('\n');
     let total = counts.error + counts.warning;
-    format!(
-        "{}\n\n{total} {} ({} {}, {} {})\n",
-        lines.join("\n"),
+    writeln!(
+        output,
+        "{total} {} ({} {}, {} {})",
         pluralized("problem", total),
         counts.error,
         pluralized("error", counts.error),
         counts.warning,
         pluralized("warning", counts.warning),
     )
+    .expect("writing to a `String` cannot fail");
+    output
 }
 
 pub(super) fn tap_report(entries: &[LintResult]) -> String {
-    let mut lines = vec!["TAP version 14".to_owned(), format!("1..{}", entries.len())];
+    let mut output = String::from("TAP version 14\n1..");
+    writeln!(output, "{}", entries.len()).expect("writing to a `String` cannot fail");
     for (index, entry) in entries.iter().enumerate() {
         let warnings = preprocess_warnings(entry);
         // An ignored file is never treated as a failure, so `errored` is false.
         let skip = if entry.ignored { " # SKIP ignored" } else { "" };
         let status = if entry.errored { "not " } else { "" };
-        lines.push(format!(
-            "{status}ok {} - {}{skip}",
-            index + 1,
-            tap_escape(entry.source.as_deref().unwrap_or("undefined")),
-        ));
+        let source = tap_escape(entry.source.as_deref().unwrap_or("undefined"));
+        writeln!(output, "{status}ok {} - {source}{skip}", index + 1,)
+            .expect("writing to a `String` cannot fail");
         if !entry.errored {
             continue;
         }
-        lines.push("  ---".to_owned());
+        output.push_str("  ---\n");
         // `group_by_rule` reproduces the `Object.entries` order, including the
         // hoisting of integer-like rule names.
         for (rule, group) in group_by_rule(&warnings) {
-            lines.push(format!("  {rule}:"));
+            writeln!(output, "  {rule}:").expect("writing to a `String` cannot fail");
             for warning in group {
-                lines.push(format!(
+                writeln!(
+                    output,
                     "    - message: {}",
                     serde_json::to_string(warning.text.as_ref())
                         .expect("a warning message is always serialisable"),
-                ));
-                lines.push(format!("      severity: {}", warning.severity.as_str(),));
-                lines.push(format!("      line: {}", optional_number(warning.line)));
-                lines.push(format!("      column: {}", optional_number(warning.column)));
+                )
+                .expect("writing to a `String` cannot fail");
+                writeln!(output, "      severity: {}", warning.severity.as_str())
+                    .expect("writing to a `String` cannot fail");
+                output.push_str("      line: ");
+                write_optional_number(&mut output, warning.line);
+                output.push('\n');
+                output.push_str("      column: ");
+                write_optional_number(&mut output, warning.column);
+                output.push('\n');
                 // `isNumber()` is exactly `Option::is_some` here: `0` and `NaN`
                 // cannot reach an `Option<usize>`.
                 if let Some(end_line) = warning.end_line {
-                    lines.push(format!("      endLine: {end_line}"));
+                    writeln!(output, "      endLine: {end_line}")
+                        .expect("writing to a `String` cannot fail");
                 }
                 if let Some(end_column) = warning.end_column {
-                    lines.push(format!("      endColumn: {end_column}"));
+                    writeln!(output, "      endColumn: {end_column}")
+                        .expect("writing to a `String` cannot fail");
                 }
             }
         }
-        lines.push("  ...".to_owned());
+        output.push_str("  ...\n");
     }
-    lines.push(String::new());
-    lines.join("\n")
+    output
 }
 
 /// Escapes the two characters TAP 14 reserves in a test point description.
-fn tap_escape(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
+fn tap_escape(text: &str) -> Cow<'_, str> {
+    if !text.bytes().any(|byte| matches!(byte, b'\\' | b'#')) {
+        return Cow::Borrowed(text);
+    }
+    let mut output = String::with_capacity(text.len() + 1);
     for character in text.chars() {
         if matches!(character, '\\' | '#') {
             output.push('\\');
         }
         output.push(character);
     }
-    output
+    Cow::Owned(output)
 }
 
 /// The array index a property name denotes, if any.
@@ -473,15 +497,15 @@ pub(super) fn array_index(name: &str) -> Option<u32> {
 /// Groups warnings by rule in the order `Object.entries` enumerates them.
 pub(super) fn group_by_rule<'a, 'b>(
     warnings: &'a [PreparedWarning<'b>],
-) -> Vec<(String, Vec<&'a PreparedWarning<'b>>)> {
-    let mut groups: Vec<(String, Vec<&'a PreparedWarning<'b>>)> = Vec::new();
+) -> Vec<(&'b str, Vec<&'a PreparedWarning<'b>>)> {
+    let mut groups: Vec<(&'b str, Vec<&'a PreparedWarning<'b>>)> = Vec::new();
     for warning in warnings {
         let rule = match warning.rule {
-            Some(rule) if !rule.is_empty() => rule.to_owned(),
+            Some(rule) if !rule.is_empty() => rule,
             // `rule || 'unknown'` folds both `undefined` and `''`.
-            _ => "unknown".to_owned(),
+            _ => "unknown",
         };
-        match groups.iter_mut().find(|(name, _)| name == &rule) {
+        match groups.iter_mut().find(|(name, _)| *name == rule) {
             Some((_, group)) => group.push(warning),
             None => groups.push((rule, vec![warning])),
         }
@@ -947,10 +971,6 @@ pub(super) fn fixed_rules(entries: &[LintResult]) -> Vec<FixedRule> {
         }
     }
     rules
-}
-
-fn optional_number(value: Option<usize>) -> String {
-    value.map_or_else(|| "undefined".to_owned(), |value| value.to_string())
 }
 
 /// Whitespace trimmed from report fragments: Unicode whitespace plus the byte
