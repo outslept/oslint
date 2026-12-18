@@ -71,9 +71,9 @@ struct ServerState {
     options: Options,
     root: PathBuf,
     folders: Vec<PathBuf>,
-    global_settings: Settings,
+    global_settings: Arc<Settings>,
     supports_configuration: bool,
-    settings_cache: HashMap<Uri, Settings>,
+    settings_cache: HashMap<Uri, Arc<Settings>>,
     documents: HashMap<Uri, Document>,
     workspaces: HashMap<Uri, CachedWorkspace>,
     published: HashSet<Uri>,
@@ -101,7 +101,7 @@ impl Backend {
                 options,
                 root,
                 folders: Vec::new(),
-                global_settings: Settings::default(),
+                global_settings: Arc::new(Settings::default()),
                 supports_configuration: false,
                 settings_cache: HashMap::new(),
                 documents: HashMap::new(),
@@ -119,7 +119,7 @@ impl Backend {
         }
     }
 
-    async fn settings_for(&self, uri: &Uri) -> Settings {
+    async fn settings_for(&self, uri: &Uri) -> Arc<Settings> {
         settings_for(&self.client, &self.state, uri).await
     }
 
@@ -142,7 +142,7 @@ impl Backend {
     async fn fixed_text(
         &self,
         uri: &Uri,
-        settings: &Settings,
+        settings: &Arc<Settings>,
         doc: &Document,
     ) -> Result<Option<String>> {
         let (workspace, settings, path, language_id, text, version) = {
@@ -154,7 +154,7 @@ impl Backend {
                 .unwrap_or_else(|| CachedWorkspace::build(&state.options, settings, &folder).0);
             (
                 workspace,
-                settings.clone(),
+                Arc::clone(settings),
                 doc.path.clone(),
                 doc.language_id.clone(),
                 doc.text.clone(),
@@ -369,13 +369,13 @@ async fn settings_for(
     client: &Client,
     state: &Arc<tokio::sync::Mutex<ServerState>>,
     uri: &Uri,
-) -> Settings {
+) -> Arc<Settings> {
     let (supports, cached, global) = {
         let state = state.lock().await;
         (
             state.supports_configuration,
             state.settings_cache.get(uri).cloned(),
-            state.global_settings.clone(),
+            Arc::clone(&state.global_settings),
         )
     };
     if !supports {
@@ -394,7 +394,7 @@ async fn settings_for(
         Ok(mut values) if !values.is_empty() => {
             let value = values.remove(0);
             match Settings::from_json(&value) {
-                Ok(settings) => settings,
+                Ok(settings) => Arc::new(settings),
                 Err(error) => {
                     let first = {
                         let mut state = state.lock().await;
@@ -408,17 +408,17 @@ async fn settings_for(
                             )
                             .await;
                     }
-                    global
+                    Arc::clone(&global)
                 }
             }
         }
-        _ => Settings::default(),
+        _ => Arc::new(Settings::default()),
     };
     state
         .lock()
         .await
         .settings_cache
-        .insert(uri.clone(), settings.clone());
+        .insert(uri.clone(), Arc::clone(&settings));
     settings
 }
 
@@ -431,7 +431,7 @@ struct ValidationOutcome {
 
 struct ValidationJob {
     workspace: CachedWorkspace,
-    settings: Settings,
+    settings: Arc<Settings>,
     path: Option<PathBuf>,
     language_id: String,
     text: String,
@@ -478,7 +478,7 @@ fn notice_messages(notices: Vec<Notice>) -> Vec<(MessageType, String)> {
 fn prepare_validation(
     state: &mut ServerState,
     uri: &Uri,
-    settings: &Settings,
+    settings: &Arc<Settings>,
 ) -> PreparedValidation {
     let ServerState {
         options,
@@ -523,7 +523,7 @@ fn prepare_validation(
     let version = doc.version;
     PreparedValidation::Lint(Box::new(ValidationJob {
         workspace,
-        settings: settings.clone(),
+        settings: Arc::clone(settings),
         path,
         language_id,
         text,
@@ -910,7 +910,7 @@ impl LanguageServer for Backend {
             && !options.is_null()
             && let Ok(settings) = Settings::from_json(options)
         {
-            state.global_settings = settings;
+            state.global_settings = Arc::new(settings);
         }
         drop(state);
         Ok(InitializeResult {
@@ -1051,18 +1051,21 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
-        let parsed = Settings::from_json(&params.settings);
-        {
+        let error = {
             let mut state = self.state.lock().await;
             state.settings_cache.clear();
             state.workspaces.clear();
             state.warned_empty_config.clear();
             state.warned_invalid_settings.clear();
-            if let Ok(settings) = &parsed {
-                state.global_settings = settings.clone();
+            match Settings::from_json(&params.settings) {
+                Ok(settings) => {
+                    state.global_settings = Arc::new(settings);
+                    None
+                }
+                Err(error) => Some(error),
             }
-        }
-        if let Err(error) = parsed {
+        };
+        if let Some(error) = error {
             self.client
                 .show_message(
                     MessageType::Warning,
@@ -1473,7 +1476,7 @@ impl LanguageServer for Backend {
                     let folder_uri = file_path_to_uri(&folder);
                     let settings = match &folder_uri {
                         Some(uri) => self.settings_for(uri).await,
-                        None => self.state.lock().await.global_settings.clone(),
+                        None => Arc::clone(&self.state.lock().await.global_settings),
                     };
                     let glob = settings.lint_files_glob().to_owned();
                     let options = self.state.lock().await.options.clone();
