@@ -14,11 +14,6 @@ pub(crate) fn format_document(text: &str, options: &FormattingOptions) -> String
         Some(rest) => ("\u{feff}", rest),
         None => ("", text),
     };
-    let indent_unit = if options.insert_spaces {
-        " ".repeat(options.tab_size as usize)
-    } else {
-        "\t".to_owned()
-    };
     let trim_trailing = options.trim_trailing_whitespace == Some(true);
     let insert_final_newline = options.insert_final_newline == Some(true);
     let default_ending = dominant_line_ending(body);
@@ -51,7 +46,15 @@ pub(crate) fn format_document(text: &str, options: &FormattingOptions) -> String
             } else {
                 trimmed_start
             };
-            output.push_str(&indent_unit.repeat(line_depth));
+            if options.insert_spaces {
+                for _ in 0..line_depth {
+                    output.extend(std::iter::repeat_n(' ', options.tab_size as usize));
+                }
+            } else {
+                for _ in 0..line_depth {
+                    output.push('\t');
+                }
+            }
             output.push_str(text);
 
             let (delta, ends_in_comment) = scan_line(text, in_block_comment);
