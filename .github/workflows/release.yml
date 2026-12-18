@@ -21,7 +21,6 @@ concurrency:
 jobs:
   changesets:
     name: Changesets
-    if: github.event_name == 'push' && github.ref_type == 'branch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -31,16 +30,20 @@ jobs:
       has-changesets: ${{ steps.changesets.outputs.has-changesets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'push' && github.ref_type == 'branch'
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: github.event_name == 'push' && github.ref_type == 'branch'
         with:
           node-version: '24.24.0'
           package-manager-cache: false
       - name: Install npm dependencies
+        if: github.event_name == 'push' && github.ref_type == 'branch'
         working-directory: napi
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Create or update release pull request
+        if: github.event_name == 'push' && github.ref_type == 'branch'
         id: changesets
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
