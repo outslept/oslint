@@ -17,6 +17,8 @@ use crate::{
 struct RuleBuckets {
     by_type: Box<[Vec<usize>; AST_TYPE_MAX as usize + 1]>,
     any_type: Vec<usize>,
+    /// Indices into the rule slice of rules selected for this pass.
+    active: Vec<usize>,
 }
 
 impl RuleBuckets {
@@ -24,6 +26,7 @@ impl RuleBuckets {
         Self {
             by_type: Box::new(std::array::from_fn(|_| Vec::new())),
             any_type: Vec::new(),
+            active: Vec::new(),
         }
     }
 
@@ -32,6 +35,7 @@ impl RuleBuckets {
             vec.clear();
         }
         self.any_type.clear();
+        self.active.clear();
     }
 }
 
@@ -59,42 +63,48 @@ pub(super) fn execute_rules<'a, R: ExecutableRule>(
         return;
     }
 
-    let active_rules: Vec<&R> = rules
-        .iter()
-        .filter(|rule| {
+    let has_active = RULE_BUCKETS.with_borrow_mut(|buckets| {
+        buckets.clear();
+        for (index, rule) in rules.iter().enumerate() {
             // A rule that only has `run` cannot do anything without its node types.
             // Rules with `run_once` must stay: they do not depend on nodes.
             if rule.run_functions() == RuleRunFunctionsImplemented::RUN
                 && let Some(ast_types) = rule.types()
                 && !semantic.nodes().contains_any(&ast_types)
             {
-                return false;
+                continue;
             }
-            rule.should_run(ctx)
-        })
-        .collect();
-    if active_rules.is_empty() {
+            if rule.should_run(ctx) {
+                buckets.active.push(index);
+            }
+        }
+        !buckets.active.is_empty()
+    });
+    if !has_active {
         return;
     }
 
     #[cfg(debug_assertions)]
     let first_new = ctx.diagnostics().len();
 
-    run_bucketed(&active_rules, semantic, ctx);
+    run_bucketed(rules, semantic, ctx);
 
     #[cfg(debug_assertions)]
-    cross_check(&active_rules, semantic, ctx, first_new);
+    RULE_BUCKETS.with_borrow(|buckets| {
+        cross_check(rules, &buckets.active, semantic, ctx, first_new);
+    });
 }
 
 /// Runs pre-filtered rules with `RULE_BUCKETS` node-type dispatch.
 fn run_bucketed<'a, R: ExecutableRule>(
-    rules: &[&R],
+    rules: &[R],
     semantic: &CssSemantic<'a>,
     ctx: &mut LintContext<'a>,
 ) {
     RULE_BUCKETS.with_borrow_mut(|buckets| {
-        buckets.clear();
-        for (rule_index, rule) in rules.iter().enumerate() {
+        for position in 0..buckets.active.len() {
+            let rule_index = buckets.active[position];
+            let rule = &rules[rule_index];
             let run_info = rule.run_functions();
             let is_run_implemented = run_info.contains(RuleRunFunctionsImplemented::RUN);
             if let Some(ast_types) = rule.types()
@@ -141,11 +151,13 @@ fn hidden_from_rules(node: &AstNode<'_>) -> bool {
 /// Reference implementation for the cross-check: every rule sees every visible node.
 #[cfg(debug_assertions)]
 fn run_unbucketed<'a, R: ExecutableRule>(
-    rules: &[&R],
+    rules: &[R],
+    active: &[usize],
     semantic: &CssSemantic<'a>,
     ctx: &mut LintContext<'a>,
 ) {
-    for rule in rules {
+    for &rule_index in active {
+        let rule = &rules[rule_index];
         rule.run_once(ctx);
         for node in semantic.nodes() {
             if hidden_from_rules(node) {
@@ -161,7 +173,8 @@ fn run_unbucketed<'a, R: ExecutableRule>(
 /// (`ctx.diagnostics()[first_new..]`).
 #[cfg(debug_assertions)]
 fn cross_check<'a, R: ExecutableRule>(
-    rules: &[&R],
+    rules: &[R],
+    active: &[usize],
     semantic: &CssSemantic<'a>,
     ctx: &LintContext<'a>,
     first_new: usize,
@@ -201,7 +214,7 @@ fn cross_check<'a, R: ExecutableRule>(
     }
 
     let mut unbucketed_ctx = ctx.fresh();
-    run_unbucketed(rules, semantic, &mut unbucketed_ctx);
+    run_unbucketed(rules, active, semantic, &mut unbucketed_ctx);
 
     let mut bucketed: Vec<&Diagnostic> = ctx.diagnostics()[first_new..].iter().collect();
     let mut unbucketed: Vec<&Diagnostic> = unbucketed_ctx.diagnostics().iter().collect();
@@ -476,6 +489,19 @@ mod tests {
         names
     }
 
+    /// Runs all given rules through the bucket dispatcher without `should_run` filtering.
+    fn run_bucketed_for_tests<'a>(
+        rules: &[RuleEnum],
+        semantic: &CssSemantic<'a>,
+        ctx: &mut LintContext<'a>,
+    ) {
+        RULE_BUCKETS.with_borrow_mut(|buckets| {
+            buckets.clear();
+            buckets.active.extend(0..rules.len());
+        });
+        run_bucketed(rules, semantic, ctx);
+    }
+
     #[test]
     fn buckets_dispatch_only_subscribed_node_types_and_run_once() {
         let source = "@media screen { .btn { color: #ff00aa; margin: 0; } }";
@@ -485,10 +511,8 @@ mod tests {
                 rule("test/stylesheet-once", Some("file-check")),
                 rule("test/at-rule-both", None),
             ];
-            let refs: Vec<&RuleEnum> = rules.iter().collect();
-
             reset_counters();
-            run_bucketed(&refs, semantic, &mut ctx);
+            run_bucketed_for_tests(&rules, semantic, &mut ctx);
 
             assert_eq!(HEX_RUN_CALLS.with(Cell::get), 1);
             assert_eq!(ONCE_RUN_ONCE_CALLS.with(Cell::get), 1);
@@ -521,8 +545,7 @@ mod tests {
     fn buckets_are_cleared_between_files() {
         with_context("a { color: #fff; }", |semantic, mut ctx| {
             let rules = [rule("test/hex-only", None)];
-            let refs: Vec<&RuleEnum> = rules.iter().collect();
-            run_bucketed(&refs, semantic, &mut ctx);
+            run_bucketed_for_tests(&rules, semantic, &mut ctx);
             RULE_BUCKETS.with_borrow(|buckets| {
                 assert_eq!(buckets.by_type[AstType::HexColor.as_usize()], vec![0]);
             });
@@ -533,8 +556,7 @@ mod tests {
             "@media screen { a { color: red; } }",
             |semantic, mut ctx| {
                 let rules = [rule("test/stylesheet-once", Some("second"))];
-                let refs: Vec<&RuleEnum> = rules.iter().collect();
-                run_bucketed(&refs, semantic, &mut ctx);
+                run_bucketed_for_tests(&rules, semantic, &mut ctx);
                 RULE_BUCKETS.with_borrow(|buckets| {
                     assert!(buckets.by_type.iter().all(Vec::is_empty));
                     assert!(buckets.any_type.is_empty());
