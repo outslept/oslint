@@ -1,6 +1,6 @@
 {
   "name": "oxstyle",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "CSS, SCSS, Sass, and Less linter",
   "repository": {
     "type": "git",
@@ -40,7 +40,7 @@
   },
   "napi": {
     "binaryName": "oslint",
-    "packageName": "oslint-napi",
+    "packageName": "oxstyle-napi",
     "targets": [
       "aarch64-apple-darwin",
       "aarch64-pc-windows-msvc",

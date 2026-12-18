@@ -1,5 +1,11 @@
 # oslint
 
+## 0.0.2
+
+### Patch Changes
+
+- Release 0.0.2 with platform packages under the `oxstyle-napi` prefix after the bootstrap npm packages were removed.
+
 ## 0.0.1
 
 ### Patch Changes
