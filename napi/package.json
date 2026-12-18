@@ -36,6 +36,7 @@
     "src-js/index.d.ts",
     "src-js/rules.d.ts",
     "src-js/cli.js",
+    "configuration_schema.json",
     "README.md"
   ],
   "engines": {
@@ -50,8 +51,10 @@
     "postbuild": "publint",
     "changeset": "changeset",
     "generate:rules": "node scripts/generate-rules.mjs",
-    "test": "node --test test/index.test.mjs",
+    "generate:schema": "node scripts/generate-schema.mjs",
+    "test": "node --test test/index.test.mjs test/schema.test.mjs",
     "test:types": "tsc --noEmit",
+    "test:schema": "node scripts/generate-schema.mjs --check",
     "version": "changeset version && node ../.github/scripts/sync-cargo-version.mjs"
   },
   "napi": {

@@ -101,6 +101,7 @@ napi-build:
 napi-test:
     npm test
     npm run test:types
+    npm run test:schema
 
 # Node-API tests never build without the .node binary, so chain the install.
 napi: napi-install napi-build napi-test

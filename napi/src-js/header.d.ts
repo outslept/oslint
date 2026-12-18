@@ -95,9 +95,19 @@ export interface StylelintConfig {
   /**
    * JSON Schema URI for editor tooling.
    *
-   * Accepted and ignored at runtime.
+   * Accepted and ignored at runtime. The npm package ships `configuration_schema.json`
+   * for JSON editors.
    */
   $schema?: string;
+
+  /**
+   * Path or list of paths to JSON or YAML configuration files to import.
+   *
+   * Paths resolve relative to the containing configuration file. Imported objects merge
+   * deeply and arrays concatenate, with the containing file applied last. Cycles are
+   * rejected.
+   */
+  $import?: OneOrMany<string>;
 
   /**
    * Configurations to extend.
@@ -354,7 +364,7 @@ export type DisableSettings =
   | [enabled: boolean, options: DisableOptions];
 
 /** A file-specific configuration override. */
-export type ConfigOverride = Omit<StylelintConfig, "overrides"> & {
+export type ConfigOverride = Omit<StylelintConfig, "overrides" | "$schema" | "$import"> & {
   /**
    * Glob or list of globs selecting the files this override applies to.
    *

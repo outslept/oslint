@@ -165,6 +165,8 @@ with the containing file applied last. Self-imports and cycles are errors.
 
 | Key | Behaviour |
 | --- | --- |
+| `$import` | Read first: a path or list of paths to JSON/YAML configs, merged deeply with arrays concatenated and the containing file applied last |
+| `$schema` | Accepted silently; point it at `node_modules/oxstyle/configuration_schema.json` for JSON editor completion and validation |
 | `rules` | Read; `null` disables a rule, an array gives primary and secondary options, a string sets severity |
 | `extends` | Read; preset names, relative JSON/YAML files, JSON/YAML packages, inline objects or arrays; resolved recursively with later entries taking precedence over earlier ones, and the config's own fields over all of them |
 | `defaultSeverity` | Read |
@@ -174,11 +176,16 @@ with the containing file applied last. Self-imports and cycles are errors.
 | `referenceFiles` | Read and resolved, for future rule use; rules do not consume it yet |
 | `plugins` | The built-in names `stylelint-order`, `stylelint-scss` and `stylelint-less` are accepted silently; other entries produce a warning and are ignored |
 | `formatter`, `maxWarnings`, `allowEmptyInput`, `cache`, `fix`, `quiet`, `validate`, `ignoreDisables`, `computeEditInfo`, `configurationComment`, `reportNeedlessDisables`, `reportInvalidScopeDisables`, `reportDescriptionlessDisables`, `reportUnscopedDisables` | Read as linter options |
-| `$schema`, `cacheLocation`, `cacheStrategy`, `color`, `quietDeprecationWarnings` | Accepted silently; they have no effect inside a config file |
+| `cacheLocation`, `cacheStrategy`, `color`, `quietDeprecationWarnings` | Accepted silently; they have no effect inside a config file |
 | `processors`, `customSyntax`, `pluginFunctions`, `ignorePath`, `disableDefaultIgnores`, `globbyOptions`, `codeFilename`, `configBasedir` | Produce a warning and are ignored in a config file |
 
 Unknown keys are errors. `plugins` accepts the built-in plugin names without adding
 new rules dynamically because those rule sets are already compiled into the binary.
+
+The npm package ships `configuration_schema.json`, generated from the same declarations
+and rule documentation as the TypeScript types. Add
+`"$schema": "./node_modules/oxstyle/configuration_schema.json"` to a JSON config for
+completion and validation in editors.
 
 Example:
 

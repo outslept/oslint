@@ -219,6 +219,7 @@ jobs:
         run: |
           npm test
           npm run test:types
+          npm run test:schema
       - name: Run system tests
         if: matrix.run_tests
         run: node --test "system-tests/**/*.test.*js"

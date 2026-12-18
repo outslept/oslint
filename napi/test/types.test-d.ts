@@ -127,6 +127,7 @@ void referenceFilesForms;
 
 const fullConfig: StylelintConfig = {
   $schema: "https://example.com/schema.json",
+  $import: ["./base.json"],
   extends: ["stylelint-config-standard", { rules: { "block-no-empty": null } }],
   plugins: ["stylelint-scss"],
   ignoreFiles: ["dist/**"],
