@@ -85,47 +85,62 @@ impl CssRule for AtCharsetRuleNoInvalid {
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
         let source = ctx.source;
         let has_bom = ctx.has_bom;
-        let tokens = tokenize(source);
+        let mut tokens = CssTokens::new(source);
         let mut at_statement_start = true;
         let mut bracket_depth = 0usize;
-        let mut index = 0;
-        while index < tokens.len() {
-            let token = tokens[index];
+        while let Some(token) = tokens.next() {
             match token.kind {
-                TokenKind::Space | TokenKind::Comment => index += 1,
+                TokenKind::Space | TokenKind::Comment => {}
                 TokenKind::OpenParen | TokenKind::OpenBracket => {
                     bracket_depth += 1;
                     at_statement_start = false;
-                    index += 1;
                 }
                 TokenKind::CloseParen | TokenKind::CloseBracket => {
                     bracket_depth = bracket_depth.saturating_sub(1);
                     at_statement_start = false;
-                    index += 1;
                 }
                 TokenKind::Semicolon | TokenKind::OpenBrace | TokenKind::CloseBrace
                     if bracket_depth == 0 =>
                 {
                     at_statement_start = true;
-                    index += 1;
                 }
                 TokenKind::AtWord if at_statement_start && bracket_depth == 0 => {
                     if !token.raw[1..].eq_ignore_ascii_case("charset") {
                         at_statement_start = false;
-                        index += 1;
                         continue;
                     }
-                    let (rule, next) = parse_charset_rule(source, &tokens, index);
+                    let mut prelude = vec![token];
+                    let mut closers: Vec<TokenKind> = Vec::new();
+                    while let Some(next_token) = tokens.next() {
+                        prelude.push(next_token);
+                        match next_token.kind {
+                            TokenKind::OpenParen => closers.push(TokenKind::CloseParen),
+                            TokenKind::OpenBracket => closers.push(TokenKind::CloseBracket),
+                            TokenKind::CloseParen | TokenKind::CloseBracket
+                                if closers.last() == Some(&next_token.kind) =>
+                            {
+                                closers.pop();
+                            }
+                            _ => {}
+                        }
+                        if closers.is_empty()
+                            && matches!(
+                                next_token.kind,
+                                TokenKind::Semicolon | TokenKind::OpenBrace | TokenKind::CloseBrace
+                            )
+                        {
+                            break;
+                        }
+                    }
+                    let rule = parse_charset_rule(source, &prelude);
                     let span = rule.span;
                     rule.for_each_reason(has_bom, |reason| {
                         ctx.report(Self::NAME, span, rejected(reason));
                     });
                     at_statement_start = true;
-                    index = next;
                 }
                 _ => {
                     at_statement_start = false;
-                    index += 1;
                 }
             }
         }
@@ -181,19 +196,15 @@ impl CharsetRule<'_> {
     }
 }
 
-/// Reads the at-rule that starts at `tokens[at_index]` and returns it together with the index
-/// of the first token after it.
-fn parse_charset_rule<'a>(
-    source: &'a str,
-    tokens: &[CssToken<'a>],
-    at_index: usize,
-) -> (CharsetRule<'a>, usize) {
-    let at_word = tokens[at_index];
+/// Reads the at-rule from its `@charset` token and consumed prelude tokens.
+fn parse_charset_rule<'a>(source: &'a str, tokens: &[CssToken<'a>]) -> CharsetRule<'a> {
+    let at_word = tokens[0];
     let mut rule_end = at_word.end;
     let mut closers: Vec<TokenKind> = Vec::new();
     let mut has_block = false;
+    let mut block_start = None;
     let mut ended_without_semicolon = true;
-    let mut next = at_index + 1;
+    let mut next = 1;
     let mut params_end = next;
 
     // The prelude runs to a top-level `;`, `{`, `}` or the end of the source.
@@ -220,6 +231,7 @@ fn parse_charset_rule<'a>(
                 TokenKind::OpenBrace => {
                     ended_without_semicolon = false;
                     has_block = true;
+                    block_start = Some(token.start);
                     break;
                 }
                 TokenKind::CloseBrace => break,
@@ -229,12 +241,12 @@ fn parse_charset_rule<'a>(
             params_end = next;
         }
     }
-    if has_block {
-        rule_end = block_end(&tokens[next..]).unwrap_or(source.len());
+    if let Some(block_start) = block_start {
+        rule_end = crate::utils::skip_braces(source, block_start);
     }
 
     // `raws.between`: trailing whitespace and comments of the prelude.
-    let mut params = &tokens[at_index + 1..params_end];
+    let mut params = &tokens[1..params_end];
     let mut has_between = false;
     while let Some((last, rest)) = params.split_last() {
         if !last.kind.is_trivia() {
@@ -278,25 +290,7 @@ fn parse_charset_rule<'a>(
         has_block,
         ended_without_semicolon,
     };
-    (rule, next)
-}
-
-/// End offset of the `}` that closes a block whose `{` was just consumed.
-fn block_end(tokens: &[CssToken<'_>]) -> Option<usize> {
-    let mut depth = 1usize;
-    for token in tokens {
-        match token.kind {
-            TokenKind::OpenBrace => depth += 1,
-            TokenKind::CloseBrace => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(token.end);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    rule
 }
 
 /// `node.params` with comments removed.
@@ -357,14 +351,34 @@ fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
 }
 
-/// Tokenizes `css` following the PostCSS tokenizer. Tokens are contiguous and cover the whole
-/// source.
-fn tokenize(css: &str) -> Vec<CssToken<'_>> {
-    let bytes = css.as_bytes();
-    let len = bytes.len();
-    let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < len {
+/// Streaming tokenizer following the PostCSS tokenizer. Tokens are contiguous
+/// and cover the whole source.
+struct CssTokens<'a> {
+    css: &'a str,
+    bytes: &'a [u8],
+    i: usize,
+}
+
+impl<'a> CssTokens<'a> {
+    fn new(css: &'a str) -> Self {
+        Self {
+            css,
+            bytes: css.as_bytes(),
+            i: 0,
+        }
+    }
+}
+
+impl<'a> Iterator for CssTokens<'a> {
+    type Item = CssToken<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let bytes = self.bytes;
+        let len = bytes.len();
+        let mut i = self.i;
+        if i >= len {
+            return None;
+        }
         let start = i;
         let kind = match bytes[i] {
             byte if is_space(byte) => {
@@ -477,14 +491,19 @@ fn tokenize(css: &str) -> Vec<CssToken<'_>> {
                 TokenKind::Other
             }
         };
-        tokens.push(CssToken {
+        self.i = i;
+        Some(CssToken {
             kind,
-            raw: &css[start..i],
+            raw: &self.css[start..i],
             start,
             end: i,
-        });
+        })
     }
-    tokens
+}
+
+#[cfg(test)]
+fn tokenize(css: &str) -> Vec<CssToken<'_>> {
+    CssTokens::new(css).collect()
 }
 
 #[cfg(test)]
