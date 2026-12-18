@@ -534,4 +534,65 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cached_linted_is_marked_ignored_like_stylelint() {
+        let report = Report::from_run_files([RunFile {
+            source: "clean.css".into(),
+            linted: Some(Linted::cached()),
+            invalid_option_warnings: Vec::new(),
+        }]);
+        let result = &report.results[0];
+        assert!(
+            result.ignored,
+            "Stylelint maps a cached clean file to ignored"
+        );
+        assert_eq!(result.source.as_deref(), Some("clean.css"));
+        assert!(!result.errored);
+        assert!(result.warnings.is_empty());
+        assert_eq!(report.warning_count(), 0);
+        assert!(!report.errored());
+    }
+
+    #[test]
+    fn from_linted_uses_an_empty_source() {
+        let report = Report::from_linted(Linted {
+            warnings: Vec::new(),
+            edit_infos: Vec::new(),
+            fixed: None,
+            autofixed: false,
+            fixed_rules: Vec::new(),
+            rules: Vec::new(),
+            cached: false,
+        });
+        assert_eq!(report.results.len(), 1);
+        assert_eq!(report.results[0].source.as_deref(), Some(""));
+        assert!(!report.results[0].ignored);
+        assert!(!report.errored());
+    }
+
+    #[test]
+    fn report_converts_unknown_severity_and_empty_edit_infos() {
+        let report = Report::from_run_files_without_config_issues([file("fatal")]);
+        assert_eq!(
+            report.results[0].warnings[0].severity,
+            Some(Severity::Unknown("fatal".to_owned()))
+        );
+        assert!(!report.results[0].errored);
+
+        let mut run = file("warning");
+        run.linted.as_mut().expect("linted").edit_infos.clear();
+        let report = Report::from_run_files_without_config_issues([run]);
+        assert!(report.results[0].warnings[0].fix.is_none());
+    }
+
+    #[test]
+    fn report_helpers_count_warnings_and_errors_across_results() {
+        let report = Report::from_run_files_without_config_issues([file("warning"), file("error")]);
+        assert_eq!(report.warning_count(), 2);
+        assert!(report.errored());
+
+        let empty = Report::from_results(vec![LintResult::default()]);
+        assert_eq!(empty.warning_count(), 0);
+        assert!(!empty.errored());
+    }
 }
