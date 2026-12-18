@@ -1225,6 +1225,35 @@ mod tests {
         );
     }
     #[test]
+    fn non_error_warning_severities_panic_differs_from_stylelint_they_throw() {
+        let metadata = HashMap::new();
+        let ctx = context(terminal(), &metadata);
+        for severity in [
+            Severity::Info,
+            Severity::Success,
+            Severity::Unknown("fatal".to_owned()),
+        ] {
+            let label = severity.as_str().to_owned();
+            let report = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = string_report(
+                    &[entry(
+                        "a.css",
+                        vec![warning(Some(1), Some(1), "r", severity.clone(), "msg")],
+                    )],
+                    &ctx,
+                );
+            }));
+            let payload = report.expect_err("string_report must panic");
+            let message = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or_default();
+            assert_eq!(message, format!("Unknown severity: \"{label}\""));
+        }
+    }
+
+    #[test]
     fn unknown_severity_is_preserved_in_json_like_stylelint() {
         let entry = entry(
             "a.css",
@@ -1242,4 +1271,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unknown_terminal_columns_use_assumed_width_differs_from_stylelint() {
+        let widths = Widths {
+            line: 1,
+            column: 1,
+            symbol: 1,
+            text: 100,
+            rule: 5,
+        };
+        let metadata = HashMap::new();
+        let mut ctx = context(terminal(), &metadata);
+        ctx.terminal.stdout_is_tty = true;
+        ctx.terminal.columns = 0;
+        assert_eq!(message_width(&widths, &ctx), 63);
+        ctx.terminal.columns = ASSUMED_COLUMNS;
+        assert_eq!(message_width(&widths, &ctx), 63);
+    }
+
+    #[test]
+    fn warning_order_with_missing_column_differs_from_stylelint() {
+        let entry = entry(
+            "a.css",
+            vec![
+                warning(Some(1), Some(2), "two", Severity::Error, "two"),
+                warning(Some(1), None, "missing", Severity::Error, "missing"),
+            ],
+        );
+        let texts: Vec<String> = preprocess_warnings(&entry)
+            .into_iter()
+            .map(|warning| warning.text)
+            .collect();
+        assert_eq!(texts, ["missing", "two"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_relative_path_differs_from_stylelint_for_other_drives() {
+        let actual = relative_path(
+            Path::new("C:\\work"),
+            Path::new("D:\\x\\a.css"),
+            Path::new("C:\\work"),
+        );
+        assert_eq!(actual, "../../../D:/\\/x/a.css");
+    }
 }
