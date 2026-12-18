@@ -187,19 +187,17 @@ jobs:
       - name: Add Rust target
         shell: bash
         run: rustup target add "$TARGET"
-      - name: Install musl toolchain
+      - name: Setup Zig for musl
         if: contains(matrix.target, 'musl')
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends musl-tools
-          {
-            if [[ $TARGET == aarch64-* ]]; then
-              echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc"
-            else
-              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc"
-            fi
-          } >> "$GITHUB_ENV"
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: '0.15.2'
+      - name: Install cargo-zigbuild for musl
+        if: contains(matrix.target, 'musl')
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-zigbuild@0.25.0
+          fallback: none
       - name: Cache Cargo registry
         if: ${{ !inputs.release }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -227,7 +225,11 @@ jobs:
           RELEASE: ${{ inputs.release }}
           RUN_TESTS: ${{ matrix.run_tests }}
         run: |
-          cargo build --locked --release --bin oslint --target "$TARGET"
+          if [[ $TARGET == *-musl ]]; then
+            cargo zigbuild --locked --release --bin oslint --target "$TARGET"
+          else
+            cargo build --locked --release --bin oslint --target "$TARGET"
+          fi
           executable=oslint
           if [[ "$RUNNER_OS" == Windows ]]; then executable=oslint.exe; fi
           if [[ $RUN_TESTS == true ]]; then
