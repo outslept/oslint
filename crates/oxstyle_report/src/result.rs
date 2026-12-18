@@ -595,4 +595,47 @@ mod tests {
         assert_eq!(empty.warning_count(), 0);
         assert!(!empty.errored());
     }
+    #[test]
+    fn report_merges_rule_metadata_from_later_files_and_omits_missing_urls() {
+        let first = file("error");
+        let mut second = file("warning");
+        {
+            let linted = second.linted.as_mut().expect("linted");
+            linted.rules[0].fixable = false;
+            linted.rules[0].url = None;
+        }
+        let report = Report::from_run_files_without_config_issues([first, second]);
+        assert_eq!(report.rule_metadata.len(), 1);
+        assert_eq!(
+            report.rule_metadata["color-hex-length"].fixable,
+            Fixable::No
+        );
+        assert_eq!(report.results[1].warnings[0].url, None);
+        assert_eq!(
+            report.rule_metadata["color-hex-length"].url.as_deref(),
+            Some("https://stylelint.io/user-guide/rules/color-hex-length/")
+        );
+    }
+
+    #[test]
+    fn report_render_matches_render_with_metadata() {
+        let report = Report::from_run_files_without_config_issues([file("error")]);
+        let cwd = Path::new("/work");
+        let terminal = Terminal::default();
+        let via_report = report.render(
+            oxstyle::Formatter::Compact,
+            cwd,
+            terminal,
+            ColorChoice::Never,
+        );
+        let via_function = render_with_metadata(
+            oxstyle::Formatter::Compact,
+            &report.results,
+            &report.rule_metadata,
+            cwd,
+            terminal,
+            ColorChoice::Never,
+        );
+        assert_eq!(via_report, via_function);
+    }
 }
