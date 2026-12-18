@@ -36,7 +36,7 @@ use tower_lsp_server::{
 
 use crate::{
     Options,
-    lint::{self, CachedWorkspace, Document},
+    lint::{self, CachedWorkspace, Document, Notice},
     position::{
         apply_content_changes, byte_offset_of_position, file_path_to_uri, position_of_byte,
         uri_to_file_path,
@@ -134,6 +134,56 @@ impl Backend {
         };
         for uri in uris {
             self.validate(uri).await;
+        }
+    }
+
+    async fn fixed_text(
+        &self,
+        uri: &Uri,
+        settings: &Settings,
+        doc: &Document,
+    ) -> Result<Option<String>> {
+        let (workspace, settings, path, language_id, text, version) = {
+            let mut state = self.state.lock().await;
+            let folder = workspace_folder(&state.folders, &state.root, doc.path.as_deref());
+            let workspace = state
+                .workspaces
+                .remove(uri)
+                .unwrap_or_else(|| CachedWorkspace::build(&state.options, settings, &folder).0);
+            (
+                workspace,
+                settings.clone(),
+                doc.path.clone(),
+                doc.language_id.clone(),
+                doc.text.clone(),
+                doc.version,
+            )
+        };
+        let (workspace, fixed, version) = tokio::task::spawn_blocking(move || {
+            let mut workspace = workspace;
+            let output = lint::lint_text(
+                &mut workspace,
+                &settings,
+                path.as_deref(),
+                &language_id,
+                &text,
+                Some(FixMode::Strict),
+            );
+            (workspace, output.fixed, version)
+        })
+        .await
+        .map_err(|_| Error::internal_error())?;
+        let current_version = {
+            let mut state = self.state.lock().await;
+            if state.documents.contains_key(uri) {
+                state.workspaces.insert(uri.clone(), workspace);
+            }
+            state.documents.get(uri).map(|doc| doc.version)
+        };
+        if current_version == Some(version) {
+            Ok(fixed)
+        } else {
+            Ok(None)
         }
     }
 
@@ -348,57 +398,32 @@ struct ValidationOutcome {
     messages: Vec<(MessageType, String)>,
 }
 
-fn compute_validation(
-    state: &mut ServerState,
-    uri: &Uri,
-    settings: &Settings,
-) -> ValidationOutcome {
-    let ServerState {
-        options,
-        root,
-        folders,
-        documents,
-        workspaces,
-        ..
-    } = state;
-    let Some(doc) = documents.get_mut(uri) else {
-        return ValidationOutcome {
-            publish: None,
-            version: None,
-            status: None,
-            messages: Vec::new(),
-        };
-    };
-    if !settings.validates(&doc.language_id) {
-        let had = !doc.diagnostics.is_empty();
-        doc.entries.clear();
-        doc.diagnostics.clear();
-        workspaces.remove(uri);
-        return ValidationOutcome {
-            publish: had.then(Vec::new),
-            version: Some(doc.version),
-            status: None,
-            messages: Vec::new(),
-        };
-    }
-    let folder = workspace_folder(folders, root, doc.path.as_deref());
-    let mut notices = Vec::new();
-    if !workspaces.contains_key(uri) {
-        let (workspace, build_notices) = CachedWorkspace::build(options, settings, &folder);
-        workspaces.insert(uri.clone(), workspace);
-        notices.extend(build_notices);
-    }
-    let workspace = workspaces.get_mut(uri).unwrap();
-    let output = lint::lint_text(
-        workspace,
-        settings,
-        doc.path.as_deref(),
-        &doc.language_id,
-        &doc.text,
-        None,
-    );
-    notices.extend(output.notices.iter().cloned());
-    let messages: Vec<(MessageType, String)> = notices
+struct ValidationJob {
+    workspace: CachedWorkspace,
+    settings: Settings,
+    path: Option<PathBuf>,
+    language_id: String,
+    text: String,
+    version: i32,
+    notices: Vec<Notice>,
+}
+
+enum PreparedValidation {
+    Immediate(ValidationOutcome),
+    Lint(Box<ValidationJob>),
+}
+
+struct ValidationResult {
+    workspace: CachedWorkspace,
+    entries: Vec<lint::WarningEntry>,
+    diagnostics: Vec<Diagnostic>,
+    fatal: bool,
+    version: i32,
+    notices: Vec<Notice>,
+}
+
+fn notice_messages(notices: Vec<Notice>) -> Vec<(MessageType, String)> {
+    notices
         .into_iter()
         .map(|notice| {
             let is_error = notice.is_error();
@@ -416,8 +441,98 @@ fn compute_validation(
                 text,
             )
         })
-        .collect();
-    if output.fatal {
+        .collect()
+}
+
+fn prepare_validation(
+    state: &mut ServerState,
+    uri: &Uri,
+    settings: &Settings,
+) -> PreparedValidation {
+    let ServerState {
+        options,
+        root,
+        folders,
+        documents,
+        workspaces,
+        ..
+    } = state;
+    let Some(doc) = documents.get_mut(uri) else {
+        return PreparedValidation::Immediate(ValidationOutcome {
+            publish: None,
+            version: None,
+            status: None,
+            messages: Vec::new(),
+        });
+    };
+    if !settings.validates(&doc.language_id) {
+        let had = !doc.diagnostics.is_empty();
+        doc.entries.clear();
+        doc.diagnostics.clear();
+        workspaces.remove(uri);
+        return PreparedValidation::Immediate(ValidationOutcome {
+            publish: had.then(Vec::new),
+            version: Some(doc.version),
+            status: None,
+            messages: Vec::new(),
+        });
+    }
+    let folder = workspace_folder(folders, root, doc.path.as_deref());
+    let mut notices = Vec::new();
+    let workspace = if let Some(workspace) = workspaces.remove(uri) {
+        workspace
+    } else {
+        let (workspace, build_notices) = CachedWorkspace::build(options, settings, &folder);
+        notices.extend(build_notices);
+        workspace
+    };
+    let path = doc.path.clone();
+    let language_id = doc.language_id.clone();
+    let text = doc.text.clone();
+    let version = doc.version;
+    PreparedValidation::Lint(Box::new(ValidationJob {
+        workspace,
+        settings: settings.clone(),
+        path,
+        language_id,
+        text,
+        version,
+        notices,
+    }))
+}
+
+fn finish_validation(
+    state: &mut ServerState,
+    uri: &Uri,
+    result: ValidationResult,
+) -> ValidationOutcome {
+    let ValidationResult {
+        workspace,
+        entries,
+        diagnostics,
+        fatal,
+        version,
+        notices,
+    } = result;
+    let Some(current_version) = state.documents.get(uri).map(|doc| doc.version) else {
+        return ValidationOutcome {
+            publish: None,
+            version: None,
+            status: None,
+            messages: Vec::new(),
+        };
+    };
+    state.workspaces.insert(uri.clone(), workspace);
+    if current_version != version {
+        return ValidationOutcome {
+            publish: None,
+            version: None,
+            status: None,
+            messages: Vec::new(),
+        };
+    }
+    let messages = notice_messages(notices);
+    if fatal {
         return ValidationOutcome {
             publish: None,
             version: None,
@@ -425,10 +540,18 @@ fn compute_validation(
             messages,
         };
     }
-    doc.entries = output.entries;
-    doc.diagnostics = output.diagnostics.clone();
+    let Some(doc) = state.documents.get_mut(uri) else {
+        return ValidationOutcome {
+            publish: None,
+            version: None,
+            status: None,
+            messages: Vec::new(),
+        };
+    };
+    doc.entries = entries;
+    doc.diagnostics = diagnostics.clone();
     ValidationOutcome {
-        publish: Some(output.diagnostics),
+        publish: Some(diagnostics),
         version: Some(doc.version),
         status: Some(STATUS_OK),
         messages,
@@ -437,9 +560,58 @@ fn compute_validation(
 
 async fn validate_document(client: Client, state: Arc<tokio::sync::Mutex<ServerState>>, uri: Uri) {
     let settings = settings_for(&client, &state, &uri).await;
-    let outcome = {
+    let prepared = {
         let mut state = state.lock().await;
-        let outcome = compute_validation(&mut state, &uri, &settings);
+        prepare_validation(&mut state, &uri, &settings)
+    };
+    let outcome = match prepared {
+        PreparedValidation::Immediate(outcome) => outcome,
+        PreparedValidation::Lint(job) => {
+            let ValidationJob {
+                mut workspace,
+                settings,
+                path,
+                language_id,
+                text,
+                version,
+                notices,
+            } = *job;
+            let linted = tokio::task::spawn_blocking(move || {
+                let output = lint::lint_text(
+                    &mut workspace,
+                    &settings,
+                    path.as_deref(),
+                    &language_id,
+                    &text,
+                    None,
+                );
+                let mut notices = notices;
+                notices.extend(output.notices.iter().cloned());
+                ValidationResult {
+                    workspace,
+                    entries: output.entries,
+                    diagnostics: output.diagnostics,
+                    fatal: output.fatal,
+                    version,
+                    notices,
+                }
+            })
+            .await;
+            let result = match linted {
+                Ok(result) => result,
+                Err(_) => {
+                    client
+                        .show_message(MessageType::Error, "Stylelint: internal error")
+                        .await;
+                    return;
+                }
+            };
+            let mut state = state.lock().await;
+            finish_validation(&mut state, &uri, result)
+        }
+    };
+    {
+        let mut state = state.lock().await;
         if let Some(diagnostics) = &outcome.publish {
             if diagnostics.is_empty() {
                 state.published.remove(&uri);
@@ -447,8 +619,7 @@ async fn validate_document(client: Client, state: Arc<tokio::sync::Mutex<ServerS
                 state.published.insert(uri.clone());
             }
         }
-        outcome
-    };
+    }
     for (kind, message) in outcome.messages {
         client.show_message(kind, message).await;
     }
@@ -992,8 +1163,11 @@ impl LanguageServer for Backend {
     ) -> Result<Option<Vec<CodeActionResponse>>> {
         let uri = params.text_document.uri;
         let settings = self.settings_for(&uri).await;
-        let mut state = self.state.lock().await;
-        let Some(doc) = state.documents.get(&uri).cloned() else {
+        let doc = {
+            let state = self.state.lock().await;
+            state.documents.get(&uri).cloned()
+        };
+        let Some(mut doc) = doc else {
             return Ok(Some(Vec::new()));
         };
         if !settings.validates(&doc.language_id) {
@@ -1016,28 +1190,8 @@ impl LanguageServer for Backend {
                     || only.contains("source")
             });
         let mut actions: Vec<CodeActionResponse> = Vec::new();
-        let source = stripped_text(&doc.text);
-        let units = bom_units(&doc.text);
         if wants_fix_all {
-            let folder = workspace_folder(&state.folders, &state.root, doc.path.as_deref());
-            let fixed = {
-                let (mut workspace, _) = if let Some(workspace) = state.workspaces.remove(&uri) {
-                    (workspace, Vec::new())
-                } else {
-                    CachedWorkspace::build(&state.options, &settings, &folder)
-                };
-                let output = lint::lint_text(
-                    &mut workspace,
-                    &settings,
-                    doc.path.as_deref(),
-                    &doc.language_id,
-                    &doc.text,
-                    Some(FixMode::Strict),
-                );
-                state.workspaces.insert(uri.clone(), workspace);
-                output.fixed
-            };
-            if let Some(fixed) = fixed {
+            if let Some(fixed) = self.fixed_text(&uri, &settings, &doc).await? {
                 let edits = create_text_edits(&doc.text, &fixed);
                 if !edits.is_empty() {
                     actions.push(CodeActionResponse::CodeAction(CodeAction {
@@ -1050,7 +1204,17 @@ impl LanguageServer for Backend {
                     }));
                 }
             }
+            let latest = {
+                let state = self.state.lock().await;
+                state.documents.get(&uri).cloned()
+            };
+            let Some(latest) = latest else {
+                return Ok(Some(Vec::new()));
+            };
+            doc = latest;
         }
+        let source = stripped_text(&doc.text);
+        let units = bom_units(&doc.text);
         if wants_source {
             let command = Command {
                 title: "Fix all Stylelint auto-fixable problems".to_owned(),
@@ -1186,36 +1350,24 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
                 let settings = self.settings_for(&args.uri).await;
-                let edit = {
-                    let mut state = self.state.lock().await;
-                    let Some(doc) = state.documents.get(&args.uri).cloned() else {
-                        return Ok(None);
-                    };
-                    if doc.version != args.version || !settings.validates(&doc.language_id) {
-                        return Ok(None);
-                    }
-                    let folder = workspace_folder(&state.folders, &state.root, doc.path.as_deref());
-                    let mut workspace = state.workspaces.remove(&args.uri).unwrap_or_else(|| {
-                        CachedWorkspace::build(&state.options, &settings, &folder).0
-                    });
-                    let output = lint::lint_text(
-                        &mut workspace,
-                        &settings,
-                        doc.path.as_deref(),
-                        &doc.language_id,
-                        &doc.text,
-                        Some(FixMode::Strict),
-                    );
-                    state.workspaces.insert(args.uri.clone(), workspace);
-                    let Some(fixed) = output.fixed else {
-                        return Ok(None);
-                    };
-                    let edits = create_text_edits(&doc.text, &fixed);
-                    if edits.is_empty() {
-                        return Ok(None);
-                    }
-                    workspace_edit(&args.uri, doc.version, edits)
+                let doc = {
+                    let state = self.state.lock().await;
+                    state.documents.get(&args.uri).cloned()
                 };
+                let Some(doc) = doc else {
+                    return Ok(None);
+                };
+                if doc.version != args.version || !settings.validates(&doc.language_id) {
+                    return Ok(None);
+                }
+                let Some(fixed) = self.fixed_text(&args.uri, &settings, &doc).await? else {
+                    return Ok(None);
+                };
+                let edits = create_text_edits(&doc.text, &fixed);
+                if edits.is_empty() {
+                    return Ok(None);
+                }
+                let edit = workspace_edit(&args.uri, doc.version, edits);
                 let _ = self.client.apply_edit(edit).await;
             }
             COMMAND_OPEN_RULE_DOC => {
