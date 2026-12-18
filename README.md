@@ -279,6 +279,27 @@ name), `formatter` (a built-in name or a function or promise of one), `cwd`,
 options, disable-report options and the lint flags. The package also exports
 `resolveConfig(filePath, options)`, `formatters`, and `version`.
 
+The package ships complete TypeScript declarations with JSDoc for every option and
+result field. `StylelintConfig` describes the configuration object, `LinterOptions`
+and `ResolveConfigOptions` describe the API inputs, and `Rules` lists every built-in
+standard, `stylelint-scss`, `stylelint-less` and `stylelint-order` rule with its
+summary and typed primary and secondary options for standard rules:
+
+```ts
+import { lint, type StylelintConfig } from 'oxstyle'
+
+const config: StylelintConfig = {
+  extends: ['stylelint-config-standard'],
+  rules: {
+    'color-hex-length': ['short', { severity: 'warning' }],
+  },
+}
+
+const result = await lint({ code: 'a { color: #FFFFFF; }', config, fix: true })
+```
+
+See [`napi/README.md`](napi/README.md) for the package overview and API examples.
+
 ## Syntaxes
 
 | Extension | Syntax |

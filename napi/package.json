@@ -34,6 +34,7 @@
     "src-js/index.js",
     "src-js/bindings.js",
     "src-js/index.d.ts",
+    "src-js/rules.d.ts",
     "src-js/cli.js",
     "README.md"
   ],
@@ -48,6 +49,7 @@
     "build": "node scripts/build.mjs",
     "postbuild": "publint",
     "changeset": "changeset",
+    "generate:rules": "node scripts/generate-rules.mjs",
     "test": "node --test test/index.test.mjs",
     "test:types": "tsc --noEmit",
     "version": "changeset version && node ../.github/scripts/sync-cargo-version.mjs"

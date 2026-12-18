@@ -22,101 +22,227 @@ use std::{
 };
 
 /// Options controlling how `files` globs are expanded.
+///
+/// Mirrors Stylelint's `GlobbyOptions`.
 #[derive(Default)]
 #[napi(object)]
 pub struct GlobbyOptions {
     /// Enable brace expansion in glob patterns.
+    ///
+    /// @default true
     pub brace_expansion: Option<bool>,
     /// Make glob matching case-sensitive.
+    ///
+    /// @default true
     pub case_sensitive_match: Option<bool>,
     /// Match files and directories whose names start with a dot.
+    ///
+    /// @default false
     pub dot: Option<bool>,
-    /// Enable extended glob syntax.
+    /// Enable extended glob syntax, such as `+(a|b)`.
+    ///
+    /// @default true
     pub extglob: Option<bool>,
     /// Follow symbolic links while walking matched paths.
+    ///
+    /// @default true
     pub follow_symbolic_links: Option<bool>,
     /// Glob pattern or patterns to ignore in addition to `ignorePattern`.
+    ///
+    /// @see [globbyOptions](https://stylelint.io/user-guide/options/#globbyoptions)
     pub ignore: Option<Either<String, Vec<String>>>,
 }
 
 /// Options accepted by `lint`, mirroring Stylelint's `LinterOptions`.
+///
+/// Pass either `code` (with optional `codeFilename`) or `files`, not both. Without an inline
+/// `config`, oxstyle loads `configFile` or discovers a configuration from `cwd` and rejects the
+/// run when none is found.
+///
+/// @example
+/// ```js
+/// const result = await lint({
+///   code: "a {}",
+///   config: { rules: { "block-no-empty": true } },
+///   fix: true,
+/// });
+/// ```
+///
+/// @see [Stylelint LinterOptions](https://stylelint.io/user-guide/node-api/#options)
 #[derive(Default)]
 #[napi(object)]
 pub struct LinterOptions {
-    /// Files, directories or quoted globs to lint.
+    /// Files, directories or glob patterns to lint.
+    ///
+    /// Relative paths resolve against `cwd`. Pass either `files` or `code`, but not both.
+    ///
+    /// @see [files](https://stylelint.io/user-guide/options/#files)
     pub files: Option<Either<String, Vec<String>>>,
-    /// Options for the globby file walker.
+    /// Options controlling how `files` globs are expanded.
     pub globby_options: Option<GlobbyOptions>,
-    /// Store lint results in a cache file.
+    /// Reuse cached lint results for unchanged files.
+    ///
+    /// @default false
+    ///
+    /// @see [cache](https://stylelint.io/user-guide/options/#cache)
     pub cache: Option<bool>,
-    /// Path to the cache file or directory.
+    /// Path to the cache file or directory used when `cache` is enabled.
+    ///
+    /// @see [cacheLocation](https://stylelint.io/user-guide/options/#cachelocation)
     pub cache_location: Option<String>,
-    /// Cache invalidation strategy: `"metadata"` or `"content"`.
+    /// Cache invalidation strategy: `"metadata"` checks file metadata, `"content"` hashes
+    /// file contents.
+    ///
+    /// @default "metadata"
     #[napi(ts_type = "CacheStrategy")]
     pub cache_strategy: Option<String>,
-    /// In-memory source code to lint instead of files.
+    /// In-memory source text to lint instead of files.
+    ///
+    /// Mutually exclusive with `files`. When `fix` is enabled, the fixed source is returned in
+    /// `LinterResult.code`. Use `codeFilename` to set the virtual filename.
+    ///
+    /// @see [code](https://stylelint.io/user-guide/options/#code)
     pub code: Option<String>,
-    /// Virtual filename for `code`, used for syntax and config overrides.
+    /// Virtual filename for `code`, used to choose the syntax from its extension and to match
+    /// configuration `overrides`.
     pub code_filename: Option<String>,
     /// Inline Stylelint configuration object.
+    ///
+    /// When omitted, oxstyle uses `configFile` or discovers a configuration from `cwd`.
+    /// Inline configuration takes precedence over a discovered file.
     #[napi(ts_type = "StylelintConfig")]
     pub config: Option<Value>,
-    /// Path to an explicit Stylelint configuration file.
+    /// Path to a JSON or YAML Stylelint configuration file.
+    ///
+    /// JavaScript and TypeScript configuration files are not supported (D1).
+    ///
+    /// @see [configFile](https://stylelint.io/user-guide/options/#configfile)
     pub config_file: Option<String>,
-    /// Base directory for relative paths in the configuration.
+    /// Base directory for relative `extends`, `plugins` and glob paths in the configuration.
     pub config_basedir: Option<String>,
-    /// Working directory for resolving inputs and configuration.
+    /// Working directory for resolving `files`, `configFile`, configuration discovery and
+    /// relative paths.
+    ///
+    /// @default process.cwd()
     pub cwd: Option<String>,
-    /// Ignore `stylelint-disable` comments.
+    /// Ignore `stylelint-disable` comments and report the problems they would suppress.
+    ///
+    /// @default false
+    ///
+    /// @see [ignoreDisables](https://stylelint.io/user-guide/options/#ignoredisables)
     pub ignore_disables: Option<bool>,
-    /// Path or paths to ignore files.
+    /// Path or paths of files containing ignore patterns in `.stylelintignore` format.
+    ///
+    /// @see [ignorePath](https://stylelint.io/user-guide/options/#ignorepath)
     pub ignore_path: Option<Either<String, Vec<String>>>,
-    /// Glob pattern or patterns to ignore.
+    /// Glob pattern or patterns of files to exclude from `files`.
+    ///
+    /// @see [ignorePattern](https://stylelint.io/user-guide/options/#ignorepattern)
     pub ignore_pattern: Option<Either<String, Vec<String>>>,
-    /// Report disable comments without a description.
+    /// Report disable comments without a `--` description.
+    ///
+    /// @default false
     pub report_descriptionless_disables: Option<bool>,
-    /// Report disable comments that suppress nothing.
+    /// Report disable comments that suppress no problems.
+    ///
+    /// @default false
     pub report_needless_disables: Option<bool>,
-    /// Report disable comments for rules that are not enabled.
+    /// Report disable comments for rules that are not enabled in the configuration.
+    ///
+    /// @default false
     pub report_invalid_scope_disables: Option<bool>,
-    /// Report disable comments that are not scoped to a rule.
+    /// Report disable comments that are not scoped to at least one rule.
+    ///
+    /// @default false
     pub report_unscoped_disables: Option<bool>,
-    /// Maximum number of warnings tolerated before `maxWarningsExceeded` is reported.
+    /// Maximum number of warnings tolerated before `LinterResult.maxWarningsExceeded` is set.
+    ///
+    /// Exceeding the limit does not set `LinterResult.errored`.
+    ///
+    /// @see [maxWarnings](https://stylelint.io/user-guide/options/#maxwarnings)
     pub max_warnings: Option<u32>,
-    /// Custom syntax name or module.
+    /// Built-in syntax name overriding syntax detection from the filename.
+    ///
+    /// Supported values are `css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`,
+    /// `sass`, `sugarss`, `postcss-sass`, `less` and `postcss-less`. JavaScript syntax modules
+    /// are not supported (D2).
+    #[napi(ts_type = "SyntaxName")]
     pub custom_syntax: Option<String>,
-    /// Built-in formatter used to render `report`.
-    #[napi(ts_type = "FormatterName")]
+    /// Formatter used to render `LinterResult.report`.
+    ///
+    /// Accepts a built-in formatter name (`compact`, `json`, `string`, `tap`, `unix`,
+    /// `verbose`), a custom formatter function, or a promise resolving to one. Defaults to the
+    /// configuration's `formatter`, then to `json`.
+    ///
+    /// @see [formatter](https://stylelint.io/user-guide/options/#formatter)
+    #[napi(ts_type = "FormatterName | FormatterOption")]
     pub formatter: Option<String>,
-    /// Whether to style `report` for a color terminal.
+    /// Whether built-in formatters colorize their output for a terminal.
+    ///
+    /// When omitted, color support is detected from the terminal.
     pub color: Option<bool>,
-    /// Do not ignore `node_modules` by default.
+    /// Do not ignore `node_modules` and other default patterns.
+    ///
+    /// @default false
+    ///
+    /// @see [disableDefaultIgnores](https://stylelint.io/user-guide/options/#disabledefaultignores)
     pub disable_default_ignores: Option<bool>,
-    /// Fix problems in place, or pass `"lax"` / `"strict"` for an explicit fix mode.
+    /// Automatically fix problems where possible.
+    ///
+    /// `true` uses strict mode. Pass `"strict"` or `"lax"` to choose a mode explicitly.
+    /// In lax mode only recoverable style syntax errors may be fixed.
+    ///
+    /// @default false
+    ///
+    /// @see [fix](https://stylelint.io/user-guide/options/#fix)
     #[napi(ts_type = "FixOption")]
     pub fix: Option<Either<bool, String>>,
-    /// Attach edit info to warnings when not fixing.
+    /// Attach the fix range and replacement text to warnings when not fixing.
+    ///
+    /// @default false
+    ///
+    /// @see [computeEditInfo](https://stylelint.io/user-guide/options/#computeeditinfo)
     pub compute_edit_info: Option<bool>,
-    /// Succeed when no files match.
+    /// Succeed when `files` matches no files instead of rejecting with an error.
+    ///
+    /// @default false
+    ///
+    /// @see [allowEmptyInput](https://stylelint.io/user-guide/options/#allowemptyinput)
     pub allow_empty_input: Option<bool>,
-    /// Report only errors, not warnings.
+    /// Report only error-severity problems and suppress warning-severity warnings.
+    ///
+    /// @default false
+    ///
+    /// @see [quiet](https://stylelint.io/user-guide/options/#quiet)
     pub quiet: Option<bool>,
-    /// Suppress deprecation warnings.
+    /// Suppress deprecation warnings from configuration.
+    ///
+    /// @default false
+    ///
+    /// @see [quietDeprecationWarnings](https://stylelint.io/user-guide/options/#quietdeprecationwarnings)
     pub quiet_deprecation_warnings: Option<bool>,
     /// Validate rule options while loading configuration.
+    ///
+    /// @default true
+    ///
+    /// @see [validate](https://stylelint.io/user-guide/options/#validate)
     pub validate: Option<bool>,
-    /// Suppress all warnings, Stylelint's `suppressAll` option.
+    /// Suppress all reported problems (Stylelint's experimental `suppressAll` option).
+    ///
+    /// @default false
     pub suppress_all: Option<bool>,
-    /// Path to a Stylelint report-suppression file (`suppressLocation`).
+    /// Path to a Stylelint report-suppression file (experimental `suppressLocation` option).
     pub suppress_location: Option<String>,
-    /// Rule names to suppress, Stylelint's `suppressRule` option.
+    /// Rule names to suppress (experimental `suppressRule` option).
     pub suppress_rule: Option<Vec<String>>,
 }
 
-/// Replacement text and source range for a fixable warning.
+/// Replacement text and byte range for a fixable warning.
+///
+/// Exposed as `Warning.fix` when `computeEditInfo` is enabled and the problem has a fix.
 #[napi(object, object_from_js = false)]
 pub struct EditInfo {
-    /// Byte range `[start, end]` in the linted source where the fix applies.
+    /// Zero-based byte range `[start, end]` in the linted source to replace.
     #[napi(ts_type = "TextRange")]
     pub range: Vec<u32>,
     /// Replacement text for the range.
@@ -126,31 +252,33 @@ pub struct EditInfo {
 /// One Stylelint-compatible lint warning.
 #[napi(object, object_from_js = false)]
 pub struct Warning {
-    /// One-based line number at the start of the warning.
+    /// One-based line number of the inclusive start of the warning.
     pub line: u32,
-    /// One-based column number at the start of the warning.
+    /// One-based column number of the inclusive start of the warning.
     pub column: u32,
-    /// One-based line number at the end of the warning, when available.
+    /// One-based line number of the exclusive end of the warning, when available.
     pub end_line: Option<u32>,
-    /// One-based column number at the end of the warning, when available.
+    /// One-based column number of the exclusive end of the warning, when available.
     pub end_column: Option<u32>,
-    /// Fix edit attached when `computeEditInfo` is enabled.
+    /// Fix edit for the warning.
+    ///
+    /// Present when `computeEditInfo` is enabled and the problem is fixable.
     pub fix: Option<EditInfo>,
-    /// Name of the rule that produced the warning.
+    /// Name of the rule that produced the warning, or `"CssSyntaxError"` for parse failures.
     pub rule: String,
-    /// Severity configured for the warning.
-    #[napi(ts_type = "WarningSeverity")]
+    /// Severity resolved for the warning: `"error"` or `"warning"`.
+    #[napi(ts_type = "Severity")]
     pub severity: String,
-    /// Warning text, including the `(rule)` suffix when Stylelint adds one.
+    /// Warning text, including the `(rule-name)` suffix when Stylelint adds one.
     pub text: String,
-    /// Documentation URL configured for the rule.
+    /// Documentation URL configured for the rule, when available.
     pub url: Option<String>,
-    /// Additional Stylelint warning category.
-    #[napi(ts_type = "WarningStylelintType")]
+    /// Additional Stylelint warning category for non-rule warnings.
+    #[napi(ts_type = "StylelintWarningType")]
     pub stylelint_type: Option<String>,
 }
 
-/// A Stylelint deprecation warning.
+/// A Stylelint deprecation warning reported for one file.
 #[derive(Clone)]
 #[napi(object, object_from_js = false)]
 pub struct DeprecationWarning {
@@ -188,13 +316,13 @@ pub struct CssSyntaxError {
     pub file: Option<String>,
     /// Input metadata for the syntax error.
     pub input: CssSyntaxErrorInput,
-    /// One-based line number of the syntax error.
+    /// One-based line number of the inclusive start of the syntax error.
     pub line: u32,
-    /// One-based column number of the syntax error.
+    /// One-based column number of the inclusive start of the syntax error.
     pub column: u32,
-    /// One-based end line of the syntax error, when available.
+    /// One-based line number of the exclusive end of the syntax error, when available.
     pub end_line: Option<u32>,
-    /// One-based end column of the syntax error, when available.
+    /// One-based column number of the exclusive end of the syntax error, when available.
     pub end_column: Option<u32>,
     /// Full formatted error message.
     pub message: String,
@@ -209,21 +337,30 @@ pub struct CssSyntaxError {
 /// Result for one linted file, mirroring Stylelint's `LintResult`.
 #[napi(object, object_from_js = false)]
 pub struct LintResult {
-    /// Display path of the file, when known.
+    /// Path or virtual display name of the linted file, when known.
+    ///
+    /// In-memory input without `codeFilename` uses `<input css 1>`.
     pub source: Option<String>,
     /// Deprecation warnings reported for this file.
     pub deprecations: Vec<DeprecationWarning>,
     /// Invalid rule-option warnings reported for this file.
     pub invalid_option_warnings: Vec<InvalidOptionWarning>,
     /// Parse errors reported for this file.
+    ///
+    /// Parse failures are currently reported in `warnings` with rule `"CssSyntaxError"`
+    /// (D10), so this array is normally empty.
     pub parse_errors: Vec<CssSyntaxError>,
-    /// Whether this result contains an error-severity warning or invalid option.
+    /// Whether this result has an error-severity problem, parse error or invalid option.
     pub errored: bool,
-    /// Warnings produced for this file.
+    /// Warnings and diagnostics produced for this file.
     pub warnings: Vec<Warning>,
-    /// `true` when the result was marked as ignored.
+    /// Whether this file was ignored by configuration or ignore patterns.
+    ///
+    /// Present only when `true`.
     pub ignored: Option<bool>,
-    /// `true` when fixes were applied in place.
+    /// Whether fixes were applied in place to this file.
+    ///
+    /// Present only when `true`.
     pub autofixed: Option<bool>,
 }
 
@@ -236,7 +373,7 @@ pub struct MaxWarningsExceeded {
     pub found_warnings: u32,
 }
 
-/// A range of lines reported by a needless/invalid disable report.
+/// A reported range of disable comments for one rule.
 #[napi(object, object_from_js = false)]
 pub struct DisableReportRange {
     /// Rule name associated with the reported range.
@@ -268,6 +405,17 @@ pub struct RuleMeta {
 }
 
 /// The aggregate result of one lint run, mirroring Stylelint's `LinterResult`.
+///
+/// @example
+/// ```js
+/// const result = await lint({
+///   code: "a { color: #FFFFFF; }",
+///   config: { rules: { "color-hex-length": "short" } },
+///   fix: true,
+/// });
+/// console.log(result.code); // "a { color: #FFF; }"
+/// console.log(result.errored); // false
+/// ```
 #[napi(object, object_from_js = false)]
 pub struct LinterResult {
     /// Absolute working directory used for the run.
@@ -276,15 +424,15 @@ pub struct LinterResult {
     pub results: Vec<LintResult>,
     /// Whether any file result is errored.
     pub errored: bool,
-    /// Rendered formatter output for the selected formatter.
+    /// Rendered output of the selected formatter.
     pub report: String,
-    /// Fixed source code for in-memory `code` input, when fixing was requested.
+    /// Fixed source for in-memory `code` input, when fixing was requested.
     pub code: Option<String>,
-    /// Summary of the `maxWarnings` check, when the limit was exceeded.
+    /// Details of the exceeded `maxWarnings` limit, when set and exceeded.
     pub max_warnings_exceeded: Option<MaxWarningsExceeded>,
-    /// Reported needless/invalid disable comments.
+    /// Entries reported by the `report*Disables` options.
     pub reported_disables: Vec<DisableReportEntry>,
-    /// Effective color setting for the run.
+    /// The `color` option value when it was set.
     pub color: Option<bool>,
     /// Metadata for every active rule, keyed by rule name.
     pub rule_metadata: HashMap<String, RuleMeta>,
@@ -855,16 +1003,31 @@ pub fn format_lint_report(
     Ok(report.render(formatter, cwd_path, Terminal::detect(), color))
 }
 
-/// Lint CSS, SCSS, Sass or Less code or files.
+/// Lints CSS, SCSS, Sass or Less source text or files.
 ///
 /// The returned promise resolves to a Stylelint-compatible `LinterResult`.
 /// Pass either `code` for in-memory source or `files` for files, directories and
 /// globs; configuration can be supplied inline with `config` or through
-/// `configFile` and config discovery.
+/// `configFile` and configuration discovery. Invalid options, missing input and
+/// configuration failures reject the promise with a Node-API error whose `code`
+/// is `InvalidArg` or `GenericFailure`.
 ///
-/// Errors from invalid options, missing input or configuration failures reject
-/// the promise with a Node-API error whose `code` is `InvalidArg` or
-/// `GenericFailure`.
+/// @param options - The input, configuration, formatter and lint flags for the run.
+/// @returns A promise resolving to the aggregate lint result.
+/// @throws A Node-API `Error` when the options or configuration are invalid.
+///
+/// @example
+/// ```js
+/// import { lint } from "oxstyle";
+///
+/// const result = await lint({
+///   code: "a {}",
+///   config: { rules: { "block-no-empty": true } },
+///   formatter: "json",
+/// });
+/// console.log(result.errored); // true
+/// console.log(result.report); // JSON report string
+/// ```
 #[napi(catch_unwind, ts_return_type = "Promise<LinterResult>")]
 pub fn lint(options: Option<LinterOptions>) -> AsyncTask<LintTask> {
     AsyncTask::new(LintTask { options })
