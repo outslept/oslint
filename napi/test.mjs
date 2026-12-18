@@ -5,13 +5,13 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import stylelint, { lint } from 'oslint'
+import stylelint, { lint } from 'oxstyle'
 
 const config = { rules: { 'color-hex-length': 'short' } }
 const code = 'a { color: #FFFFFF; }'
 
 test('loads from ESM and CommonJS', async () => {
-  assert.equal(createRequire(import.meta.url)('oslint').lint, lint)
+  assert.equal(createRequire(import.meta.url)('oxstyle').lint, lint)
   assert.equal(stylelint.lint, lint)
   const result = await lint({ code: 'a {}', config: { rules: { 'block-no-empty': true } } })
   assert.equal(result.errored, true)
@@ -123,7 +123,7 @@ test('maps typed errors to node error codes', async (t) => {
   )
 })
 
-const cliPath = join(dirname(createRequire(import.meta.url).resolve('oslint')), 'cli.cjs')
+const cliPath = join(dirname(createRequire(import.meta.url).resolve('oxstyle')), 'cli.cjs')
 
 function cliProject(t, files) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oslint-cli-')))

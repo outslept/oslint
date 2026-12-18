@@ -253,9 +253,15 @@ jobs:
           if [[ $VERSION == *-* ]]; then tag=next; fi
 
           publish_tarball() {
-            local tarball=$1 spec integrity
+            local tarball=$1 spec version published integrity
+            spec=$(tar -xOf "$tarball" package/package.json | jq -er '.name + "@" + .version')
+            version=${spec##*@}
+            published=$(npm view "$spec" version 2> /dev/null | tr -d '\r' || true)
+            if [[ $published == "$version" ]]; then
+              echo "$spec is already published; skipping."
+              return 0
+            fi
             if ! npm publish "$tarball" --access public --ignore-scripts --tag "$tag"; then
-              spec=$(tar -xOf "$tarball" package/package.json | jq -er '.name + "@" + .version')
               integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
               test "$(npm view "$spec" dist.integrity)" = "$integrity"
             fi
@@ -321,7 +327,7 @@ jobs:
           prefix="$RUNNER_TEMP/oslint-published"
           mkdir -p "$prefix"
           npm install --prefix "$prefix" --no-package-lock --no-audit --no-fund \
-            --ignore-scripts "oslint@$VERSION"
+            --ignore-scripts "oxstyle@$VERSION"
           cd "$prefix"
           version=$(./node_modules/.bin/oslint --version | tr -d '\r')
           test "$version" = "oslint $VERSION"

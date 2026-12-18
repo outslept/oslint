@@ -47,7 +47,7 @@ the Node `fix` option.
 ## Install
 
 ```sh
-npm install --save-dev oslint     # provides the `oslint` binary and Node API
+npm install --save-dev oxstyle    # provides the `oslint` binary and Node API
 ```
 
 ```sh
@@ -250,7 +250,7 @@ apply in that file (see D10).
 ## JavaScript API
 
 ```js
-const oslint = require('oslint')
+const oslint = require('oxstyle')
 
 const result = await oslint.lint({
   code: 'a { color: #FFFFFF; }',

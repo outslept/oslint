@@ -1,5 +1,5 @@
 {
-  "name": "oslint",
+  "name": "oxstyle",
   "version": "0.0.1",
   "description": "CSS, SCSS, Sass, and Less linter",
   "repository": {
@@ -15,7 +15,8 @@
     "default": "./api.cjs"
   },
   "bin": {
-    "oslint": "cli.cjs"
+    "oslint": "cli.cjs",
+    "oxstyle": "cli.cjs"
   },
   "files": [
     "index.js",
