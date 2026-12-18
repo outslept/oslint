@@ -106,7 +106,7 @@ impl Settings {
         if settings.is_null() {
             return Ok(Self::default());
         }
-        serde_json::from_value(settings.clone())
+        Settings::deserialize(settings)
     }
 
     pub(crate) fn validates(&self, language_id: &str) -> bool {

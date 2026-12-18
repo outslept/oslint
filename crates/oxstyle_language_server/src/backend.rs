@@ -1330,6 +1330,9 @@ impl LanguageServer for Backend {
                     if seen_line.insert((code, line)) {
                         actions.push(CodeActionResponse::CodeAction(disable_line_action(
                             &doc,
+                            source,
+                            &source_index,
+                            units,
                             diagnostic.range.start.line,
                             code,
                             location,
@@ -1338,7 +1341,7 @@ impl LanguageServer for Backend {
                     }
                     if seen_file.insert(code) {
                         actions.push(CodeActionResponse::CodeAction(disable_file_action(
-                            &doc, code, eol,
+                            &doc, source, units, code, eol,
                         )));
                     }
                 }
@@ -1536,6 +1539,9 @@ impl LanguageServer for Backend {
 
 fn disable_line_action(
     document: &Document,
+    source: &str,
+    index: &LineIndex,
+    units: u32,
     line: u32,
     rule: &str,
     location: DisableRuleLocation,
@@ -1547,17 +1553,10 @@ fn disable_line_action(
             format!(" /* stylelint-disable-line {rule} */"),
         ),
         DisableRuleLocation::SeparateLine => {
-            let prefix_units = if line == 0 {
-                bom_units(&document.text)
-            } else {
-                0
-            };
-            let index = LineIndex::new(&document.text);
-            let line_start =
-                byte_offset_of_position(&document.text, &index, Position::new(line, prefix_units));
-            let line_end =
-                byte_offset_of_position(&document.text, &index, Position::new(line, u32::MAX));
-            let line_text = &document.text[line_start..line_end];
+            let prefix_units = if line == 0 { units } else { 0 };
+            let line_start = byte_offset_of_position(source, index, Position::new(line, 0));
+            let line_end = byte_offset_of_position(source, index, Position::new(line, u32::MAX));
+            let line_text = &source[line_start..line_end];
             let indentation: String = line_text
                 .chars()
                 .take_while(|ch| *ch == ' ' || *ch == '\t')
@@ -1583,13 +1582,15 @@ fn disable_line_action(
     }
 }
 
-fn disable_file_action(document: &Document, rule: &str, eol: &str) -> CodeAction {
-    let shebang = stripped_text(&document.text).starts_with("#!");
-    let (line, character) = if shebang {
-        (1, 0)
-    } else {
-        (0, bom_units(&document.text))
-    };
+fn disable_file_action(
+    document: &Document,
+    source: &str,
+    units: u32,
+    rule: &str,
+    eol: &str,
+) -> CodeAction {
+    let shebang = source.starts_with("#!");
+    let (line, character) = if shebang { (1, 0) } else { (0, units) };
     CodeAction {
         title: format!("Disable {rule} for the entire file"),
         kind: Some(CodeActionKind::QuickFix),
@@ -2431,14 +2432,25 @@ mod tests {
             text: Arc::new("\u{feff}a {}".to_owned()),
             entries: Arc::from(Vec::new()),
         };
-        let (range, new_text) =
-            first_text_edit(disable_file_action(&document, "block-no-empty", "\n"));
+        let source = stripped_text(&document.text);
+        let index = LineIndex::new(source);
+        let units = bom_units(&document.text);
+        let (range, new_text) = first_text_edit(disable_file_action(
+            &document,
+            source,
+            units,
+            "block-no-empty",
+            "\n",
+        ));
         assert_eq!(range.start, Position::new(0, 1));
         assert_eq!(range.end, Position::new(0, 1));
         assert_eq!(new_text, "/* stylelint-disable block-no-empty */\n");
 
         let (range, new_text) = first_text_edit(disable_line_action(
             &document,
+            source,
+            &index,
+            units,
             0,
             "block-no-empty",
             DisableRuleLocation::SeparateLine,
@@ -2453,7 +2465,14 @@ mod tests {
 
         let mut shebang = document.clone();
         shebang.text = Arc::new("\u{feff}#!/usr/bin/css\na {}".to_owned());
-        let (range, _) = first_text_edit(disable_file_action(&shebang, "block-no-empty", "\n"));
+        let shebang_source = stripped_text(&shebang.text);
+        let (range, _) = first_text_edit(disable_file_action(
+            &shebang,
+            shebang_source,
+            bom_units(&shebang.text),
+            "block-no-empty",
+            "\n",
+        ));
         assert_eq!(range.start, Position::new(1, 0));
     }
 }

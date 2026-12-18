@@ -87,11 +87,24 @@ fn split_line_ending(chunk: &str) -> (&str, &str) {
 }
 
 fn dominant_line_ending(text: &str) -> &'static str {
-    if text.contains("\r\n") {
-        "\r\n"
-    } else if text.contains('\n') {
+    let bytes = text.as_bytes();
+    let mut has_lf = false;
+    let mut has_cr = false;
+    for (index, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'\r' => {
+                if bytes.get(index + 1) == Some(&b'\n') {
+                    return "\r\n";
+                }
+                has_cr = true;
+            }
+            b'\n' => has_lf = true,
+            _ => {}
+        }
+    }
+    if has_lf {
         "\n"
-    } else if text.contains('\r') {
+    } else if has_cr {
         "\r"
     } else {
         "\n"

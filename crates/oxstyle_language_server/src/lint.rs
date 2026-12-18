@@ -197,12 +197,7 @@ impl CachedWorkspace {
         if flags.report_unscoped_disables.is_some() {
             patch.report_unscoped_disables = flags.report_unscoped_disables;
         }
-        let inline_value = settings
-            .config
-            .as_ref()
-            .filter(|value| !value.is_null())
-            .cloned();
-        let inline_config = match &inline_value {
+        let inline_config = match settings.config.as_ref().filter(|value| !value.is_null()) {
             Some(value) => {
                 match LoadedConfig::from_json_with_cwd(value.clone(), folder, folder, patch.clone())
                 {
@@ -216,13 +211,14 @@ impl CachedWorkspace {
             }
             None => InlineConfig::Absent,
         };
-        let ignore_paths = match settings
+        let custom_ignore_path = settings
             .ignore_path
             .as_deref()
             .filter(|path| !path.trim().is_empty())
-        {
-            Some(path) => vec![resolve(path)],
-            None => options.ignore_path.clone(),
+            .map(&resolve);
+        let ignore_paths: &[PathBuf] = match &custom_ignore_path {
+            Some(path) => std::slice::from_ref(path),
+            None => &options.ignore_path,
         };
         let effective = Effective {
             custom_syntax,
@@ -237,7 +233,7 @@ impl CachedWorkspace {
         );
         let ignores = match Ignores::new(
             folder,
-            &ignore_paths,
+            ignore_paths,
             &options.ignore_pattern,
             options.default_ignores,
         ) {
