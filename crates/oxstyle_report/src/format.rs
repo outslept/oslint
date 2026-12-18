@@ -21,12 +21,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::Formatter;
 use crate::formatters::{Style, compact_report, tap_report, unix_report};
 pub use crate::formatters::{json_report, string_report, verbose_report};
 use crate::presentation::use_color;
 pub use crate::presentation::{ASSUMED_COLUMNS, ColorChoice, Terminal};
 use crate::result::{LintResult, RuleMetadata};
-pub use oxstyle::{Formatter, UnknownFormatter};
 
 /// Everything the formatters read from their environment.
 ///
