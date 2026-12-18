@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::env;
+use std::fmt::Write as _;
 
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
@@ -289,11 +290,20 @@ const fn sgr(ink: Ink) -> (u8, u8) {
 /// `39` closes the four colours, `22` closes dim and `24` closes underline.
 #[must_use]
 pub(super) fn paint(ink: Ink, text: &str, color: bool) -> String {
+    let mut output = String::with_capacity(if color { text.len() + 10 } else { text.len() });
+    write_painted(&mut output, ink, text, color);
+    output
+}
+
+/// Writes `text` with SGR codes for `ink` into `output`.
+pub(super) fn write_painted(output: &mut String, ink: Ink, text: &str, color: bool) {
     if !color {
-        return text.to_owned();
+        output.push_str(text);
+        return;
     }
     let (open, close) = sgr(ink);
-    format!("\u{1b}[{open}m{text}\u{1b}[{close}m")
+    write!(output, "\u{1b}[{open}m{text}\u{1b}[{close}m")
+        .expect("writing to a `String` cannot fail");
 }
 
 /// Inclusive ranges of the East Asian Wide and Fullwidth code points.
@@ -511,9 +521,9 @@ fn break_word(word: &str, width: usize) -> (&str, &str) {
 /// splitting on `' '` yields empty words that rejoin as `"  "`. A word
 /// wider than `width` is hard-broken by [`break_word`].
 #[must_use]
-pub(super) fn wrap_text(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap_text(text: &str, width: usize) -> Vec<Cow<'_, str>> {
     if text_width(text) <= width {
-        return vec![text.to_owned()];
+        return vec![Cow::Borrowed(text)];
     }
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -528,17 +538,17 @@ pub(super) fn wrap_text(text: &str, width: usize) -> Vec<String> {
             continue;
         }
         if !line.is_empty() {
-            lines.push(trim_report_end(&line).to_owned());
+            lines.push(Cow::Owned(trim_report_end(&line).to_owned()));
         }
         line = word.to_owned();
         while text_width(&line) > width {
             let (head, rest) = break_word(&line, width);
-            lines.push(head.to_owned());
+            lines.push(Cow::Owned(head.to_owned()));
             line = rest.to_owned();
         }
     }
     if !line.is_empty() {
-        lines.push(trim_report_end(&line).to_owned());
+        lines.push(Cow::Owned(trim_report_end(&line).to_owned()));
     }
     lines
 }

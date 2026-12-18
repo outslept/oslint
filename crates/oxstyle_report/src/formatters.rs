@@ -7,7 +7,9 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 
 use crate::format::Context;
-use crate::presentation::{ASSUMED_COLUMNS, Ink, hyperlink, paint, text_width, wrap_text};
+use crate::presentation::{
+    ASSUMED_COLUMNS, Ink, hyperlink, paint, text_width, wrap_text, write_painted,
+};
 use crate::result::{
     Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, RuleMetadata,
     Severity, Warning,
@@ -216,12 +218,7 @@ pub(super) fn string_report_prepared(
     let mut result_counts = SeverityCounts::default();
     let mut fixable_counts = SeverityCounts::default();
     for (entry, warnings) in entries.iter().zip(prepared) {
-        output.push_str(&formatter_block(
-            entry.source.as_deref(),
-            warnings,
-            ctx,
-            &style,
-        ));
+        formatter_block(entry.source.as_deref(), warnings, ctx, &style, &mut output);
         for warning in warnings {
             let severity = warning.severity;
             result_counts.count(severity);
@@ -494,13 +491,33 @@ pub(super) fn group_by_rule<'a, 'b>(
     groups
 }
 
-struct Row {
-    line: String,
-    column: String,
-    symbol: String,
+struct Row<'a> {
+    line: Option<usize>,
+    column: Option<usize>,
+    symbol: Cow<'a, str>,
     ink: Option<Ink>,
-    text: String,
-    rule: String,
+    text: Cow<'a, str>,
+    rule: &'a str,
+}
+
+fn digits(value: usize) -> usize {
+    let mut count = 1;
+    let mut value = value;
+    while value >= 10 {
+        value /= 10;
+        count += 1;
+    }
+    count
+}
+
+const SPACES: &str = "                                ";
+
+fn push_spaces(output: &mut String, mut count: usize) {
+    while count > 0 {
+        let take = count.min(SPACES.len());
+        output.push_str(&SPACES[..take]);
+        count -= take;
+    }
 }
 
 pub(super) struct Widths {
@@ -512,7 +529,7 @@ pub(super) struct Widths {
 }
 
 impl Widths {
-    fn of(rows: &[Row]) -> Self {
+    fn of(rows: &[Row<'_>]) -> Self {
         let mut widths = Self {
             line: 1,
             column: 1,
@@ -521,11 +538,11 @@ impl Widths {
             rule: 1,
         };
         for row in rows {
-            widths.line = widths.line.max(text_width(&row.line));
-            widths.column = widths.column.max(text_width(&row.column));
+            widths.line = widths.line.max(row.line.map_or(0, digits));
+            widths.column = widths.column.max(row.column.map_or(0, digits));
             widths.symbol = widths.symbol.max(text_width(&row.symbol));
             widths.text = widths.text.max(text_width(&row.text));
-            widths.rule = widths.rule.max(text_width(&row.rule));
+            widths.rule = widths.rule.max(text_width(row.rule));
         }
         widths
     }
@@ -648,17 +665,18 @@ fn formatter_block(
     warnings: &[PreparedWarning<'_>],
     ctx: &Context<'_>,
     style: &Style,
-) -> String {
+    output: &mut String,
+) {
     if warnings.is_empty() {
-        return String::new();
+        return;
     }
-    let mut output = String::from("\n");
+    output.push('\n');
     // `result.source || ''` suppresses the header for an empty source.
     if let Some(source) = source.filter(|value| !value.is_empty()) {
         output.push_str(&log_from(source, ctx, style));
         output.push('\n');
     }
-    let rows: Vec<Row> = warnings
+    let rows: Vec<Row<'_>> = warnings
         .iter()
         .map(|warning| create_row(warning, ctx.terminal.unicode))
         .collect();
@@ -666,42 +684,29 @@ fn formatter_block(
     let message_width = message_width(&widths, ctx);
     let mut first = true;
     for row in &rows {
-        for line in format_row(row, &widths, message_width, style) {
-            if !first {
-                output.push('\n');
-            }
-            output.push_str(&line);
-            first = false;
-        }
+        format_row(row, &widths, message_width, style, &mut first, output);
     }
     output.push('\n');
-    output
 }
 
-fn create_row(warning: &PreparedWarning<'_>, unicode: bool) -> Row {
+fn create_row<'w>(warning: &'w PreparedWarning<'_>, unicode: bool) -> Row<'w> {
     // `line ? line.toString() : ''`: `0` renders as an empty cell.
-    let line = warning
-        .line
-        .filter(|value| *value != 0)
-        .map_or_else(String::new, |value| value.to_string());
-    let column = warning
-        .column
-        .filter(|value| *value != 0)
-        .map_or_else(String::new, |value| value.to_string());
+    let line = warning.line.filter(|value| *value != 0);
+    let column = warning.column.filter(|value| *value != 0);
     let (symbol, ink) = match (
         severity_symbol(warning.severity, unicode),
         ink_for(warning.severity),
     ) {
-        (Some(symbol), Some(ink)) => (symbol.to_owned(), Some(ink)),
-        _ => (warning.severity.as_str().to_owned(), None),
+        (Some(symbol), Some(ink)) => (Cow::Borrowed(symbol), Some(ink)),
+        _ => (Cow::Borrowed(warning.severity.as_str()), None),
     };
     Row {
         line,
         column,
         symbol,
         ink,
-        text: format_message_text_parts(warning.rule, &warning.text),
-        rule: warning.rule.unwrap_or("").to_owned(),
+        text: format_message_text_parts(warning.rule, warning.text.as_ref()),
+        rule: warning.rule.unwrap_or(""),
     }
 }
 
@@ -717,134 +722,109 @@ pub(super) fn message_width(widths: &Widths, ctx: &Context<'_>) -> usize {
     available.saturating_sub(reserved).max(1)
 }
 
-fn format_row(row: &Row, widths: &Widths, message_width: usize, style: &Style) -> Vec<String> {
-    let position = format_position(row, widths);
-    let rule_cell = if row.rule.is_empty() {
-        String::new()
-    } else {
-        style.dim(&row.rule)
-    };
-    let styled_symbol = row
-        .ink
-        .map_or_else(|| row.symbol.clone(), |ink| style.apply(ink, &row.symbol));
-    wrap_text(&row.text, message_width)
-        .into_iter()
-        .enumerate()
-        .map(|(index, text_line)| {
-            let is_first = index == 0;
-            // `' '.repeat(position.length)` uses the plain length, not the
-            // display width; positions are ASCII digits and a colon, so both
-            // are equal.
-            let position_cell = if is_first {
-                style.dim(&position)
+fn format_row(
+    row: &Row<'_>,
+    widths: &Widths,
+    message_width: usize,
+    style: &Style,
+    first: &mut bool,
+    output: &mut String,
+) {
+    let position_width = widths.line + 1 + widths.column;
+    let line_digits = row.line.map_or(0, digits);
+    let column_digits = row.column.map_or(0, digits);
+    let symbol_padding = widths.symbol.saturating_sub(text_width(&row.symbol));
+    let symbol_left = symbol_padding / 2;
+    let symbol_right = symbol_padding - symbol_left;
+    for (index, text_line) in wrap_text(&row.text, message_width).into_iter().enumerate() {
+        if !*first {
+            output.push('\n');
+        }
+        *first = false;
+        let line_start = output.len();
+        output.push_str(INDENT);
+        let is_first = index == 0;
+        if is_first {
+            if style.color {
+                output.push_str("\u{1b}[2m");
+            }
+            push_spaces(output, widths.line.saturating_sub(line_digits));
+            if let Some(line) = row.line {
+                write!(output, "{line}").expect("writing to a `String` cannot fail");
+            }
+            output.push(if row.line.is_none() && row.column.is_none() {
+                ' '
             } else {
-                " ".repeat(position.len())
-            };
-            let symbol_cell = if is_first {
-                align_center(&row.symbol, &styled_symbol, widths.symbol)
+                ':'
+            });
+            if let Some(column) = row.column {
+                write!(output, "{column}").expect("writing to a `String` cannot fail");
+            }
+            push_spaces(output, widths.column.saturating_sub(column_digits));
+            if style.color {
+                output.push_str("\u{1b}[22m");
+            }
+        } else {
+            push_spaces(output, position_width);
+        }
+        output.push_str(SEPARATOR);
+        if is_first {
+            push_spaces(output, symbol_left);
+            if let Some(ink) = row.ink {
+                write_painted(output, ink, &row.symbol, style.color);
             } else {
-                " ".repeat(widths.symbol)
-            };
-            let text_cell = align_left(&text_line, message_width);
-            let rule_out = if is_first { rule_cell.as_str() } else { "" };
-            let line = format!(
-                "{INDENT}{position_cell}{SEPARATOR}{symbol_cell}{SEPARATOR}{text_cell}{SEPARATOR}{rule_out}"
-            );
-            trim_report_end(&line).to_owned()
-        })
-        .collect()
-}
-
-/// Renders the `line:column` cell of a row.
-///
-/// `alignRight(line, widths.line) + colon + alignLeft(column, widths.column)`,
-/// where `colon` is `':'` when the row has a position and `' '` otherwise:
-///
-/// ```js
-/// const colon = hasPosition(row) ? ':' : ' ';
-/// ```
-///
-/// `hasPosition` is `line !== '' || column !== ''`, so a warning whose
-/// position is entirely absent still occupies
-/// `widths.line + 1 + widths.column` characters — the separator becomes a
-/// space rather than the cell collapsing. That total is an invariant, not an
-/// accident: `format_row` blanks the cell on continuation lines with
-/// `" ".repeat(position.len())` and has no other way to know its width, so a
-/// variable-width position would shift every wrapped line.
-///
-/// The line is right-aligned and the column left-aligned, which keeps a
-/// report that mixes one- and two-digit lines in a single column without
-/// moving the colon.
-#[must_use]
-fn format_position(row: &Row, widths: &Widths) -> String {
-    let colon = if row.line.is_empty() && row.column.is_empty() {
-        ' '
-    } else {
-        ':'
-    };
-    format!(
-        "{}{colon}{}",
-        align_right(&row.line, widths.line),
-        align_left(&row.column, widths.column),
-    )
-}
-
-fn align_right(text: &str, width: usize) -> String {
-    let padding = width.saturating_sub(text_width(text));
-    format!("{}{text}", " ".repeat(padding))
-}
-
-/// Padding width of a cell: `Math.max(0, width - getStringWidth(text))`.
-///
-/// The subtraction saturates, and a cell already wider than `width` is
-/// **not** truncated: `alignLeft` and `alignCenter` return it whole and the
-/// row grows past the budget instead. That case is reachable — `breakWord`
-/// always takes at least one grapheme, so a grapheme wider than the message
-/// column makes `wrapText` emit a line wider than its width, and
-/// `messageWidth` is never below one.
-///
-/// The width is `getStringWidth(text)`, which strips VT control sequences,
-/// so a styled cell is measured as if it were plain. The callers below take
-/// the plain form explicitly rather than relying on that stripping.
-fn padding_width(text: &str, width: usize) -> usize {
-    width.saturating_sub(text_width(text))
-}
-
-/// `alignLeft(text, width)`: pads `text` on the right to `width` terminal
-/// columns.
-///
-/// The JavaScript signature is `alignLeft(text, width, fill = ' ')`. No
-/// formatter passes a `fill`, so only the default space is modelled;
-/// `fill.repeat()` is not width-aware either, so a wider fill would overflow
-/// the column rather than pad it — unreachable for the same reason.
-#[must_use]
-fn align_left(text: &str, width: usize) -> String {
-    let padding = padding_width(text, width);
-    format!("{text}{}", " ".repeat(padding))
-}
-
-/// `alignCenter(text, width)`: pads `text` on both sides to `width` terminal
-/// columns, giving the right side any odd column.
-///
-/// `' '.repeat(Math.floor(padding / 2)) + text + ' '.repeat(Math.ceil(padding / 2))`,
-/// so the odd column always goes to the *right*: in a column of odd width
-/// the symbol sits one column left of centre. `alignCenter` takes no `fill`.
-///
-/// `plain` supplies the width and `styled` the characters to emit, so the
-/// width ignores any ANSI escapes in the styled form.
-#[must_use]
-fn align_center(plain: &str, styled: &str, width: usize) -> String {
-    let padding = padding_width(plain, width);
-    let left = padding / 2;
-    format!("{}{styled}{}", " ".repeat(left), " ".repeat(padding - left))
+                output.push_str(&row.symbol);
+            }
+            push_spaces(output, symbol_right);
+        } else {
+            push_spaces(output, widths.symbol);
+        }
+        output.push_str(SEPARATOR);
+        output.push_str(&text_line);
+        push_spaces(output, message_width.saturating_sub(text_width(&text_line)));
+        output.push_str(SEPARATOR);
+        if is_first && !row.rule.is_empty() && style.color {
+            write_painted(output, Ink::Dim, row.rule, true);
+        } else if is_first && !row.rule.is_empty() {
+            output.push_str(row.rule);
+        }
+        let trimmed_len = trim_report_end(&output[line_start..]).len();
+        output.truncate(line_start + trimmed_len);
+    }
 }
 
 #[cfg(test)]
 pub(super) fn format_message_text(warning: &Warning) -> String {
-    format_message_text_parts(warning.rule.as_deref(), &warning.text)
+    format_message_text_parts(warning.rule.as_deref(), &warning.text).into_owned()
 }
 
-fn format_message_text_parts(rule: Option<&str>, source: &str) -> String {
+fn without_rule_suffix_end(text: &str, mut end: usize, rule: &str) -> usize {
+    let suffix_len = rule.len() + 3; // " (" + rule + ")"
+    if end < suffix_len {
+        return end;
+    }
+    let bytes = text.as_bytes();
+    let start = end - suffix_len;
+    if bytes[start] == b' '
+        && bytes[start + 1] == b'('
+        && bytes[end - 1] == b')'
+        && &bytes[start + 2..end - 1] == rule.as_bytes()
+    {
+        end = start;
+    }
+    end
+}
+
+fn format_message_text_parts<'a>(rule: Option<&str>, source: &'a str) -> Cow<'a, str> {
+    let rule = rule.unwrap_or("undefined");
+    if !source.bytes().any(|byte| (1..=0x1a).contains(&byte)) {
+        let mut end = source.len();
+        if source.as_bytes().last() == Some(&b'.') {
+            end -= 1;
+        }
+        end = without_rule_suffix_end(source, end, rule);
+        return Cow::Borrowed(&source[..end]);
+    }
     let mut text = String::with_capacity(source.len());
     let mut previous_was_control = false;
     // `replace(/[\u0001-\u001A]+/g, ' ')` collapses each run of control
@@ -865,12 +845,9 @@ fn format_message_text_parts(rule: Option<&str>, source: &str) -> String {
     if text.ends_with('.') {
         text.pop();
     }
-    let rule = rule.unwrap_or("undefined");
-    let suffix = format!(" ({rule})");
-    if let Some(stripped) = text.strip_suffix(&suffix) {
-        text.truncate(stripped.len());
-    }
-    text
+    let end = without_rule_suffix_end(&text, text.len(), rule);
+    text.truncate(end);
+    Cow::Owned(text)
 }
 
 fn severity_symbol(severity: &Severity, unicode: bool) -> Option<&'static str> {
