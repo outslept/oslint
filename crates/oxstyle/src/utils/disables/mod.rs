@@ -210,6 +210,7 @@ pub(crate) fn is_configuration_comment(text: &str, prefixes: &[&str]) -> bool {
 }
 
 /// The full command word, e.g. `stylelint-disable-line`.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn get_configuration_comment(command: &str, prefix: &str) -> String {
     format!("{prefix}{command}")

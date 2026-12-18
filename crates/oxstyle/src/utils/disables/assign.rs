@@ -6,10 +6,12 @@
 //! Stylelint walks a PostCSS tree; here the caller supplies a flat list of
 //! comments in source order (see [`DisableComment`]). Lines are 1-based.
 
+use std::borrow::Cow;
+
 use super::{
     DISABLE_COMMAND, DISABLE_LINE_COMMAND, DISABLE_NEXT_LINE_COMMAND, DisableError,
-    DisableErrorKind, ENABLE_COMMAND, get_configuration_comment, is_configuration_comment,
-    is_js_whitespace, js_trim, match_configuration_comment,
+    DisableErrorKind, ENABLE_COMMAND, is_configuration_comment, is_js_whitespace, js_trim,
+    match_configuration_comment,
 };
 
 /// The pseudo rule name that stands for "every rule".
@@ -125,42 +127,49 @@ impl DisabledRange {
 /// Disabled ranges per rule, in the order Stylelint's object keys would have.
 ///
 /// `all` is always present and always first.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DisabledRanges {
-    entries: Vec<(String, Vec<DisabledRange>)>,
+    entries: Vec<(Cow<'static, str>, Vec<DisabledRange>)>,
     next_order: u32,
 }
 
-impl Default for DisabledRanges {
-    fn default() -> Self {
-        Self {
-            entries: vec![(RULE_NAME_ALL.to_owned(), Vec::new())],
-            next_order: 0,
-        }
-    }
-}
-
 impl DisabledRanges {
+    fn position(&self, rule: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|(name, _)| name.as_ref() == rule)
+    }
+
     /// The ranges recorded for `rule`, if the rule has an entry.
     #[must_use]
     pub(crate) fn get(&self, rule: &str) -> Option<&[DisabledRange]> {
-        self.entries
-            .iter()
-            .find(|(name, _)| name.as_str() == rule)
-            .map(|(_, ranges)| ranges.as_slice())
+        match self.position(rule) {
+            Some(index) => Some(self.entries[index].1.as_slice()),
+            None if rule == RULE_NAME_ALL => Some(&[]),
+            None => None,
+        }
     }
 
     /// Rule names with an entry, `all` first.
     #[cfg(test)]
-    pub(crate) fn rules(&self) -> impl Iterator<Item = &str> {
-        self.entries.iter().map(|(name, _)| name.as_str())
+    pub(crate) fn rules(&self) -> std::vec::IntoIter<&str> {
+        let names: Vec<&str> = if self.entries.is_empty() {
+            vec![RULE_NAME_ALL]
+        } else {
+            self.entries.iter().map(|(name, _)| name.as_ref()).collect()
+        };
+        names.into_iter()
     }
 
     /// Rule names with their ranges, `all` first.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &[DisabledRange])> {
-        self.entries
-            .iter()
-            .map(|(name, ranges)| (name.as_str(), ranges.as_slice()))
+        let synthetic: Option<(&str, &[DisabledRange])> =
+            self.entries.is_empty().then_some((RULE_NAME_ALL, &[][..]));
+        synthetic.into_iter().chain(
+            self.entries
+                .iter()
+                .map(|(name, ranges)| (name.as_ref(), ranges.as_slice())),
+        )
     }
 
     /// Whether a warning of `rule` on `line` is inside a disabled range.
@@ -175,10 +184,8 @@ impl DisabledRanges {
     }
 
     fn get_mut(&mut self, rule: &str) -> Option<&mut Vec<DisabledRange>> {
-        self.entries
-            .iter_mut()
-            .find(|(name, _)| name.as_str() == rule)
-            .map(|(_, ranges)| ranges)
+        let index = self.position(rule)?;
+        Some(&mut self.entries[index].1)
     }
 
     fn all(&self) -> &[DisabledRange] {
@@ -186,7 +193,13 @@ impl DisabledRanges {
     }
 
     fn rule_names(&self) -> Vec<String> {
-        self.entries.iter().map(|(name, _)| name.clone()).collect()
+        if self.entries.is_empty() {
+            return vec![RULE_NAME_ALL.to_owned()];
+        }
+        self.entries
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect()
     }
 
     fn is_disabled(&self, rule: &str) -> bool {
@@ -196,10 +209,23 @@ impl DisabledRanges {
     }
 
     fn ensure(&mut self, rule: &str) {
-        if self.get(rule).is_none() {
-            let inherited = self.all().iter().map(DisabledRange::inherited).collect();
-            self.entries.push((rule.to_owned(), inherited));
+        if self.position(rule).is_some() {
+            return;
         }
+        if self.entries.is_empty() {
+            self.entries
+                .push((Cow::Borrowed(RULE_NAME_ALL), Vec::new()));
+            if rule == RULE_NAME_ALL {
+                return;
+            }
+        }
+        if rule == RULE_NAME_ALL {
+            self.entries
+                .insert(0, (Cow::Borrowed(RULE_NAME_ALL), Vec::new()));
+            return;
+        }
+        let inherited = self.all().iter().map(DisabledRange::inherited).collect();
+        self.entries.push((Cow::Owned(rule.to_owned()), inherited));
     }
 
     fn start(
@@ -360,7 +386,7 @@ impl Assigner<'_> {
     ) -> Result<(), DisableError> {
         let description = description_of(text);
         for rule in command_rules(DISABLE_LINE_COMMAND, text, prefix) {
-            self.disable_line(place.anchor, place.start_line, &rule, description)?;
+            self.disable_line(place.anchor, place.start_line, rule, description)?;
         }
         Ok(())
     }
@@ -374,7 +400,7 @@ impl Assigner<'_> {
         let description = description_of(text);
         let line = place.end_line.saturating_add(1);
         for rule in command_rules(DISABLE_NEXT_LINE_COMMAND, text, prefix) {
-            self.disable_line(place.anchor, line, &rule, description)?;
+            self.disable_line(place.anchor, line, rule, description)?;
         }
         Ok(())
     }
@@ -422,11 +448,11 @@ impl Assigner<'_> {
         let description = description_of(text);
         for rule in command_rules(DISABLE_COMMAND, text, prefix) {
             let is_all = rule == RULE_NAME_ALL;
-            if self.ranges.is_disabled(&rule) {
+            if self.ranges.is_disabled(rule) {
                 let kind = if is_all {
                     DisableErrorKind::AllAlreadyOpen
                 } else {
-                    DisableErrorKind::RuleAlreadyOpen(rule)
+                    DisableErrorKind::RuleAlreadyOpen(rule.to_owned())
                 };
                 return Err(DisableError::new(kind, place.anchor));
             }
@@ -441,7 +467,7 @@ impl Assigner<'_> {
                 }
             } else {
                 self.ranges
-                    .start(place.anchor, place.start_line, &rule, true, description);
+                    .start(place.anchor, place.start_line, rule, true, description);
             }
         }
         Ok(())
@@ -480,7 +506,7 @@ impl Assigner<'_> {
                 continue;
             }
 
-            if self.ranges.is_disabled(RULE_NAME_ALL) && self.ranges.get(&rule).is_none() {
+            if self.ranges.is_disabled(RULE_NAME_ALL) && self.ranges.get(rule).is_none() {
                 // The rule inherits the open `all` range and closes it here.
                 // Unlike `ensure`, the copies are anchored at this comment.
                 let inherited = self
@@ -492,18 +518,20 @@ impl Assigner<'_> {
                         ..range.inherited()
                     })
                     .collect();
-                self.ranges.entries.push((rule.clone(), inherited));
-                self.ranges.end(end_line, &rule, true);
+                self.ranges
+                    .entries
+                    .push((Cow::Owned(rule.to_owned()), inherited));
+                self.ranges.end(end_line, rule, true);
                 continue;
             }
 
-            if self.ranges.is_disabled(&rule) {
-                self.ranges.end(end_line, &rule, true);
+            if self.ranges.is_disabled(rule) {
+                self.ranges.end(end_line, rule, true);
                 continue;
             }
 
             return Err(DisableError::new(
-                DisableErrorKind::RuleNotOpen(rule),
+                DisableErrorKind::RuleNotOpen(rule.to_owned()),
                 place.anchor,
             ));
         }
@@ -517,21 +545,16 @@ impl Assigner<'_> {
 /// word is cut off by the length of the two together, whether or not the text
 /// really starts with it (Stylelint does the same). The description after ` -- `
 /// is then dropped.
-fn command_rules(command: &str, text: &str, prefix: &str) -> Vec<String> {
-    let command_len = get_configuration_comment(command, prefix)
-        .encode_utf16()
-        .count();
+fn command_rules<'a>(command: &str, text: &'a str, prefix: &str) -> impl Iterator<Item = &'a str> {
+    let command_len = prefix.encode_utf16().count() + command.encode_utf16().count();
     let rules_text = before_description(skip_utf16_units(text, command_len));
-    let rules: Vec<String> = js_trim(rules_text)
+    let mut parts = js_trim(rules_text)
         .split(',')
         .filter(|rule| !rule.is_empty())
-        .map(|rule| js_trim(rule).to_owned())
-        .collect();
-    if rules.is_empty() {
-        vec![RULE_NAME_ALL.to_owned()]
-    } else {
-        rules
-    }
+        .map(js_trim);
+    let first = parts.next();
+    let fallback: Option<&'a str> = first.is_none().then_some(RULE_NAME_ALL);
+    first.into_iter().chain(parts).chain(fallback)
 }
 
 /// The trimmed text after the first `--`, if there is one.
@@ -886,8 +909,8 @@ mod tests {
         assert_eq!(description(&ranges, "a").as_deref(), Some("why"));
     }
 
-    fn rules(command: &str, text: &str) -> Vec<String> {
-        command_rules(command, text, PREFIX)
+    fn rules<'a>(command: &str, text: &'a str) -> Vec<&'a str> {
+        command_rules(command, text, PREFIX).collect()
     }
 
     #[test]
