@@ -21,163 +21,272 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Options controlling how `files` globs are expanded.
 #[derive(Default)]
 #[napi(object)]
 pub struct GlobbyOptions {
+    /// Enable brace expansion in glob patterns.
     pub brace_expansion: Option<bool>,
+    /// Make glob matching case-sensitive.
     pub case_sensitive_match: Option<bool>,
+    /// Match files and directories whose names start with a dot.
     pub dot: Option<bool>,
+    /// Enable extended glob syntax.
     pub extglob: Option<bool>,
+    /// Follow symbolic links while walking matched paths.
     pub follow_symbolic_links: Option<bool>,
+    /// Glob pattern or patterns to ignore in addition to `ignorePattern`.
     pub ignore: Option<Either<String, Vec<String>>>,
 }
 
+/// Options accepted by `lint`, mirroring Stylelint's `LinterOptions`.
 #[derive(Default)]
 #[napi(object)]
 pub struct LinterOptions {
+    /// Files, directories or quoted globs to lint.
     pub files: Option<Either<String, Vec<String>>>,
+    /// Options for the globby file walker.
     pub globby_options: Option<GlobbyOptions>,
+    /// Store lint results in a cache file.
     pub cache: Option<bool>,
+    /// Path to the cache file or directory.
     pub cache_location: Option<String>,
+    /// Cache invalidation strategy: `"metadata"` or `"content"`.
+    #[napi(ts_type = "CacheStrategy")]
     pub cache_strategy: Option<String>,
+    /// In-memory source code to lint instead of files.
     pub code: Option<String>,
+    /// Virtual filename for `code`, used for syntax and config overrides.
     pub code_filename: Option<String>,
-    #[napi(ts_type = "Record<string, unknown>")]
+    /// Inline Stylelint configuration object.
+    #[napi(ts_type = "StylelintConfig")]
     pub config: Option<Value>,
+    /// Path to an explicit Stylelint configuration file.
     pub config_file: Option<String>,
+    /// Base directory for relative paths in the configuration.
     pub config_basedir: Option<String>,
+    /// Working directory for resolving inputs and configuration.
     pub cwd: Option<String>,
+    /// Ignore `stylelint-disable` comments.
     pub ignore_disables: Option<bool>,
+    /// Path or paths to ignore files.
     pub ignore_path: Option<Either<String, Vec<String>>>,
+    /// Glob pattern or patterns to ignore.
     pub ignore_pattern: Option<Either<String, Vec<String>>>,
+    /// Report disable comments without a description.
     pub report_descriptionless_disables: Option<bool>,
+    /// Report disable comments that suppress nothing.
     pub report_needless_disables: Option<bool>,
+    /// Report disable comments for rules that are not enabled.
     pub report_invalid_scope_disables: Option<bool>,
+    /// Report disable comments that are not scoped to a rule.
     pub report_unscoped_disables: Option<bool>,
+    /// Maximum number of warnings tolerated before `maxWarningsExceeded` is reported.
     pub max_warnings: Option<u32>,
+    /// Custom syntax name or module.
     pub custom_syntax: Option<String>,
-    #[napi(ts_type = "'compact' | 'json' | 'string' | 'tap' | 'unix' | 'verbose'")]
+    /// Built-in formatter used to render `report`.
+    #[napi(ts_type = "FormatterName")]
     pub formatter: Option<String>,
+    /// Whether to style `report` for a color terminal.
     pub color: Option<bool>,
+    /// Do not ignore `node_modules` by default.
     pub disable_default_ignores: Option<bool>,
-    #[napi(ts_type = "boolean | 'lax' | 'strict'")]
+    /// Fix problems in place, or pass `"lax"` / `"strict"` for an explicit fix mode.
+    #[napi(ts_type = "FixOption")]
     pub fix: Option<Either<bool, String>>,
+    /// Attach edit info to warnings when not fixing.
     pub compute_edit_info: Option<bool>,
+    /// Succeed when no files match.
     pub allow_empty_input: Option<bool>,
+    /// Report only errors, not warnings.
     pub quiet: Option<bool>,
+    /// Suppress deprecation warnings.
     pub quiet_deprecation_warnings: Option<bool>,
+    /// Validate rule options while loading configuration.
     pub validate: Option<bool>,
+    /// Suppress all warnings, Stylelint's `suppressAll` option.
     pub suppress_all: Option<bool>,
+    /// Path to a Stylelint report-suppression file (`suppressLocation`).
     pub suppress_location: Option<String>,
+    /// Rule names to suppress, Stylelint's `suppressRule` option.
     pub suppress_rule: Option<Vec<String>>,
 }
 
+/// Replacement text and source range for a fixable warning.
 #[napi(object, object_from_js = false)]
 pub struct EditInfo {
-    #[napi(ts_type = "[number, number]")]
+    /// Byte range `[start, end]` in the linted source where the fix applies.
+    #[napi(ts_type = "TextRange")]
     pub range: Vec<u32>,
+    /// Replacement text for the range.
     pub text: String,
 }
 
+/// One Stylelint-compatible lint warning.
 #[napi(object, object_from_js = false)]
 pub struct Warning {
+    /// One-based line number at the start of the warning.
     pub line: u32,
+    /// One-based column number at the start of the warning.
     pub column: u32,
+    /// One-based line number at the end of the warning, when available.
     pub end_line: Option<u32>,
+    /// One-based column number at the end of the warning, when available.
     pub end_column: Option<u32>,
+    /// Fix edit attached when `computeEditInfo` is enabled.
     pub fix: Option<EditInfo>,
+    /// Name of the rule that produced the warning.
     pub rule: String,
-    #[napi(ts_type = "'warning' | 'error'")]
+    /// Severity configured for the warning.
+    #[napi(ts_type = "WarningSeverity")]
     pub severity: String,
+    /// Warning text, including the `(rule)` suffix when Stylelint adds one.
     pub text: String,
+    /// Documentation URL configured for the rule.
     pub url: Option<String>,
-    #[napi(ts_type = "'deprecation' | 'invalidOption' | 'parseError'")]
+    /// Additional Stylelint warning category.
+    #[napi(ts_type = "WarningStylelintType")]
     pub stylelint_type: Option<String>,
 }
 
+/// A Stylelint deprecation warning.
 #[derive(Clone)]
 #[napi(object, object_from_js = false)]
 pub struct DeprecationWarning {
+    /// Human-readable deprecation message.
     pub text: String,
+    /// Optional reference URL for the deprecated feature.
     pub reference: Option<String>,
 }
 
+/// An invalid rule-option warning produced while validating configuration.
 #[derive(Clone)]
 #[napi(object, object_from_js = false)]
 pub struct InvalidOptionWarning {
+    /// Invalid-option warning text.
     pub text: String,
 }
 
+/// Input metadata for a CSS syntax error.
 #[napi(object, object_from_js = false)]
 pub struct CssSyntaxErrorInput {
+    /// One-based column number of the syntax error.
     pub column: u32,
+    /// Path of the file containing the syntax error, when known.
     pub file: Option<String>,
+    /// One-based line number of the syntax error.
     pub line: u32,
+    /// Full source text of the file that failed to parse.
     pub source: String,
 }
 
+/// A Stylelint-compatible `CssSyntaxError` parse error object.
 #[napi(object, object_from_js = false)]
 pub struct CssSyntaxError {
+    /// Path of the file containing the syntax error, when known.
     pub file: Option<String>,
+    /// Input metadata for the syntax error.
     pub input: CssSyntaxErrorInput,
+    /// One-based line number of the syntax error.
     pub line: u32,
+    /// One-based column number of the syntax error.
     pub column: u32,
+    /// One-based end line of the syntax error, when available.
     pub end_line: Option<u32>,
+    /// One-based end column of the syntax error, when available.
     pub end_column: Option<u32>,
+    /// Full formatted error message.
     pub message: String,
+    /// Error constructor name (`"CssSyntaxError"`).
     pub name: String,
+    /// Short error reason.
     pub reason: String,
+    /// Source text of the file that failed to parse.
     pub source: String,
 }
 
+/// Result for one linted file, mirroring Stylelint's `LintResult`.
 #[napi(object, object_from_js = false)]
 pub struct LintResult {
+    /// Display path of the file, when known.
     pub source: Option<String>,
+    /// Deprecation warnings reported for this file.
     pub deprecations: Vec<DeprecationWarning>,
+    /// Invalid rule-option warnings reported for this file.
     pub invalid_option_warnings: Vec<InvalidOptionWarning>,
+    /// Parse errors reported for this file.
     pub parse_errors: Vec<CssSyntaxError>,
+    /// Whether this result contains an error-severity warning or invalid option.
     pub errored: bool,
+    /// Warnings produced for this file.
     pub warnings: Vec<Warning>,
+    /// `true` when the result was marked as ignored.
     pub ignored: Option<bool>,
+    /// `true` when fixes were applied in place.
     pub autofixed: Option<bool>,
 }
 
+/// Summary reported when `maxWarnings` is exceeded.
 #[napi(object, object_from_js = false)]
 pub struct MaxWarningsExceeded {
+    /// Configured warning limit.
     pub max_warnings: u32,
+    /// Number of warnings found in the run.
     pub found_warnings: u32,
 }
 
+/// A range of lines reported by a needless/invalid disable report.
 #[napi(object, object_from_js = false)]
 pub struct DisableReportRange {
+    /// Rule name associated with the reported range.
     pub rule: String,
+    /// First line of the reported range.
     pub start: u32,
+    /// Last line of the reported range, when available.
     pub end: Option<u32>,
 }
 
+/// Disable-report entries for one source file.
 #[napi(object, object_from_js = false)]
 pub struct DisableReportEntry {
+    /// Source path of the reported file, when known.
     pub source: Option<String>,
+    /// Reported ranges for this file.
     pub ranges: Vec<DisableReportRange>,
 }
 
+/// Metadata Stylelint exposes for each active rule.
 #[napi(object, object_from_js = false)]
 pub struct RuleMeta {
+    /// Rule documentation URL.
     pub url: Option<String>,
+    /// Whether the rule is deprecated.
     pub deprecated: Option<bool>,
+    /// Whether the rule is fixable.
     pub fixable: Option<bool>,
 }
 
+/// The aggregate result of one lint run, mirroring Stylelint's `LinterResult`.
 #[napi(object, object_from_js = false)]
 pub struct LinterResult {
+    /// Absolute working directory used for the run.
     pub cwd: String,
+    /// Per-file lint results in input order.
     pub results: Vec<LintResult>,
+    /// Whether any file result is errored.
     pub errored: bool,
+    /// Rendered formatter output for the selected formatter.
     pub report: String,
+    /// Fixed source code for in-memory `code` input, when fixing was requested.
     pub code: Option<String>,
+    /// Summary of the `maxWarnings` check, when the limit was exceeded.
     pub max_warnings_exceeded: Option<MaxWarningsExceeded>,
+    /// Reported needless/invalid disable comments.
     pub reported_disables: Vec<DisableReportEntry>,
+    /// Effective color setting for the run.
     pub color: Option<bool>,
+    /// Metadata for every active rule, keyed by rule name.
     pub rule_metadata: HashMap<String, RuleMeta>,
 }
 
@@ -475,7 +584,7 @@ pub fn run_cli(args: Vec<String>) -> u32 {
 
 /// Resolves the effective configuration for a file as JSON, backing `resolveConfig`
 /// in the Node wrapper. `None` means no configuration applies.
-#[napi(js_name = "__resolveConfigJson", catch_unwind)]
+#[napi(js_name = "__resolveConfigJson", skip_typescript, catch_unwind)]
 pub fn resolve_config_json(
     file_path: Option<String>,
     options: Option<Value>,
@@ -537,7 +646,7 @@ fn json_number(value: &Value, key: &str) -> Option<usize> {
 
 /// Formats the Stylelint-compatible result objects from JavaScript. The Node wrapper
 /// exposes this through `formatters.<name>` promises.
-#[napi(js_name = "format", catch_unwind)]
+#[napi(js_name = "format", skip_typescript, catch_unwind)]
 pub fn format_lint_report(
     formatter: String,
     results: Value,
@@ -746,6 +855,16 @@ pub fn format_lint_report(
     Ok(report.render(formatter, cwd_path, Terminal::detect(), color))
 }
 
+/// Lint CSS, SCSS, Sass or Less code or files.
+///
+/// The returned promise resolves to a Stylelint-compatible `LinterResult`.
+/// Pass either `code` for in-memory source or `files` for files, directories and
+/// globs; configuration can be supplied inline with `config` or through
+/// `configFile` and config discovery.
+///
+/// Errors from invalid options, missing input or configuration failures reject
+/// the promise with a Node-API error whose `code` is `InvalidArg` or
+/// `GenericFailure`.
 #[napi(catch_unwind, ts_return_type = "Promise<LinterResult>")]
 pub fn lint(options: Option<LinterOptions>) -> AsyncTask<LintTask> {
     AsyncTask::new(LintTask { options })

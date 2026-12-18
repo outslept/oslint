@@ -9,5 +9,18 @@ const target = buildTarget
 const crossCompile = buildTarget?.endsWith('-musl') ? ['--cross-compile'] : []
 
 await createBuildCommand([
-  '--platform', '--release', '--no-const-enum', ...target, ...crossCompile, '--', '--locked', ...process.argv.slice(2),
+  '--platform',
+  '--release',
+  '--no-const-enum',
+  '--output-dir',
+  'src-js',
+  '--js',
+  'bindings.js',
+  '--dts',
+  'index.d.ts',
+  ...target,
+  ...crossCompile,
+  '--',
+  '--locked',
+  ...process.argv.slice(2),
 ]).execute()

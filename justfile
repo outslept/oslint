@@ -100,6 +100,7 @@ napi-build:
 [working-directory: 'napi']
 napi-test:
     npm test
+    npm run test:types
 
 # Node-API tests never build without the .node binary, so chain the install.
 napi: napi-install napi-build napi-test
@@ -125,7 +126,7 @@ deny:
 
 clean:
     cargo clean
-    node -e "const fs = require('fs'); for (const f of fs.readdirSync('napi')) if (f.endsWith('.node') || f === 'index.js' || f === 'index.d.ts') fs.rmSync('napi/' + f, { force: true });"
+    node -e "const fs = require('fs'); const dir = 'napi/src-js'; for (const f of fs.readdirSync(dir)) if (f.endsWith('.node') || f === 'bindings.js' || f === 'index.d.ts') fs.rmSync(dir + '/' + f, { force: true });"
 
 alias b := build
 alias c := check

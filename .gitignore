@@ -3,10 +3,11 @@ tasks/benchmark/.workspaces/
 /napi/node_modules/
 /napi/npm/
 /napi/artifacts/
-/napi/index.js
-/napi/index.d.ts
-/napi/*.node
+/napi/src-js/bindings.js
+/napi/src-js/index.d.ts
+/napi/src-js/*.node
 /napi/*.tgz
+/napi/src-js/*.tgz
 tasks/conformance/repos/
 stylelint-order
 stylelint-less

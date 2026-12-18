@@ -2,27 +2,40 @@
   "name": "oxstyle",
   "version": "0.0.3",
   "description": "CSS, SCSS, Sass, and Less linter",
+  "keywords": [
+    "css",
+    "scss",
+    "sass",
+    "less",
+    "linter",
+    "stylelint"
+  ],
+  "homepage": "https://github.com/outslept/oxstyle#readme",
+  "bugs": {
+    "url": "https://github.com/outslept/oxstyle/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/outslept/oxstyle.git",
     "directory": "napi"
   },
+  "license": "MIT",
   "type": "commonjs",
-  "main": "api.cjs",
-  "types": "api.d.ts",
+  "main": "src-js/index.js",
+  "types": "src-js/index.d.ts",
   "exports": {
-    "types": "./api.d.ts",
-    "default": "./api.cjs"
+    "types": "./src-js/index.d.ts",
+    "default": "./src-js/index.js"
   },
   "bin": {
-    "oxstyle": "cli.cjs"
+    "oxstyle": "src-js/cli.js"
   },
   "files": [
-    "index.js",
-    "index.d.ts",
-    "api.cjs",
-    "api.d.ts",
-    "cli.cjs"
+    "src-js/index.js",
+    "src-js/bindings.js",
+    "src-js/index.d.ts",
+    "src-js/cli.js",
+    "README.md"
   ],
   "engines": {
     "node": ">=22.14.0"
@@ -32,9 +45,11 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "build": "node build.mjs",
+    "build": "node scripts/build.mjs",
+    "postbuild": "publint",
     "changeset": "changeset",
-    "test": "node --test test.mjs",
+    "test": "node --test test/index.test.mjs",
+    "test:types": "tsc --noEmit",
     "version": "changeset version && node ../.github/scripts/sync-cargo-version.mjs"
   },
   "napi": {
@@ -49,11 +64,14 @@
       "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu",
       "x86_64-unknown-linux-musl"
-    ]
+    ],
+    "dtsHeaderFile": "src-js/header.d.ts"
   },
   "devDependencies": {
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
-    "@napi-rs/cli": "3.11.1"
+    "@napi-rs/cli": "3.11.1",
+    "publint": "0.3.25",
+    "typescript": "6.0.3"
   }
 }

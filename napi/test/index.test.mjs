@@ -123,7 +123,7 @@ test('maps typed errors to node error codes', async (t) => {
   )
 })
 
-const cliPath = join(dirname(createRequire(import.meta.url).resolve('oxstyle')), 'cli.cjs')
+const cliPath = join(dirname(createRequire(import.meta.url).resolve('oxstyle')), 'cli.js')
 
 function cliProject(t, files) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oxstyle-cli-')))

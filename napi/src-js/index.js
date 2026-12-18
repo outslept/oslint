@@ -3,8 +3,8 @@
 // Public Node entry point: mirrors the parts of Stylelint's default export that can be
 // served without a JavaScript runtime (lint, version, built-in formatters). JS plugins,
 // custom syntaxes, processors and custom formatters remain unsupported (D2).
-const binding = require('./index.js')
-const { version } = require('./package.json')
+const binding = require('./bindings.js')
+const { version } = require('../package.json')
 
 const formatterNames = ['compact', 'json', 'string', 'tap', 'unix', 'verbose']
 const formatters = {}
