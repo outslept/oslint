@@ -138,6 +138,7 @@ mod tests {
     use crate::presentation::wrap_text;
     use crate::result::{
         Deprecation, Fixable, FixedRule, InvalidOptionWarning, ParseError, Severity, Warning,
+        WarningFix,
     };
 
     fn terminal() -> Terminal {
@@ -1443,6 +1444,116 @@ mod tests {
         assert!(
             string_report(&[report_for(Severity::Unknown(String::new()))], &ctx)
                 .contains("(1 error, 0 warnings)")
+        );
+    }
+    #[test]
+    fn json_report_serialises_every_optional_field_and_omits_false_flags() {
+        let entry = LintResult {
+            source: None,
+            errored: true,
+            warnings: vec![Warning {
+                line: Some(1),
+                column: Some(2),
+                end_line: Some(1),
+                end_column: Some(5),
+                fix: Some(WarningFix {
+                    range: [0, 3],
+                    text: "x".to_owned(),
+                }),
+                rule: Some("r".to_owned()),
+                severity: Some(Severity::Warning),
+                text: "t".to_owned(),
+                url: Some("u".to_owned()),
+            }],
+            parse_errors: vec![ParseError {
+                line: None,
+                column: Some(1),
+                stylelint_type: "CssSyntaxError".to_owned(),
+                text: "bad".to_owned(),
+            }],
+            deprecations: vec![Deprecation {
+                text: "d".to_owned(),
+                reference: Some("ref".to_owned()),
+            }],
+            invalid_option_warnings: vec![InvalidOptionWarning {
+                text: "oops".to_owned(),
+            }],
+            ignored: true,
+            autofixed: false,
+            ..LintResult::default()
+        };
+        assert_eq!(
+            json_report(&[entry]),
+            concat!(
+                r#"[{"deprecations":[{"text":"d","reference":"ref"}],"#,
+                r#""invalidOptionWarnings":[{"text":"oops"}],"#,
+                r#""parseErrors":[{"column":1,"stylelintType":"CssSyntaxError","text":"bad"}],"#,
+                r#""errored":true,"warnings":[{"line":1,"column":2,"endLine":1,"endColumn":5,"#,
+                r#""fix":{"range":[0,3],"text":"x"},"rule":"r","severity":"warning","#,
+                r#""text":"t","url":"u"}],"ignored":true}]"#,
+            ),
+        );
+    }
+
+    #[test]
+    fn string_report_deduplicates_invalid_options_and_deprecations() {
+        let metadata = HashMap::new();
+        let ctx = context(terminal(), &metadata);
+        let mut first = entry("a.css", Vec::new());
+        first.errored = false;
+        first.invalid_option_warnings.push(InvalidOptionWarning {
+            text: "oops".to_owned(),
+        });
+        first.deprecations.push(Deprecation {
+            text: "old".to_owned(),
+            reference: Some("ref".to_owned()),
+        });
+        first.deprecations.push(Deprecation {
+            text: "no-ref".to_owned(),
+            reference: Some(String::new()),
+        });
+        let mut second = entry("b.css", Vec::new());
+        second.errored = false;
+        second.invalid_option_warnings.push(InvalidOptionWarning {
+            text: "oops".to_owned(),
+        });
+        second.deprecations.push(Deprecation {
+            text: "old".to_owned(),
+            reference: Some("ref".to_owned()),
+        });
+
+        let report = string_report(&[first, second], &ctx);
+        assert_eq!(report.matches("Invalid Option: oops").count(), 1);
+        assert_eq!(report.matches("Deprecation warnings:").count(), 1);
+        assert_eq!(report.matches(" - old").count(), 1);
+        assert!(report.contains(" - no-ref\n"), "{report}");
+        assert!(
+            !report.contains(" - no-ref See"),
+            "an empty reference is omitted: {report}"
+        );
+    }
+
+    #[test]
+    fn verbose_report_colours_an_ignored_file_with_warnings_yellow() {
+        let metadata = HashMap::new();
+        let mut ctx = context(terminal(), &metadata);
+        ctx.color = ColorChoice::Always;
+        let mut ignored = entry(
+            "a.css",
+            vec![warning(
+                Some(1),
+                Some(1),
+                "r",
+                Severity::Warning,
+                "Unexpected foo",
+            )],
+        );
+        ignored.errored = false;
+        ignored.ignored = true;
+        let report = verbose_report(&[ignored], &ctx);
+        assert!(
+            report.contains("\u{1b}[33m  a.css (ignored)\n\u{1b}[39m"),
+            "{report}"
         );
     }
 }
