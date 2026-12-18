@@ -15,6 +15,7 @@
 //!    (e.g., `input, textarea {} textarea {}`).
 //! 4. **Excluded Constructs**: Skips `@keyframes` blocks and non-standard
 //!    preprocessor rules (`isStandardSyntaxRule`).
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -121,11 +122,13 @@ impl CssRule for NoDuplicateSelectors {
         let AstKind::Stylesheet(stylesheet) = node.kind() else {
             return;
         };
+        let allocator = Allocator::default();
         check_statements(
             stylesheet.statements,
             &[],
             false,
             &mut HashMap::new(),
+            &allocator,
             self,
             ctx,
         );
@@ -243,25 +246,25 @@ fn normalize_raw(raw: &str) -> String {
 }
 
 /// Normalizes a single selector string into a canonical form for duplicate comparison.
-fn normalize_selector(raw: &str) -> String {
+fn normalize_selector(raw: &str, allocator: &Allocator) -> String {
     let stripped = strip_outer_comments(raw);
-    let allocator = Allocator::default();
-    if let Ok(list) = ParserBuilder::new(&allocator, &stripped)
+    let source = stripped.as_ref();
+    if let Ok(list) = ParserBuilder::new(allocator, source)
         .build()
         .parse::<SelectorList>()
         && let [selector] = list.selectors
-        && stripped[selector.span.end as usize..].trim().is_empty()
+        && source[selector.span.end as usize..].trim().is_empty()
     {
-        return normalize_complex(&stripped, selector);
+        return normalize_complex(source, selector);
     }
-    normalize_raw(&stripped)
+    normalize_raw(source)
 }
 
 /// Strips `/* ... */` comments outside strings from `raw` so `oxc_css_parser` can parse
 /// selectors containing inline comments.
-fn strip_outer_comments(raw: &str) -> String {
+fn strip_outer_comments(raw: &str) -> Cow<'_, str> {
     if !raw.contains("/*") {
-        return raw.to_string();
+        return Cow::Borrowed(raw);
     }
     let bytes = raw.as_bytes();
     let len = bytes.len();
@@ -281,7 +284,7 @@ fn strip_outer_comments(raw: &str) -> String {
         }
     }
     out.push_str(&raw[last..]);
-    out
+    Cow::Owned(out)
 }
 
 #[inline]
@@ -376,6 +379,7 @@ fn check_selector_list(
     parents: &[String],
     has_non_standard_ancestor: bool,
     seen: &mut HashMap<String, usize>,
+    allocator: &Allocator,
     rule: &NoDuplicateSelectors,
     ctx: &mut LintContext<'_>,
 ) -> Vec<String> {
@@ -388,28 +392,29 @@ fn check_selector_list(
         return Vec::new();
     }
 
-    let expanded = if has_non_standard_ancestor {
-        Vec::new()
-    } else if parents.is_empty() {
-        selectors.clone()
-    } else {
-        let wrapped;
-        let parent_expr = if let [single] = parents {
-            single.as_str()
+    let build_expanded = |selectors: &[String]| -> Vec<String> {
+        if has_non_standard_ancestor {
+            Vec::new()
+        } else if parents.is_empty() {
+            selectors.to_vec()
         } else {
-            wrapped = format!(":is({})", parents.join(","));
-            &wrapped
-        };
-        selectors
-            .iter()
-            .map(|s| resolve_single_nested_selector(s, parent_expr))
-            .collect()
+            let parent_expr = if let [single] = parents {
+                single.clone()
+            } else {
+                format!(":is({})", parents.join(","))
+            };
+            selectors
+                .iter()
+                .map(|s| resolve_single_nested_selector(s, &parent_expr))
+                .collect()
+        }
     };
 
     if rule.disallow_in_list {
+        let expanded = build_expanded(&selectors);
         for (index, selector) in expanded.iter().enumerate() {
             let selector_span = list.selectors[index].span;
-            let normalized = normalize_selector(selector);
+            let normalized = normalize_selector(selector, allocator);
             if options_matches(&rule.ignore_selectors, &normalized) {
                 continue;
             }
@@ -428,10 +433,78 @@ fn check_selector_list(
         return expanded;
     }
 
+    let report_combined = |normalized: &mut Vec<String>,
+                           seen: &mut HashMap<String, usize>,
+                           ctx: &mut LintContext<'_>| {
+        normalized.sort_unstable();
+        normalized.dedup();
+        let key = normalized.join(",");
+        let (Some(first), Some(last)) = (list.selectors.first(), list.selectors.last()) else {
+            return;
+        };
+        let mut span = Span {
+            start: first.span.start,
+            end: last.span.end,
+        };
+        while span.end > span.start
+            && ctx.source.as_bytes()[span.end as usize - 1].is_ascii_whitespace()
+        {
+            span.end -= 1;
+        }
+        let line = ctx.line_index.line_col(ctx.source, span.start).0;
+        if let Some(first_line) = seen.get(&key).copied() {
+            ctx.report(
+                NoDuplicateSelectors::NAME,
+                span,
+                rejected_message(ctx.slice(span).trim(), first_line),
+            );
+        } else {
+            seen.insert(key, line);
+        }
+    };
+
+    // Top-level selectors (and unexpanded nested lists) can reuse their normalized
+    // forms for both the within-list and combined-list checks.
+    if parents.is_empty() && !has_non_standard_ancestor {
+        let normalized: Vec<String> = selectors
+            .iter()
+            .map(|selector| normalize_selector(selector, allocator))
+            .collect();
+        let mut in_list: HashMap<&str, usize> = HashMap::new();
+        for (index, normalized_selector) in normalized.iter().enumerate() {
+            if options_matches(&rule.ignore_selectors, normalized_selector) {
+                continue;
+            }
+            let selector_span = list.selectors[index].span;
+            if let Some(first_line) = in_list.get(normalized_selector.as_str()).copied() {
+                let raw = &selectors[index];
+                ctx.report(
+                    NoDuplicateSelectors::NAME,
+                    selector_span,
+                    rejected_message(raw, first_line),
+                );
+            } else {
+                let line = ctx.line_index.line_col(ctx.source, selector_span.start).0;
+                in_list.insert(normalized_selector.as_str(), line);
+            }
+        }
+        drop(in_list);
+        if normalized
+            .iter()
+            .any(|norm| options_matches(&rule.ignore_selectors, norm))
+        {
+            return selectors;
+        }
+        let mut normalized = normalized;
+        report_combined(&mut normalized, seen, ctx);
+        return selectors;
+    }
+
+    let expanded = build_expanded(&selectors);
     let mut in_list = HashMap::new();
     for (index, selector) in selectors.iter().enumerate() {
         let selector_span = list.selectors[index].span;
-        let normalized = normalize_selector(selector);
+        let normalized = normalize_selector(selector, allocator);
         if options_matches(&rule.ignore_selectors, &normalized) {
             continue;
         }
@@ -453,38 +526,13 @@ fn check_selector_list(
 
     let mut normalized = Vec::with_capacity(expanded.len());
     for selector in &expanded {
-        let norm = normalize_selector(selector);
+        let norm = normalize_selector(selector, allocator);
         if options_matches(&rule.ignore_selectors, &norm) {
             return expanded;
         }
         normalized.push(norm);
     }
-    normalized.sort_unstable();
-    normalized.dedup();
-    let key = normalized.join(",");
-
-    let (Some(first), Some(last)) = (list.selectors.first(), list.selectors.last()) else {
-        return expanded;
-    };
-    let mut span = Span {
-        start: first.span.start,
-        end: last.span.end,
-    };
-    while span.end > span.start
-        && ctx.source.as_bytes()[span.end as usize - 1].is_ascii_whitespace()
-    {
-        span.end -= 1;
-    }
-    let line = ctx.line_index.line_col(ctx.source, span.start).0;
-    if let Some(first_line) = seen.get(&key).copied() {
-        ctx.report(
-            NoDuplicateSelectors::NAME,
-            span,
-            rejected_message(ctx.slice(span).trim(), first_line),
-        );
-    } else {
-        seen.insert(key, line);
-    }
+    report_combined(&mut normalized, seen, ctx);
     expanded
 }
 
@@ -494,6 +542,7 @@ fn check_statements(
     parents: &[String],
     has_non_standard_ancestor: bool,
     seen: &mut HashMap<String, usize>,
+    allocator: &Allocator,
     rule: &NoDuplicateSelectors,
     ctx: &mut LintContext<'_>,
 ) {
@@ -501,7 +550,15 @@ fn check_statements(
         match statement {
             Statement::QualifiedRule(qrule) => {
                 if !is_standard_syntax_rule(ctx.source, qrule) {
-                    check_statements(qrule.block.statements, &[], true, seen, rule, ctx);
+                    check_statements(
+                        qrule.block.statements,
+                        &[],
+                        true,
+                        seen,
+                        allocator,
+                        rule,
+                        ctx,
+                    );
                     continue;
                 }
                 let selectors = check_selector_list(
@@ -509,6 +566,7 @@ fn check_statements(
                     parents,
                     has_non_standard_ancestor,
                     seen,
+                    allocator,
                     rule,
                     ctx,
                 );
@@ -517,6 +575,7 @@ fn check_statements(
                     &selectors,
                     has_non_standard_ancestor,
                     seen,
+                    allocator,
                     rule,
                     ctx,
                 );
@@ -532,6 +591,7 @@ fn check_statements(
                         parents,
                         has_non_standard_ancestor,
                         &mut scoped_seen,
+                        allocator,
                         rule,
                         ctx,
                     );
