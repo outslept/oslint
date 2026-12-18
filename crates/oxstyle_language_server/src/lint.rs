@@ -296,12 +296,18 @@ enum ConfigError {
 }
 
 fn syntax_for_language_id(language_id: &str) -> Option<Syntax> {
-    match language_id.to_ascii_lowercase().as_str() {
-        "css" | "postcss" => Some(Syntax::Css),
-        "scss" => Some(Syntax::Scss),
-        "sass" | "sugarss" => Some(Syntax::Sass),
-        "less" => Some(Syntax::Less),
-        _ => None,
+    if language_id.eq_ignore_ascii_case("css") || language_id.eq_ignore_ascii_case("postcss") {
+        Some(Syntax::Css)
+    } else if language_id.eq_ignore_ascii_case("scss") {
+        Some(Syntax::Scss)
+    } else if language_id.eq_ignore_ascii_case("sass")
+        || language_id.eq_ignore_ascii_case("sugarss")
+    {
+        Some(Syntax::Sass)
+    } else if language_id.eq_ignore_ascii_case("less") {
+        Some(Syntax::Less)
+    } else {
+        None
     }
 }
 
