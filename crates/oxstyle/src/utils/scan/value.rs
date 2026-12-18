@@ -390,52 +390,60 @@ pub fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>>
     nodes
 }
 
-/// A parsed `postcss-value-parser` word or function node with byte offsets relative
-/// to the declaration value slice.
-#[derive(Debug, Clone)]
-pub enum ValueNode {
-    /// A `word` node with byte offsets `start..end` in the declaration value slice.
+/// One node or function-boundary event emitted by [`walk_declaration_value_nodes`].
+#[derive(Debug)]
+pub enum ValueNodeEvent<'a> {
+    /// A word node with byte offsets `start..end` in the declaration value slice.
     Word {
-        /// Start byte offset in the declaration value slice.
+        /// Start byte offset of the word.
         start: usize,
-        /// End byte offset in the declaration value slice.
+        /// End byte offset of the word.
         end: usize,
     },
-    /// A `function` node (including unnamed parenthesized blocks) and its child nodes.
-    Function {
-        /// Start byte offset of the function name in the declaration value slice.
-        name_start: usize,
-        /// End byte offset of the function name in the declaration value slice.
-        name_end: usize,
-        /// Start byte offset of the full function expression in the declaration value slice.
+    /// A function node before its children are visited. Returning `false` from
+    /// the visitor skips its whole subtree.
+    FunctionStart {
+        /// Function name slice, empty for unnamed parenthesized groups.
+        name: &'a str,
+    },
+    /// A function node after its children have been visited.
+    FunctionEnd {
+        /// Function name slice, empty for unnamed parenthesized groups.
+        name: &'a str,
+        /// Start byte offset of the full function expression.
         full_start: usize,
-        /// End byte offset of the full function expression in the declaration value slice.
+        /// End byte offset of the full function expression.
         full_end: usize,
-        /// Child nodes inside the function's parentheses.
-        children: Vec<ValueNode>,
     },
 }
 
-/// Parses a declaration value string into a tree of [`ValueNode`] items.
-#[must_use]
-pub fn parse_declaration_value_nodes(s: &str) -> Vec<ValueNode> {
+/// Walks the declaration value node stream in `postcss-value-parser` pre-order
+/// without allocating a node tree.
+///
+/// The visitor returns whether to descend into a function on
+/// [`ValueNodeEvent::FunctionStart`]; the return value is ignored for other
+/// events. `FunctionEnd` is only emitted for functions that were descended into.
+pub fn walk_declaration_value_nodes<'a>(
+    s: &'a str,
+    mut visit: impl FnMut(ValueNodeEvent<'a>) -> bool,
+) {
     let bytes = s.as_bytes();
-    let (nodes, _) = parse_declaration_value_slice(s, bytes, 0, bytes.len(), false);
-    nodes
+    walk_declaration_value_slice(s, bytes, 0, bytes.len(), false, true, &mut visit);
 }
 
-pub(super) fn parse_declaration_value_slice(
-    s: &str,
+fn walk_declaration_value_slice<'a>(
+    s: &'a str,
     bytes: &[u8],
     mut i: usize,
     limit: usize,
     stop_at_close_paren: bool,
-) -> (Vec<ValueNode>, usize) {
-    let mut nodes = Vec::new();
+    enabled: bool,
+    visit: &mut impl FnMut(ValueNodeEvent<'a>) -> bool,
+) -> usize {
     while i < limit {
         let b = bytes[i];
         if stop_at_close_paren && b == b')' {
-            return (nodes, i + 1);
+            return i + 1;
         }
         if b.is_ascii_whitespace() || matches!(b, b',' | b'/' | b':') {
             if b == b'/' && i + 1 < limit && bytes[i + 1] == b'*' {
@@ -458,14 +466,15 @@ pub(super) fn parse_declaration_value_slice(
         }
         if b == b'(' {
             let full_start = i;
-            let (children, next_i) = parse_declaration_value_slice(s, bytes, i + 1, limit, true);
-            nodes.push(ValueNode::Function {
-                name_start: full_start,
-                name_end: full_start,
-                full_start,
-                full_end: next_i,
-                children,
-            });
+            let descend = enabled && visit(ValueNodeEvent::FunctionStart { name: "" });
+            let next_i = walk_declaration_value_slice(s, bytes, i + 1, limit, true, descend, visit);
+            if descend {
+                visit(ValueNodeEvent::FunctionEnd {
+                    name: "",
+                    full_start,
+                    full_end: next_i,
+                });
+            }
             i = next_i;
             continue;
         }
@@ -504,48 +513,46 @@ pub(super) fn parse_declaration_value_slice(
         let word_end = i;
         if i < limit && bytes[i] == b'(' {
             let func_name = &s[word_start..word_end];
-            if func_name.len() >= 3
-                && func_name.as_bytes()[func_name.len() - 3..].eq_ignore_ascii_case(b"url")
-            {
-                let (children, next_i) = parse_url_value_args(s, bytes, i + 1, limit);
-                nodes.push(ValueNode::Function {
-                    name_start: word_start,
-                    name_end: word_end,
-                    full_start: word_start,
-                    full_end: next_i,
-                    children,
-                });
-                i = next_i;
+            let is_url = func_name.len() >= 3
+                && func_name.as_bytes()[func_name.len() - 3..].eq_ignore_ascii_case(b"url");
+            let descend = enabled && visit(ValueNodeEvent::FunctionStart { name: func_name });
+            let next_i = if is_url {
+                let (child, next_i) = scan_url_value_args(s, bytes, i + 1, limit);
+                if descend && let Some((start, end)) = child {
+                    visit(ValueNodeEvent::Word { start, end });
+                }
+                next_i
             } else {
-                let (children, next_i) =
-                    parse_declaration_value_slice(s, bytes, i + 1, limit, true);
-                nodes.push(ValueNode::Function {
-                    name_start: word_start,
-                    name_end: word_end,
+                walk_declaration_value_slice(s, bytes, i + 1, limit, true, descend, visit)
+            };
+            if descend {
+                visit(ValueNodeEvent::FunctionEnd {
+                    name: func_name,
                     full_start: word_start,
                     full_end: next_i,
-                    children,
                 });
-                i = next_i;
             }
+            i = next_i;
         } else if word_end > word_start {
-            nodes.push(ValueNode::Word {
-                start: word_start,
-                end: word_end,
-            });
+            if enabled {
+                visit(ValueNodeEvent::Word {
+                    start: word_start,
+                    end: word_end,
+                });
+            }
         } else {
             i += 1;
         }
     }
-    (nodes, i)
+    i
 }
 
-pub(super) fn parse_url_value_args(
+fn scan_url_value_args(
     s: &str,
     bytes: &[u8],
     mut i: usize,
     limit: usize,
-) -> (Vec<ValueNode>, usize) {
+) -> (Option<(usize, usize)>, usize) {
     while i < limit && bytes[i].is_ascii_whitespace() {
         i += 1;
     }
@@ -559,7 +566,7 @@ pub(super) fn parse_url_value_args(
         } else {
             i
         };
-        return (Vec::new(), end);
+        return (None, end);
     }
     let arg_start = i;
     while i < limit && bytes[i] != b')' {
@@ -578,14 +585,8 @@ pub(super) fn parse_url_value_args(
     } else {
         i
     };
-    let mut children = Vec::new();
-    if arg_end > arg_start {
-        children.push(ValueNode::Word {
-            start: arg_start,
-            end: arg_end,
-        });
-    }
-    (children, next_i)
+    let child = (arg_end > arg_start).then_some((arg_start, arg_end));
+    (child, next_i)
 }
 
 /// Calls `f(arg_start, arg_end)` for every `url(...)` function argument in `raw`,

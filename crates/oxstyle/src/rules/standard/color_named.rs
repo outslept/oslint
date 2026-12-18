@@ -24,7 +24,7 @@ use crate::{
     utils::{
         ast::{decl_value_span, sass_variable_value_span},
         options::{OptionMatcher, options_matches, parse_option_matchers, secondary_has_flag},
-        scan::{ValueNode, parse_declaration_value_nodes},
+        scan::{ValueNodeEvent, walk_declaration_value_nodes},
         syntax::{is_standard_syntax_function, is_standard_syntax_value},
     },
 };
@@ -90,45 +90,6 @@ impl ColorNamed {
     /// Message for `"never"`.
     fn rejected_message(keyword: &str) -> String {
         format!("Disallowed named color \"{keyword}\"")
-    }
-
-    /// Walks value nodes like `postcss-value-parser`'s `.walk()`: returning "skip" for a
-    /// function skips its whole subtree, a non-standard function *value* does not.
-    fn walk<'a>(&self, nodes: &[ValueNode], raw: &str, base: u32, ctx: &mut LintContext<'a>) {
-        for node in nodes {
-            match node {
-                ValueNode::Word { start, end } => {
-                    self.check_word(&raw[*start..*end], span_at(base, *start, *end), ctx);
-                }
-                ValueNode::Function {
-                    name_start,
-                    name_end,
-                    full_start,
-                    full_end,
-                    children,
-                } => {
-                    let name = &raw[*name_start..*name_end];
-                    if self.ignore_inside_function
-                        || options_matches(&self.ignore_functions, name)
-                        || name.is_empty()
-                        || !is_standard_syntax_function(name)
-                    {
-                        continue;
-                    }
-                    if self.mode == Mode::AlwaysWherePossible
-                        && is_colord_function(name)
-                        && is_standard_syntax_value(name)
-                    {
-                        self.check_function(
-                            &raw[*full_start..*full_end],
-                            span_at(base, *full_start, *full_end),
-                            ctx,
-                        );
-                    }
-                    self.walk(children, raw, base, ctx);
-                }
-            }
-        }
     }
 
     fn check_word<'a>(&self, word: &str, span: Span, ctx: &mut LintContext<'a>) {
@@ -208,8 +169,37 @@ impl CssRule for ColorNamed {
         if accepts_custom_idents(property) || options_matches(&self.ignore_properties, property) {
             return;
         }
-        let nodes = parse_declaration_value_nodes(value);
-        self.walk(&nodes, value, value_span.start, ctx);
+        let base = value_span.start;
+        walk_declaration_value_nodes(value, |event| match event {
+            ValueNodeEvent::Word { start, end } => {
+                self.check_word(&value[start..end], span_at(base, start, end), ctx);
+                true
+            }
+            ValueNodeEvent::FunctionStart { name, .. } => {
+                !(self.ignore_inside_function
+                    || options_matches(&self.ignore_functions, name)
+                    || name.is_empty()
+                    || !is_standard_syntax_function(name))
+            }
+            ValueNodeEvent::FunctionEnd {
+                name,
+                full_start,
+                full_end,
+                ..
+            } => {
+                if self.mode == Mode::AlwaysWherePossible
+                    && is_colord_function(name)
+                    && is_standard_syntax_value(name)
+                {
+                    self.check_function(
+                        &value[full_start..full_end],
+                        span_at(base, full_start, full_end),
+                        ctx,
+                    );
+                }
+                true
+            }
+        });
     }
 }
 

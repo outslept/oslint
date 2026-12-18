@@ -17,7 +17,7 @@ use crate::{
     rules::CssRule,
     utils::{
         ast::{decl_value_span, sass_variable_value_span},
-        scan::{ValueNode, parse_declaration_value_nodes},
+        scan::{ValueNodeEvent, walk_declaration_value_nodes},
     },
 };
 
@@ -77,48 +77,6 @@ impl ColorHexAlpha {
     fn rejected_message(hex: &str) -> String {
         format!("Expected no alpha channel in \"{hex}\"")
     }
-
-    /// Walks value nodes like `valueParser(...).walk(...)`: `url(...)` is not entered.
-    fn check_nodes<'a>(
-        &self,
-        nodes: &[ValueNode],
-        raw: &str,
-        base: u32,
-        ctx: &mut LintContext<'a>,
-    ) {
-        for node in nodes {
-            match node {
-                ValueNode::Word { start, end } => {
-                    let word = &raw[*start..*end];
-                    if !is_hex_color(word) {
-                        continue;
-                    }
-                    let has_alpha = matches!(word.len(), 5 | 9);
-                    let message = match (self.mode, has_alpha) {
-                        (Mode::Always, false) => Self::expected_message(word),
-                        (Mode::Never, true) => Self::rejected_message(word),
-                        _ => continue,
-                    };
-                    let span = Span {
-                        start: base + *start as u32,
-                        end: base + *end as u32,
-                    };
-                    ctx.report(Self::NAME, span, message);
-                }
-                ValueNode::Function {
-                    name_start,
-                    name_end,
-                    children,
-                    ..
-                } => {
-                    if raw[*name_start..*name_end].eq_ignore_ascii_case("url") {
-                        continue;
-                    }
-                    self.check_nodes(children, raw, base, ctx);
-                }
-            }
-        }
-    }
 }
 
 impl CssRule for ColorHexAlpha {
@@ -147,8 +105,29 @@ impl CssRule for ColorHexAlpha {
         if !may_include_hex(value) {
             return;
         }
-        let nodes = parse_declaration_value_nodes(value);
-        self.check_nodes(&nodes, value, span.start, ctx);
+        let base = span.start;
+        walk_declaration_value_nodes(value, |event| match event {
+            ValueNodeEvent::Word { start, end } => {
+                let word = &value[start..end];
+                if !is_hex_color(word) {
+                    return true;
+                }
+                let has_alpha = matches!(word.len(), 5 | 9);
+                let message = match (self.mode, has_alpha) {
+                    (Mode::Always, false) => Self::expected_message(word),
+                    (Mode::Never, true) => Self::rejected_message(word),
+                    _ => return true,
+                };
+                let span = Span {
+                    start: base + start as u32,
+                    end: base + end as u32,
+                };
+                ctx.report(Self::NAME, span, message);
+                true
+            }
+            ValueNodeEvent::FunctionStart { name, .. } => !name.eq_ignore_ascii_case("url"),
+            ValueNodeEvent::FunctionEnd { .. } => true,
+        });
     }
 }
 

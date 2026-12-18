@@ -22,7 +22,7 @@ use crate::{
     rules::CssRule,
     utils::{
         ast::{decl_value_span, sass_variable_value_span},
-        scan::{ValueNode, parse_declaration_value_nodes},
+        scan::{ValueNodeEvent, walk_declaration_value_nodes},
     },
 };
 
@@ -77,52 +77,6 @@ impl ColorHexLength {
     fn expected_message(actual: &str, expected: &str) -> String {
         format!("Expected \"{actual}\" to be \"{expected}\"")
     }
-
-    /// Walks value nodes like `valueParser(...).walk(...)`: `url(...)` is not entered.
-    fn check_nodes<'a>(
-        &self,
-        nodes: &[ValueNode],
-        raw: &str,
-        base: u32,
-        ctx: &mut LintContext<'a>,
-    ) {
-        for node in nodes {
-            match node {
-                ValueNode::Word { start, end } => {
-                    let word = &raw[*start..*end];
-                    if !is_hex_color(word) {
-                        continue;
-                    }
-                    let replacement = match self.mode {
-                        Mode::Long if matches!(word.len(), 4 | 5) => longer(word),
-                        Mode::Short if word.len() >= 6 && can_shrink(word) => shorter(word),
-                        _ => continue,
-                    };
-                    let span = Span {
-                        start: base + *start as u32,
-                        end: base + *end as u32,
-                    };
-                    ctx.report_with_fix(
-                        Self::NAME,
-                        span,
-                        Self::expected_message(word, &replacement),
-                        Some(Fix::single(span, replacement)),
-                    );
-                }
-                ValueNode::Function {
-                    name_start,
-                    name_end,
-                    children,
-                    ..
-                } => {
-                    if raw[*name_start..*name_end].eq_ignore_ascii_case("url") {
-                        continue;
-                    }
-                    self.check_nodes(children, raw, base, ctx);
-                }
-            }
-        }
-    }
 }
 
 impl CssRule for ColorHexLength {
@@ -151,8 +105,33 @@ impl CssRule for ColorHexLength {
         if !may_include_hex(value) {
             return;
         }
-        let nodes = parse_declaration_value_nodes(value);
-        self.check_nodes(&nodes, value, span.start, ctx);
+        let base = span.start;
+        walk_declaration_value_nodes(value, |event| match event {
+            ValueNodeEvent::Word { start, end } => {
+                let word = &value[start..end];
+                if !is_hex_color(word) {
+                    return true;
+                }
+                let replacement = match self.mode {
+                    Mode::Long if matches!(word.len(), 4 | 5) => longer(word),
+                    Mode::Short if word.len() >= 6 && can_shrink(word) => shorter(word),
+                    _ => return true,
+                };
+                let span = Span {
+                    start: base + start as u32,
+                    end: base + end as u32,
+                };
+                ctx.report_with_fix(
+                    Self::NAME,
+                    span,
+                    Self::expected_message(word, &replacement),
+                    Some(Fix::single(span, replacement)),
+                );
+                true
+            }
+            ValueNodeEvent::FunctionStart { name, .. } => !name.eq_ignore_ascii_case("url"),
+            ValueNodeEvent::FunctionEnd { .. } => true,
+        });
     }
 }
 

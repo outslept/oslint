@@ -16,7 +16,7 @@ use crate::{
     rules::CssRule,
     utils::{
         ast::decl_value_raw,
-        scan::{ValueNode, parse_declaration_value_nodes},
+        scan::{ValueNodeEvent, walk_declaration_value_nodes},
         syntax::is_valid_hex,
     },
 };
@@ -78,42 +78,24 @@ impl CssRule for ColorNoInvalidHex {
         if !value.contains('#') || !is_standard_syntax_hex_color(value.trim()) {
             return;
         }
-        let nodes = parse_declaration_value_nodes(value);
-        Self::walk_nodes(&nodes, value, value_span.start, ctx);
-    }
-}
-
-impl ColorNoInvalidHex {
-    /// Mirrors `postcss-value-parser`'s `walk`: functions whose name ends with
-    /// `url` are skipped together with their children.
-    fn walk_nodes(nodes: &[ValueNode], value: &str, base_offset: u32, ctx: &mut LintContext<'_>) {
-        for node in nodes {
-            match node {
-                ValueNode::Word { start, end } => {
-                    let word = &value[*start..*end];
-                    if let Some(hex) = hex_prefix(word)
-                        && !is_valid_hex(hex)
-                    {
-                        let span = Span {
-                            start: base_offset + *start as u32,
-                            end: base_offset + (*start + hex.len()) as u32,
-                        };
-                        ctx.report(Self::NAME, span, rejected_message(hex));
-                    }
+        let base_offset = value_span.start;
+        walk_declaration_value_nodes(value, |event| match event {
+            ValueNodeEvent::Word { start, end } => {
+                let word = &value[start..end];
+                if let Some(hex) = hex_prefix(word)
+                    && !is_valid_hex(hex)
+                {
+                    let span = Span {
+                        start: base_offset + start as u32,
+                        end: base_offset + (start + hex.len()) as u32,
+                    };
+                    ctx.report(Self::NAME, span, rejected_message(hex));
                 }
-                ValueNode::Function {
-                    name_start,
-                    name_end,
-                    children,
-                    ..
-                } => {
-                    if value[*name_start..*name_end].ends_with("url") {
-                        continue;
-                    }
-                    Self::walk_nodes(children, value, base_offset, ctx);
-                }
+                true
             }
-        }
+            ValueNodeEvent::FunctionStart { name, .. } => !name.ends_with("url"),
+            ValueNodeEvent::FunctionEnd { .. } => true,
+        });
     }
 }
 

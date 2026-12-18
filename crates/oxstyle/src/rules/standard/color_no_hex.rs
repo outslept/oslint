@@ -16,7 +16,7 @@ use crate::{
     rules::CssRule,
     utils::{
         ast::decl_value_raw,
-        scan::{ValueNode, parse_declaration_value_nodes},
+        scan::{ValueNodeEvent, walk_declaration_value_nodes},
         text::StringOrRegex,
     },
 };
@@ -91,49 +91,28 @@ impl CssRule for ColorNoHex {
         if !value.contains('#') {
             return;
         }
-        let nodes = parse_declaration_value_nodes(value);
-        self.walk_nodes(&nodes, value, value_span.start, ctx);
+        let base_offset = value_span.start;
+        walk_declaration_value_nodes(value, |event| match event {
+            ValueNodeEvent::Word { start, end } => {
+                let word = &value[start..end];
+                if is_hex_color(word) {
+                    let span = Span {
+                        start: base_offset + start as u32,
+                        end: base_offset + end as u32,
+                    };
+                    ctx.report(Self::NAME, span, rejected_message(word));
+                }
+                true
+            }
+            ValueNodeEvent::FunctionStart { name, .. } => {
+                !(name.eq_ignore_ascii_case("url") || self.is_ignored_function(name))
+            }
+            ValueNodeEvent::FunctionEnd { .. } => true,
+        });
     }
 }
 
 impl ColorNoHex {
-    /// Mirrors `postcss-value-parser`'s `walk`: `url(...)` and ignored functions
-    /// are skipped together with their children.
-    fn walk_nodes(
-        &self,
-        nodes: &[ValueNode],
-        value: &str,
-        base_offset: u32,
-        ctx: &mut LintContext<'_>,
-    ) {
-        for node in nodes {
-            match node {
-                ValueNode::Word { start, end } => {
-                    let word = &value[*start..*end];
-                    if is_hex_color(word) {
-                        let span = Span {
-                            start: base_offset + *start as u32,
-                            end: base_offset + *end as u32,
-                        };
-                        ctx.report(Self::NAME, span, rejected_message(word));
-                    }
-                }
-                ValueNode::Function {
-                    name_start,
-                    name_end,
-                    children,
-                    ..
-                } => {
-                    let name = &value[*name_start..*name_end];
-                    if name.eq_ignore_ascii_case("url") || self.is_ignored_function(name) {
-                        continue;
-                    }
-                    self.walk_nodes(children, value, base_offset, ctx);
-                }
-            }
-        }
-    }
-
     fn is_ignored_function(&self, name: &str) -> bool {
         self.ignore_functions
             .iter()
