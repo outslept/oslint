@@ -45,7 +45,8 @@ export interface RuleSecondaryOptions {
  * - A primary option value configures the rule.
  * - `[primary]` is equivalent to `primary`.
  * - `[primary, secondary]` adds rule-specific secondary options and the universal
- *   `RuleSecondaryOptions` such as `severity` or `message`.
+ *   `RuleSecondaryOptions` such as `severity` or `message`. Every rule-specific
+ *   secondary property is optional.
  *
  * @example
  * ```json
@@ -119,7 +120,7 @@ export interface Rules {
    *
    * @see https://stylelint.io/user-guide/rules/at-rule-empty-line-before
    */
-  'at-rule-empty-line-before'?: RuleSetting<'always' | 'never', { except: OneOrMany< | 'after-same-name' | 'inside-block' | 'blockless-after-same-name-blockless' | 'blockless-after-blockless' | 'first-nested' >; ignore: OneOrMany< | 'after-comment' | 'first-nested' | 'inside-block' | 'blockless-after-same-name-blockless' | 'blockless-after-blockless' >; ignoreAtRules: OneOrMany<StringOrRegex>; }>
+  'at-rule-empty-line-before'?: RuleSetting<'always' | 'never', { except: OneOrMany<'after-same-name' | 'inside-block' | 'blockless-after-same-name-blockless' | 'blockless-after-blockless' | 'first-nested'>; ignore: OneOrMany<'after-comment' | 'first-nested' | 'inside-block' | 'blockless-after-same-name-blockless' | 'blockless-after-blockless'>; ignoreAtRules: OneOrMany<StringOrRegex>; }>
   /**
    * Disallows deprecated at-rules.
    *
@@ -251,7 +252,7 @@ export interface Rules {
    *
    * @see https://stylelint.io/user-guide/rules/custom-property-empty-line-before
    */
-  'custom-property-empty-line-before'?: RuleSetting<'always' | 'never', { except: OneOrMany< 'after-block' | 'after-comment' | 'after-custom-property' | 'first-nested' >; ignore: OneOrMany< 'after-comment' | 'after-custom-property' | 'first-nested' | 'inside-single-line-block' >; }>
+  'custom-property-empty-line-before'?: RuleSetting<'always' | 'never', { except: OneOrMany<'after-block' | 'after-comment' | 'after-custom-property' | 'first-nested'>; ignore: OneOrMany<'after-comment' | 'after-custom-property' | 'first-nested' | 'inside-single-line-block'>; }>
   /**
    * Flag references to known custom properties that omit `var()`.
    *
@@ -275,7 +276,7 @@ export interface Rules {
    *
    * @see https://stylelint.io/user-guide/rules/declaration-block-no-duplicate-properties
    */
-  'declaration-block-no-duplicate-properties'?: RuleSetting<true, { ignore: OneOrMany< | 'consecutive-duplicates' | 'consecutive-duplicates-with-different-values' | 'consecutive-duplicates-with-different-syntaxes' | 'consecutive-duplicates-with-same-prefixless-values' >; ignoreProperties: OneOrMany<StringOrRegex>; }>
+  'declaration-block-no-duplicate-properties'?: RuleSetting<true, { ignore: OneOrMany<'consecutive-duplicates' | 'consecutive-duplicates-with-different-values' | 'consecutive-duplicates-with-different-syntaxes' | 'consecutive-duplicates-with-same-prefixless-values'>; ignoreProperties: OneOrMany<StringOrRegex>; }>
   /**
    * Reports longhand declarations that can be combined into a shorthand or are redundant
    *
@@ -293,7 +294,7 @@ export interface Rules {
    *
    * @see https://stylelint.io/user-guide/rules/declaration-empty-line-before
    */
-  'declaration-empty-line-before'?: RuleSetting<'always' | 'never', { except: OneOrMany<'first-nested' | 'after-block' | 'after-comment' | 'after-declaration'>; ignore: OneOrMany< 'after-comment' | 'after-declaration' | 'first-nested' | 'inside-single-line-block' >; }>
+  'declaration-empty-line-before'?: RuleSetting<'always' | 'never', { except: OneOrMany<'first-nested' | 'after-block' | 'after-comment' | 'after-declaration'>; ignore: OneOrMany<'after-comment' | 'after-declaration' | 'first-nested' | 'inside-single-line-block'>; }>
   /**
    * Disallow `!important` within declarations.
    *
@@ -749,7 +750,7 @@ export interface Rules {
    *
    * @see https://stylelint.io/user-guide/rules/rule-empty-line-before
    */
-  'rule-empty-line-before'?: RuleSetting<'always' | 'never' | 'always-multi-line' | 'never-multi-line', { ignore: OneOrMany<'after-comment' | 'first-nested' | 'inside-block'>; except: OneOrMany< | 'after-rule' | 'after-single-line-comment' | 'first-nested' | 'inside-block-and-after-rule' | 'inside-block' >; }>
+  'rule-empty-line-before'?: RuleSetting<'always' | 'never' | 'always-multi-line' | 'never-multi-line', { ignore: OneOrMany<'after-comment' | 'first-nested' | 'inside-block'>; except: OneOrMany<'after-rule' | 'after-single-line-comment' | 'first-nested' | 'inside-block-and-after-rule' | 'inside-block'>; }>
   /**
    * Require each style rule to have a matching at-rule ancestor.
    *

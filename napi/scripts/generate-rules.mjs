@@ -70,8 +70,8 @@ function extractCoreRules(typesPath) {
     node
       .getText(source)
       .replace(/\s+/g, " ")
-      .replace(/<\s*\|/g, "<")
-      .replace(/\|\s*>/g, ">")
+      .replace(/<\s*(?:\|\s*)?/g, "<")
+      .replace(/\s+>/g, ">")
       .trim();
   const rules = new Map();
   for (const member of coreRules.type.members) {
@@ -240,7 +240,8 @@ const lines = [
   " * - A primary option value configures the rule.",
   " * - `[primary]` is equivalent to `primary`.",
   " * - `[primary, secondary]` adds rule-specific secondary options and the universal",
-  " *   `RuleSecondaryOptions` such as `severity` or `message`.",
+  " *   `RuleSecondaryOptions` such as `severity` or `message`. Every rule-specific",
+  " *   secondary property is optional.",
   " *",
   " * @example",
   " * ```json",

@@ -1028,7 +1028,11 @@ pub fn format_lint_report(
 /// console.log(result.errored); // true
 /// console.log(result.report); // JSON report string
 /// ```
-#[napi(catch_unwind, ts_return_type = "Promise<LinterResult>")]
+#[napi(
+    catch_unwind,
+    ts_args_type = "options: LinterOptions",
+    ts_return_type = "Promise<LinterResult>"
+)]
 pub fn lint(options: Option<LinterOptions>) -> AsyncTask<LintTask> {
     AsyncTask::new(LintTask { options })
 }

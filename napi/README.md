@@ -71,7 +71,7 @@ const result = await lint({
 console.log(result.results[0]?.warnings);
 ```
 
-Invalid rule options, severities, formatters, syntax names and unknown options are rejected at compile time as well as validated at runtime. Generated bindings are separate from the handwritten public declarations; see `src-js/index.d.ts` after building the package.
+Invalid options for standard rules, severities, formatters, syntax names and unknown options are rejected at compile time as well as validated at runtime. Plugin rules are listed with their summaries and accept the generic `RuleSetting` shape. Generated bindings are separate from the handwritten public declarations; see `src-js/index.d.ts` after building the package.
 
 ## API
 

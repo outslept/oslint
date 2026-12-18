@@ -215,6 +215,10 @@ const resultMetadata: LinterResult["ruleMetadata"] = {
 };
 void resultMetadata;
 
+// @ts-expect-error lint requires an options object
+void lint();
+// @ts-expect-error lint options cannot be null
+void lint(null);
 // @ts-expect-error formatter must be a built-in name or formatter function
 void lint({ formatter: "github" });
 // @ts-expect-error fix only accepts a boolean, "strict" or "lax"
