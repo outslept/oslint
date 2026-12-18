@@ -1475,7 +1475,7 @@ impl LanguageServer for Backend {
                         None => self.state.lock().await.global_settings.clone(),
                     };
                     let glob = settings.lint_files_glob().to_owned();
-                    let options = self.state.lock().await.options_snapshot();
+                    let options = self.state.lock().await.options.clone();
                     let (results, notices) = tokio::task::spawn_blocking(move || {
                         lint::lint_files(&options, &settings, &folder, &glob)
                     })
@@ -1528,23 +1528,6 @@ impl LanguageServer for Backend {
             _ => {}
         }
         Ok(None)
-    }
-}
-
-impl ServerState {
-    fn options_snapshot(&self) -> Options {
-        Options {
-            cwd: self.options.cwd.clone(),
-            config: self.options.config.clone(),
-            config_basedir: self.options.config_basedir.clone(),
-            patch: self.options.patch.clone(),
-            custom_syntax: self.options.custom_syntax,
-            quiet: self.options.quiet,
-            validate: self.options.validate,
-            ignore_path: self.options.ignore_path.clone(),
-            ignore_pattern: self.options.ignore_pattern.clone(),
-            default_ignores: self.options.default_ignores,
-        }
     }
 }
 

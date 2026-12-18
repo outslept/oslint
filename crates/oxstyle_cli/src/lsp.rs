@@ -11,7 +11,7 @@ use super::{
 
 pub(super) fn run_lsp(cli: &Cli) -> CliResult<Exit> {
     let cwd = std::env::current_dir().map_err(CliError::io)?;
-    oxstyle_language_server::run_stdio(options(cli, &cwd)).map_err(CliError::failure)?;
+    oxstyle_language_server::run_stdio(options(cli, &cwd)).map_err(CliError::io)?;
     Ok(Exit::Ok)
 }
 
