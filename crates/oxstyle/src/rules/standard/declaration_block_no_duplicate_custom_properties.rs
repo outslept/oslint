@@ -234,7 +234,10 @@ impl CssRule for DeclarationBlockNoDuplicateCustomProperties {
                         && !prop.contains(char::is_whitespace)
                         && after_colon.is_empty()
                     {
-                        if let Some(&current_idx) = stack.last() {
+                        if let Some(&current_idx) = stack.last()
+                            && is_standard_syntax_property(prop)
+                            && is_custom_property(prop)
+                        {
                             blocks[current_idx].decls.push(prop);
                         }
                         i = skip_braces(source, i);
@@ -260,7 +263,10 @@ impl CssRule for DeclarationBlockNoDuplicateCustomProperties {
                     && let Some(colon_pos) = first_colon
                 {
                     let prop = trim_comments(&source[stmt_start..colon_pos]);
-                    if let Some(&current_idx) = stack.last() {
+                    if is_custom_property(prop)
+                        && is_standard_syntax_property(prop)
+                        && let Some(&current_idx) = stack.last()
+                    {
                         blocks[current_idx].decls.push(prop);
                     }
                 }
