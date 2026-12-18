@@ -261,7 +261,7 @@ jobs:
               echo "$spec is already published; skipping."
               return 0
             fi
-            if ! npm publish "$tarball" --access public --ignore-scripts --tag "$tag"; then
+            if ! npm publish "./$tarball" --access public --ignore-scripts --tag "$tag"; then
               integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
               test "$(npm view "$spec" dist.integrity)" = "$integrity"
             fi
