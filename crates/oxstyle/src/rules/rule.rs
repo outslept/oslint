@@ -86,7 +86,7 @@ macro_rules! define_oxstyle_rule {
         $(#[$attr])*
         $vis struct $struct_name $($body)*
 
-        $crate::declare_stx_lint! {
+        $crate::impl_rule_meta! {
             $(#[doc = $doc])+
             $struct_name, $rule_name, $category
             $(, fix = $fix)?
@@ -98,7 +98,7 @@ macro_rules! define_oxstyle_rule {
 
 /// Implements rule metadata for an existing type. Use [`define_oxstyle_rule!`] for new rule types.
 #[macro_export]
-macro_rules! declare_stx_lint {
+macro_rules! impl_rule_meta {
     (
         $(#[doc = $doc:literal])*
         $struct_name:ident,
@@ -111,8 +111,8 @@ macro_rules! declare_stx_lint {
     ) => {
         impl $crate::rules::RuleMeta for $struct_name {
             const NAME: &'static str = $rule_name;
-            const CATEGORY: $crate::rules::RuleCategory = $crate::declare_stx_lint!(@category $category);
-            $(const FIX: $crate::rules::RuleFixMeta = $crate::declare_stx_lint!(@fix $fix);)?
+            const CATEGORY: $crate::rules::RuleCategory = $crate::impl_rule_meta!(@category $category);
+            $(const FIX: $crate::rules::RuleFixMeta = $crate::impl_rule_meta!(@fix $fix);)?
             $(const IS_RECOMMENDED: bool = $recommended;)?
             $(const SHORT_DESCRIPTION: &'static str = $short_desc;)?
 

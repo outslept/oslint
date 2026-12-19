@@ -10885,8 +10885,8 @@
           ]
         },
         "property-no-unknown": {
-          "description": "Report property names not found in STX's known-property tables.\n\nSee https://stylelint.io/user-guide/rules/property-no-unknown",
-          "markdownDescription": "Report property names not found in STX's known-property tables.\n\nSee [Stylelint documentation](https://stylelint.io/user-guide/rules/property-no-unknown)",
+          "description": "Report property names not found in oxstyle's known-property tables.\n\nSee https://stylelint.io/user-guide/rules/property-no-unknown",
+          "markdownDescription": "Report property names not found in oxstyle's known-property tables.\n\nSee [Stylelint documentation](https://stylelint.io/user-guide/rules/property-no-unknown)",
           "anyOf": [
             {
               "type": "null"

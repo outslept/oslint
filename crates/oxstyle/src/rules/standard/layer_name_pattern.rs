@@ -31,7 +31,7 @@ crate::define_oxstyle_rule! {
     ///
     /// ### What it does
     ///
-    /// The primary option is a pattern string. STX checks each name in an
+    /// The primary option is a pattern string. oxstyle checks each name in an
     /// `@layer` list and each name in `@import ... layer(...)`. A dotted name
     /// is checked as a whole. Anonymous layers are ignored.
     ///

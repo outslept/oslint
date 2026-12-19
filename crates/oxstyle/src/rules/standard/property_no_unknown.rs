@@ -48,7 +48,7 @@ pub fn rejected_message(property: &str) -> String {
 }
 
 crate::define_oxstyle_rule! {
-    /// Report property names not found in STX's known-property tables.
+    /// Report property names not found in oxstyle's known-property tables.
     ///
     /// Reference: <https://stylelint.io/user-guide/rules/property-no-unknown>
     ///
