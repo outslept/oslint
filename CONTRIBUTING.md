@@ -81,6 +81,7 @@ Running `just` with no arguments lists the available recipes. The workspace uses
 - `crates/oxstyle_cli` owns argument parsing, output, exit codes and `--lsp`.
 - `napi/` contains the Node-API addon and TypeScript declarations.
 - `editors/vscode/` contains the TypeScript VS Code extension client for the language server.
+- `editors/zed/` contains the Rust Zed extension for the language server.
 - `system-tests/` contains Node-API integration snapshots.
 - `tasks/conformance/` extracts and runs upstream rule tests; `tasks/bench-linter/` contains
   CLI benchmarks; `tasks/benchmark/` contains Criterion benchmarks.
@@ -102,6 +103,7 @@ just system-tests      # Node-API system tests (after building the Node-API pack
 just napi              # install, build and test the Node-API package
 just vscode            # install, build and test the VS Code extension
 just vscode-server     # build the release server and stage it into the extension
+just zed               # test, lint and build the Zed extension
 just benchmark         # Criterion benchmarks
 just benchmark-system  # generated-workspace API and CLI benchmarks
 just benchmark-rule value-keyword-case lower # one rule benchmark
@@ -296,8 +298,10 @@ checks workflow scripts, workflow security and dependency policy.
 
 Versions, `napi/CHANGELOG.md` and release notes are managed with
 [Changesets](https://github.com/changesets/changesets) in `napi/`. The workspace version in
-`Cargo.toml` and the npm package version in `napi/package.json` must stay equal; `just check`
-runs `check-versions` to catch mismatches.
+`Cargo.toml`, the npm package version in `napi/package.json` and the editor extension versions
+must all stay equal; `just check` runs `check-versions` to catch mismatches. The extension
+changelogs under `editors/` are generated from `napi/CHANGELOG.md` during the release flow and
+must not be edited by hand.
 
 ### Adding a changeset
 
@@ -329,7 +333,10 @@ changeset version && node ../.github/scripts/sync-cargo-version.mjs
 ```
 
 The version script updates `napi/package.json`, `napi/package-lock.json` and
-`napi/CHANGELOG.md`, then writes the same version into the Cargo workspace and lockfile.
+`napi/CHANGELOG.md`, then writes the same version into the Cargo workspace and lockfile, the
+VS Code extension manifests, the Zed extension manifests and its lockfile. It also regenerates
+`editors/vscode/CHANGELOG.md` and `editors/zed/CHANGELOG.md` from `napi/CHANGELOG.md` so the
+extension changelogs stay generated rather than hand-maintained.
 
 Merging the release pull request runs `.github/workflows/release.yml`. It checks the
 repository, builds and tests all targets, packs and smoke-tests the npm packages, attests the

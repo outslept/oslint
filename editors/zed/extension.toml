@@ -1,0 +1,19 @@
+id = "oxstyle-lsp"
+name = "oxstyle"
+version = "0.0.3"
+schema_version = 1
+authors = ["outslept"]
+description = "CSS, SCSS, Sass and Less linting for Zed via the native oxstyle language server"
+repository = "https://github.com/outslept/oxstyle"
+
+[language_servers.oxstyle]
+name = "oxstyle"
+language = "CSS"
+languages = ["CSS", "SCSS", "LESS", "Sass", "PostCSS"]
+
+[language_servers.oxstyle.language_ids]
+"CSS" = "css"
+"SCSS" = "scss"
+"LESS" = "less"
+"Sass" = "sass"
+"PostCSS" = "postcss"

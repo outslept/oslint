@@ -152,6 +152,15 @@ Settings and commands use the `oxstyle.*` namespace. See the
 [extension README](editors/vscode/README.md) for installation, settings and development
 instructions.
 
+### Zed
+
+The extension in [`editors/zed`](editors/zed/README.md) provides oxstyle linting for Zed:
+diagnostics, quick fixes, disable-comment actions, fix-all code actions, formatting and
+disable-comment completions. The language server settings live under `lsp.oxstyle`. It uses an
+explicit `lsp.oxstyle.binary.path`, `oxstyle` on the worktree `PATH`, or downloads the matching
+oxstyle release binary from GitHub. See the [extension README](editors/zed/README.md) for
+installation, settings and development instructions.
+
 ### Other editors
 
 Start the language server over stdio:

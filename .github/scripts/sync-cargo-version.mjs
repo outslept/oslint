@@ -1,14 +1,19 @@
 #!/usr/bin/env node
-// Keep the Cargo workspace version and lockfile in sync with napi/package.json.
+// Keep every release-tracked version and generated changelog in sync with napi/package.json.
 //
-// Run after `changeset version`: changesets updates napi/package.json, this script
-// propagates that version to Cargo.toml, Cargo.lock and napi/package-lock.json.
+// Run after `changeset version`: changesets updates napi/package.json and
+// napi/CHANGELOG.md; this script propagates the version to the Cargo workspace,
+// napi/package-lock.json, the VS Code extension and the Zed extension, and
+// regenerates both extension CHANGELOG.md files from napi/CHANGELOG.md.
+//
+// Pass --check to verify the files are already in sync without writing them.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import process from 'node:process'
 
+const check = process.argv.includes('--check')
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const napiDir = `${root}/napi`
 
@@ -19,43 +24,208 @@ if (typeof version !== 'string' || version.length === 0) {
   process.exit(1)
 }
 
-const cargoTomlPath = `${root}/Cargo.toml`
-const cargoToml = readFileSync(cargoTomlPath, 'utf8')
-const newline = cargoToml.includes('\r\n') ? '\r\n' : '\n'
-let section = ''
-const updatedToml = cargoToml
-  .split(/\r?\n/)
-  .map((line) => {
-    const trimmed = line.trim()
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-      section = trimmed
-      return line
-    }
-    if (section === '[workspace.package]' && /^version\s*=/.test(trimmed)) {
-      return line.replace(/(version\s*=\s*")[^"]*(")/, `$1${version}$2`)
-    }
-    if (
-      section === '[workspace.dependencies]' &&
-      /^\w+\s*=\s*\{.*\bpath\s*=.*\bversion\s*=/.test(trimmed)
-    ) {
-      return line.replace(/(version\s*=\s*")[^"]*(")/, `$1${version}$2`)
-    }
-    return line
-  })
-  .join(newline)
-writeFileSync(cargoTomlPath, updatedToml)
-
-const packageLockPath = `${napiDir}/package-lock.json`
-const packageLock = JSON.parse(readFileSync(packageLockPath, 'utf8'))
-packageLock.version = version
-if (packageLock.packages && packageLock.packages['']) {
-  packageLock.packages[''].version = version
+function newlineOf(text) {
+  return text.includes('\r\n') ? '\r\n' : '\n'
 }
-writeFileSync(packageLockPath, `${JSON.stringify(packageLock, null, 2)}\n`)
 
-execFileSync('cargo', ['metadata', '--format-version=1'], {
-  cwd: root,
-  stdio: ['ignore', 'ignore', 'inherit'],
-})
+function updateCargoWorkspaceVersion(text) {
+  const newline = newlineOf(text)
+  let section = ''
+  let updated = false
+  const output = text
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        section = trimmed
+        return line
+      }
+      if (section === '[workspace.package]' && /^version\s*=/.test(trimmed)) {
+        updated = true
+        return line.replace(/(version\s*=\s*")[^"]*(")/, `$1${version}$2`)
+      }
+      if (
+        section === '[workspace.dependencies]' &&
+        /^\w+\s*=\s*\{.*\bpath\s*=.*\bversion\s*=/.test(trimmed)
+      ) {
+        return line.replace(/(version\s*=\s*")[^"]*(")/, `$1${version}$2`)
+      }
+      return line
+    })
+    .join(newline)
+  if (!updated) {
+    console.error('Cargo.toml has no version in [workspace.package]')
+    process.exit(1)
+  }
+  return output
+}
 
-console.log(`Synced Cargo workspace version to ${version}`)
+function updateVersionInSection(text, sectionName) {
+  const newline = newlineOf(text)
+  let section = ''
+  let updated = false
+  const output = text
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        section = trimmed
+        return line
+      }
+      if (section === sectionName && /^version\s*=/.test(trimmed)) {
+        updated = true
+        return line.replace(/(version\s*=\s*")[^"]*(")/, `$1${version}$2`)
+      }
+      return line
+    })
+    .join(newline)
+  if (!updated) {
+    console.error(`TOML file has no version in ${sectionName}`)
+    process.exit(1)
+  }
+  return output
+}
+
+function updateTopLevelTomlVersion(text) {
+  const newline = newlineOf(text)
+  let inSection = false
+  let updated = false
+  const output = text
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        inSection = true
+        return line
+      }
+      if (!inSection && /^version\s*=/.test(trimmed)) {
+        updated = true
+        return line.replace(/(version\s*=\s*")[^"]*(")/, `$1${version}$2`)
+      }
+      return line
+    })
+    .join(newline)
+  if (!updated) {
+    console.error('extension.toml has no top-level version')
+    process.exit(1)
+  }
+  return output
+}
+
+function updateLockPackageVersion(text, packageName) {
+  const newline = newlineOf(text)
+  const lines = text.split(/\r?\n/)
+  let updated = false
+  let index = 0
+  while (index < lines.length) {
+    if (lines[index].trim() !== '[[package]]') {
+      index += 1
+      continue
+    }
+    let end = index + 1
+    while (end < lines.length && lines[end].trim() !== '[[package]]') {
+      end += 1
+    }
+    const isPackage = lines
+      .slice(index + 1, end)
+      .some((line) => line.trim() === `name = "${packageName}"`)
+    if (isPackage) {
+      for (let lineIndex = index + 1; lineIndex < end; lineIndex += 1) {
+        if (/^version\s*=/.test(lines[lineIndex].trim())) {
+          lines[lineIndex] = lines[lineIndex].replace(
+            /(version\s*=\s*")[^"]*(")/,
+            `$1${version}$2`,
+          )
+          updated = true
+          break
+        }
+      }
+    }
+    index = end
+  }
+  if (!updated) {
+    console.error(`Cargo.lock has no version for package ${packageName}`)
+    process.exit(1)
+  }
+  return lines.join(newline)
+}
+
+function updatePackageJsonVersion(text, { lock }) {
+  const json = JSON.parse(text)
+  json.version = version
+  if (lock && json.packages && json.packages['']) {
+    json.packages[''].version = version
+  }
+  return `${JSON.stringify(json, null, 2)}\n`
+}
+
+function renderExtensionChangelog(label) {
+  const source = readFileSync(`${napiDir}/CHANGELOG.md`, 'utf8').trimEnd()
+  const lines = source.split(/\r?\n/)
+  if (!lines[0].startsWith('# ')) {
+    console.error('napi/CHANGELOG.md has no heading')
+    process.exit(1)
+  }
+  lines[0] = '# Change Log'
+  const marker = `<!-- Generated for ${label} from napi/CHANGELOG.md by .github/scripts/sync-cargo-version.mjs. Do not edit manually. -->`
+  return `${lines[0]}\n\n${marker}\n\n${lines.slice(1).join('\n').replace(/^\n+/, '')}\n`
+}
+
+function updateFile(path, transform) {
+  return [path, transform(readFileSync(path, 'utf8'))]
+}
+
+const updates = [
+  updateFile(`${root}/Cargo.toml`, updateCargoWorkspaceVersion),
+  updateFile(`${napiDir}/package-lock.json`, (text) =>
+    updatePackageJsonVersion(text, { lock: true }),
+  ),
+  updateFile(`${root}/editors/vscode/package.json`, (text) =>
+    updatePackageJsonVersion(text, { lock: false }),
+  ),
+  updateFile(`${root}/editors/vscode/package-lock.json`, (text) =>
+    updatePackageJsonVersion(text, { lock: true }),
+  ),
+  [`${root}/editors/vscode/CHANGELOG.md`, renderExtensionChangelog('the VS Code extension')],
+  updateFile(`${root}/editors/zed/extension.toml`, updateTopLevelTomlVersion),
+  updateFile(`${root}/editors/zed/Cargo.toml`, (text) =>
+    updateVersionInSection(text, '[package]'),
+  ),
+  updateFile(`${root}/editors/zed/Cargo.lock`, (text) =>
+    updateLockPackageVersion(text, 'oxstyle-zed'),
+  ),
+  [`${root}/editors/zed/CHANGELOG.md`, renderExtensionChangelog('the Zed extension')],
+]
+
+const mismatches = []
+for (const [path, content] of updates) {
+  const current = readFileSync(path, 'utf8')
+  if (current === content) continue
+  if (check) {
+    mismatches.push(path.replace(`${root}/`, ''))
+  } else {
+    writeFileSync(path, content)
+  }
+}
+
+if (check) {
+  if (mismatches.length > 0) {
+    console.error(
+      `Release metadata is out of sync with napi/package.json (${version}):\n` +
+        mismatches.map((path) => `- ${path}`).join('\n') +
+        '\nRun `cd napi && npm run version` to regenerate it.',
+    )
+    process.exit(1)
+  }
+  execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {
+    cwd: root,
+    stdio: ['ignore', 'ignore', 'inherit'],
+  })
+  console.log(`Release metadata agrees: ${version}`)
+} else {
+  execFileSync('cargo', ['metadata', '--format-version=1'], {
+    cwd: root,
+    stdio: ['ignore', 'ignore', 'inherit'],
+  })
+  console.log(`Synced release metadata to ${version}`)
+}

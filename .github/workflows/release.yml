@@ -97,14 +97,8 @@ jobs:
         run: |
           set -euo pipefail
 
+          node .github/scripts/sync-cargo-version.mjs --check
           version=$(jq -er .version napi/package.json)
-          cargo_version=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "oxstyle") | .version')
-          if [[ $version != "$cargo_version" ]]; then
-            printf '::error::napi/package.json version %s does not match Cargo version %s\n' \
-              "$version" "$cargo_version" >&2
-            exit 1
-          fi
 
           if [[ $EVENT_NAME == push && $REF_TYPE == tag && $REF_NAME != "v$version" ]]; then
             printf '::error::Expected release tag v%s, got %s\n' "$version" "$REF_NAME" >&2

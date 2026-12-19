@@ -145,11 +145,25 @@ vscode: vscode-install vscode-build vscode-test
 vscode-server: build
     npm --prefix editors/vscode run stage-server
 
+# --- Zed extension -----------------------------------------------------------
+
+[working-directory: 'editors/zed']
+zed-test:
+    cargo test --locked
+    cargo clippy --locked --target wasm32-wasip2 -- -D warnings
+    cargo fmt -- --check
+
+[working-directory: 'editors/zed']
+zed-build:
+    cargo build --locked --release --target wasm32-wasip2
+
+zed: zed-test zed-build
+
 # --- Release hygiene ---------------------------------------------------------
 
 # The same check the CI `rust` job runs before anything else (cross-platform via Node).
 check-versions:
-    node -e "const fs = require('fs'); const npmVer = JSON.parse(fs.readFileSync('napi/package.json', 'utf8')).version; const cargoVer = fs.readFileSync('Cargo.toml', 'utf8').match(/^version\s*=\s*\x22([^\x22]+)\x22/m)[1]; if (npmVer !== cargoVer) { console.error('npm version ' + npmVer + ' does not match Cargo version ' + cargoVer); process.exit(1); } console.log('versions agree: ' + npmVer);"
+    node .github/scripts/sync-cargo-version.mjs --check
 
 # Advisory, license, ban and source checks. Needs `cargo install cargo-deny`.
 deny:

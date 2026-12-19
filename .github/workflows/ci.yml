@@ -40,6 +40,7 @@ jobs:
       conformance: ${{ steps.outputs.outputs.conformance }}
       native: ${{ steps.outputs.outputs.native }}
       vscode: ${{ steps.outputs.outputs.vscode }}
+      zed: ${{ steps.outputs.outputs.zed }}
     steps:
       - name: Checkout branch
         if: github.event_name == 'push'
@@ -95,6 +96,10 @@ jobs:
               - '!**/*.md'
               - 'editors/vscode/**'
               - '.github/workflows/ci.yml'
+            zed:
+              - '!**/*.md'
+              - 'editors/zed/**'
+              - '.github/workflows/ci.yml'
       - name: Set change outputs
         id: outputs
         shell: bash
@@ -104,6 +109,7 @@ jobs:
           CONFORMANCE: ${{ steps.filter.outputs.conformance }}
           NATIVE: ${{ steps.filter.outputs.native }}
           VSCODE: ${{ steps.filter.outputs.vscode }}
+          ZED: ${{ steps.filter.outputs.zed }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = 'workflow_dispatch' ] || [ "$EVENT_NAME" = 'merge_group' ] || [ "$EVENT_NAME" = 'workflow_call' ]; then
@@ -111,12 +117,14 @@ jobs:
             CONFORMANCE=true
             NATIVE=true
             VSCODE=true
+            ZED=true
           fi
           {
             echo "rust=${RUST:-false}"
             echo "conformance=${CONFORMANCE:-false}"
             echo "native=${NATIVE:-false}"
             echo "vscode=${VSCODE:-false}"
+            echo "zed=${ZED:-false}"
           } >> "$GITHUB_OUTPUT"
 
   rust:
@@ -142,12 +150,8 @@ jobs:
       - name: Check versions
         shell: bash
         run: |
+          node .github/scripts/sync-cargo-version.mjs --check
           version=$(jq -er .version napi/package.json)
-          rust_version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "oxstyle") | .version')
-          if [[ "$version" != "$rust_version" ]]; then
-            printf '::error::npm version %s does not match Cargo version %s\n' "$version" "$rust_version"
-            exit 1
-          fi
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
             printf '::error::Expected release tag v%s, got %s\n' "$version" "$GITHUB_REF_NAME"
             exit 1
@@ -261,6 +265,35 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  zed:
+    name: Zed extension
+    needs: changes
+    if: ${{ inputs.release || needs.changes.outputs.zed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: editors/zed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Add wasm target
+        run: rustup target add wasm32-wasip2
+      - name: Cache Cargo registry
+        if: ${{ !inputs.release }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-zed-${{ runner.os }}-${{ hashFiles('editors/zed/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-registry-zed-${{ runner.os }}-
+      - run: cargo test --locked
+      - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
+      - run: cargo fmt -- --check
+      - run: cargo build --locked --release --target wasm32-wasip2
 
   native:
     name: Native (${{ matrix.target }})

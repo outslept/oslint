@@ -1,0 +1,14 @@
+[package]
+name = "oxstyle-zed"
+version = "0.0.3"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/outslept/oxstyle"
+description = "Zed extension for the oxstyle language server"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+zed_extension_api = "0.7.0"
