@@ -5,31 +5,31 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 166/233 (71.24%)
-strict_pass_rate:     11780/12098 (97.37%)
-lenient_pass_rate:    11819/12098 (97.69%)
-accounting_balance:   extracted=12253 = strict(11780) + perr(39) + failed(279) + panic(0) + skip_syntax(150) + skip_flag(5)
+rules_100_pct_strict: 165/233 (70.82%)
+strict_pass_rate:     11781/12098 (97.38%)
+lenient_pass_rate:    11820/12098 (97.70%)
+accounting_balance:   extracted=12253 = strict(11781) + perr(39) + failed(278) + panic(0) + skip_syntax(150) + skip_flag(5)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8677     39     141      0       4   97.97%
+css                8861     8857     8678     39     140      0       4   97.98%
 scss               2940     2940     2805      0     135      0       0   95.41%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      294      0       3      0       1   98.99%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    11780     39     279      0     155   97.37%
+total             12253    12098    11781     39     278      0     155   97.38%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
 UnsupportedConfig               1     0.36%
-ParseErrorOnAccept            160    57.35%
-ParseErrorOnReject             76    27.24%
-UnexpectedWarning               6     2.15%
-WarningCount                   27     9.68%
-Message                         7     2.51%
+ParseErrorOnAccept            160    57.55%
+ParseErrorOnReject             76    27.34%
+UnexpectedWarning               6     2.16%
+WarningCount                   27     9.71%
+Message                         6     2.16%
 Fix                             2     0.72%
 
 # by rule
@@ -80,7 +80,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] declaration-property-value-allowed-list            12     12     0      0     0     0   100.0%
 [PASS ] declaration-property-value-disallowed-list         31     31     0      0     0     0   100.0%
 [PASS ] declaration-property-value-keyword-no-deprecated     22     22     0      0     0     0   100.0%
-[FAIL ] declaration-property-value-no-unknown             178    183     1      4     0     0    97.3%
+[FAIL ] declaration-property-value-no-unknown             180    183     1      2     0     0    98.4%
 [PASS ] display-notation                                   26     26     0      0     0     0   100.0%
 [PASS ] font-family-name-quotes                           152    152     0      0     0     0   100.0%
 [PASS ] font-family-no-duplicate-names                     20     20     0      0     0     0   100.0%
@@ -262,7 +262,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] unit-allowed-list                                  72     72     0      0     0     0   100.0%
 [PERR ] unit-disallowed-list                              109    110     1      0     0     0    99.1%
 [PASS ] unit-layout-mappings                               30     30     0      0     0     0   100.0%
-[PASS ] unit-no-unknown                                   127    127     0      0     0     0   100.0%
+[FAIL ] unit-no-unknown                                   126    127     0      1     0     0    99.2%
 [PASS ] value-keyword-case                                502    502     0      0     0     0   100.0%
 [PASS ] value-keyword-layout-mappings                      46     46     0      0     0     0   100.0%
 [PERR ] value-no-invalid                                   32     35     3      0     0     0    91.4%

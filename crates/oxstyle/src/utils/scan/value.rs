@@ -180,7 +180,7 @@ impl<'a> Iterator for ValueTokens<'a> {
                 let kind = if i < end_idx && bytes[i] == b'%' {
                     i += 1;
                     ValueTokenKind::Percentage
-                } else if i < end_idx && is_ident_start_byte(bytes[i]) {
+                } else if i < end_idx && starts_dimension_unit(bytes, i, end_idx) {
                     while i < end_idx && is_ident_char_byte(bytes[i]) {
                         i += 1;
                     }
@@ -246,6 +246,23 @@ const EMPTY_VALUE_TOKEN: ValueToken<'static> = ValueToken {
     raw: "",
     span: Span { start: 0, end: 0 },
 };
+
+/// Whether a number followed by this byte starts a CSS dimension token: a name-start
+/// byte, an escape, `--`, or `-` followed by a name-start byte.
+const fn starts_dimension_unit(bytes: &[u8], i: usize, end: usize) -> bool {
+    if i >= end {
+        return false;
+    }
+    let b = bytes[i];
+    if b == b'-' {
+        if i + 1 >= end {
+            return false;
+        }
+        let next = bytes[i + 1];
+        return next == b'-' || next == b'\\' || is_ident_start_byte(next);
+    }
+    b == b'\\' || is_ident_start_byte(b)
+}
 
 /// A small inline buffer for collected [`ValueToken`]s. Values with at most
 /// [`Self::INLINE_CAPACITY`] tokens avoid a heap allocation; longer token lists
@@ -1256,6 +1273,10 @@ mod tests {
                     (dim(1), "1e"),
                     (Number, "1E+2"),
                 ],
+            ),
+            (
+                "10--foo 1-bar",
+                vec![(dim(2), "10--foo"), (dim(1), "1-bar")],
             ),
             (
                 "1.foo -.5 +.5%",

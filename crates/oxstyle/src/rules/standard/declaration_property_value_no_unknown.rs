@@ -249,7 +249,11 @@ fn is_global_keyword(value: &str) -> bool {
 }
 
 /// Returns `true` if `token` is a valid `<length>` (or `<length-percentage>` when `percentage` is `true`).
-fn is_length(token: &ValueToken<'_>, percentage: bool) -> bool {
+fn is_length(
+    token: &ValueToken<'_>,
+    percentage: bool,
+    custom_units: Option<&HashSet<String>>,
+) -> bool {
     match token.kind {
         ValueTokenKind::Number => {
             token.raw == "0" || token.raw == "+0" || token.raw == "-0" || token.raw == "0.0"
@@ -257,7 +261,10 @@ fn is_length(token: &ValueToken<'_>, percentage: bool) -> bool {
         ValueTokenKind::Percentage => percentage,
         ValueTokenKind::Dimension { num_len } => {
             let unit = &token.raw[num_len..];
-            token.raw[..num_len].parse::<f64>().is_ok() && in_set_ignore_case(UNITS, unit)
+            token.raw[..num_len].parse::<f64>().is_ok()
+                && (in_set_ignore_case(UNITS, unit)
+                    || custom_units
+                        .is_some_and(|units| units.contains(&*unit.to_ascii_lowercase())))
         }
         _ => false,
     }
@@ -279,7 +286,12 @@ fn is_sizing_keyword(value: &str) -> bool {
 }
 
 /// Validates properties taking `<length-percentage>` or sizing keywords.
-fn known_length_property(prop: &str, value: &str, tokens: &[ValueToken<'_>]) -> Option<bool> {
+fn known_length_property(
+    prop: &str,
+    value: &str,
+    tokens: &[ValueToken<'_>],
+    custom_units: Option<&HashSet<String>>,
+) -> Option<bool> {
     let (max_values, auto) = match prop {
         "width"
         | "height"
@@ -337,7 +349,7 @@ fn known_length_property(prop: &str, value: &str, tokens: &[ValueToken<'_>]) -> 
     if prop == "font-size" {
         return Some(
             tokens.len() == 1
-                && (is_length(&tokens[0], true)
+                && (is_length(&tokens[0], true, custom_units)
                     || [
                         "xx-small",
                         "x-small",
@@ -365,7 +377,7 @@ fn known_length_property(prop: &str, value: &str, tokens: &[ValueToken<'_>]) -> 
                 && (!token.raw.eq_ignore_ascii_case("none")
                     || prop == "max-width"
                     || prop == "max-height"))
-            || is_length(token, true)
+            || is_length(token, true, custom_units)
     }))
 }
 
@@ -465,7 +477,7 @@ fn invalid_color_call(name: &str, func: &Function<'_>) -> bool {
 /// Checks AST-level function and component type mismatches on a declaration.
 fn typed_mismatch(prop: &str, decl: &Declaration<'_>) -> Option<Span> {
     let color = COLOR_PROPERTIES.contains(&prop);
-    let length = known_length_property(prop, "", &[]).is_some();
+    let length = known_length_property(prop, "", &[], None).is_some();
     for value in decl.value {
         if prop == "transition" && matches!(value, ComponentValue::Number(_)) {
             return Some(value.span());
@@ -528,8 +540,13 @@ fn color_count(tokens: &[ValueToken<'_>]) -> Option<usize> {
 }
 
 /// Checks whether `tokens` match the grammar of `prop`.
-fn known_value(prop: &str, value: &str, tokens: &[ValueToken<'_>]) -> Option<bool> {
-    if let Some(valid) = known_length_property(prop, value, tokens) {
+fn known_value(
+    prop: &str,
+    value: &str,
+    tokens: &[ValueToken<'_>],
+    custom_units: Option<&HashSet<String>>,
+) -> Option<bool> {
+    if let Some(valid) = known_length_property(prop, value, tokens, custom_units) {
         return Some(valid);
     }
     if value.contains('(') {
@@ -1003,6 +1020,7 @@ fn matches_custom_grammar(
                 &SyntaxTermKind::DataType(inner.to_string()),
                 trimmed,
                 &tokens,
+                None,
             ) {
                 return true;
             }
@@ -1051,7 +1069,12 @@ fn get_representative_values(alternatives: &[SyntaxTerm]) -> Vec<String> {
 }
 
 /// Checks if a single token group matches a `SyntaxTermKind`.
-fn matches_syntax_term_kind(kind: &SyntaxTermKind, raw: &str, tokens: &[ValueToken<'_>]) -> bool {
+fn matches_syntax_term_kind(
+    kind: &SyntaxTermKind,
+    raw: &str,
+    tokens: &[ValueToken<'_>],
+    custom_units: Option<&HashSet<String>>,
+) -> bool {
     match kind {
         SyntaxTermKind::Keyword(kw) => tokens.len() == 1 && tokens[0].raw == kw,
         SyntaxTermKind::DataType(name) => match name.as_str() {
@@ -1083,9 +1106,9 @@ fn matches_syntax_term_kind(kind: &SyntaxTermKind, raw: &str, tokens: &[ValueTok
                                 })
                         }))
             }
-            "length" => tokens.len() == 1 && is_length(&tokens[0], false),
+            "length" => tokens.len() == 1 && is_length(&tokens[0], false, custom_units),
             "percentage" => tokens.len() == 1 && tokens[0].kind == ValueTokenKind::Percentage,
-            "length-percentage" => tokens.len() == 1 && is_length(&tokens[0], true),
+            "length-percentage" => tokens.len() == 1 && is_length(&tokens[0], true, custom_units),
             "number" => tokens.len() == 1 && tokens[0].kind == ValueTokenKind::Number,
             "integer" => {
                 tokens.len() == 1
@@ -1110,7 +1133,11 @@ fn matches_syntax_term_kind(kind: &SyntaxTermKind, raw: &str, tokens: &[ValueTok
 }
 
 /// Checks if `value` matches a registered `@property` syntax definition.
-fn matches_registered_syntax(reg: &RegisteredProperty, value: &str) -> bool {
+fn matches_registered_syntax(
+    reg: &RegisteredProperty,
+    value: &str,
+    custom_units: Option<&HashSet<String>>,
+) -> bool {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return false;
@@ -1127,13 +1154,16 @@ fn matches_registered_syntax(reg: &RegisteredProperty, value: &str) -> bool {
         return false;
     }
     reg.alternatives.iter().any(|term| match term.multiplier {
-        None => matches_syntax_term_kind(&term.kind, trimmed, &tokens),
-        Some('+') => tokens
-            .iter()
-            .all(|t| matches_syntax_term_kind(&term.kind, t.raw, std::slice::from_ref(t))),
+        None => matches_syntax_term_kind(&term.kind, trimmed, &tokens, custom_units),
+        Some('+') => tokens.iter().all(|t| {
+            matches_syntax_term_kind(&term.kind, t.raw, std::slice::from_ref(t), custom_units)
+        }),
         Some('#') => tokens
             .split(|t| t.kind == ValueTokenKind::Comma)
-            .all(|group| !group.is_empty() && matches_syntax_term_kind(&term.kind, trimmed, group)),
+            .all(|group| {
+                !group.is_empty()
+                    && matches_syntax_term_kind(&term.kind, trimmed, group, custom_units)
+            }),
         _ => false,
     })
 }
@@ -1266,7 +1296,7 @@ fn collect_stylesheet_custom_properties(source: &str) -> StylesheetCustomPropert
         }
         vals.reverse();
         if let Some(reg) = typed.get(&name) {
-            vals.retain(|v| matches_registered_syntax(reg, v));
+            vals.retain(|v| matches_registered_syntax(reg, v, None));
         }
         if !vals.is_empty()
             && vals
@@ -1488,9 +1518,10 @@ fn find_string_mismatch(
     prop_lower: &str,
     value: &str,
     reg_prop: Option<&RegisteredProperty>,
+    custom_units: Option<&HashSet<String>>,
 ) -> Option<(usize, usize)> {
     if let Some(reg) = reg_prop {
-        if matches_registered_syntax(reg, value) {
+        if matches_registered_syntax(reg, value, custom_units) {
             return None;
         }
         return Some((0, value.len()));
@@ -1502,7 +1533,7 @@ fn find_string_mismatch(
     let tokens = tokenize_value(value, span);
     // Check function-level mismatches (`calc(2 * 2)` on length, `rgb(1px 0 0)` on color).
     let color = COLOR_PROPERTIES.contains(&prop_lower);
-    let length = known_length_property(prop_lower, "", &[]).is_some();
+    let length = known_length_property(prop_lower, "", &[], None).is_some();
     if (color || length) && value.contains('(') {
         let mut i = 0;
         while i < tokens.len() {
@@ -1551,11 +1582,16 @@ fn find_string_mismatch(
     if let Some(m) = font_or_edge_mismatch(prop_lower, &tokens) {
         return Some((m.start as usize, m.end as usize));
     }
-    if known_value(prop_lower, value, &tokens) != Some(false) {
+    if known_value(prop_lower, value, &tokens, custom_units) != Some(false) {
         return None;
     }
     if let Some(bad) = tokens.iter().find(|token| {
-        known_length_property(prop_lower, token.raw, std::slice::from_ref(token)) == Some(false)
+        known_length_property(
+            prop_lower,
+            token.raw,
+            std::slice::from_ref(token),
+            custom_units,
+        ) == Some(false)
     }) {
         return Some((bad.span.start as usize, bad.span.end as usize));
     }
@@ -1570,6 +1606,7 @@ fn check_var_substitutions<'a>(
     prop_lower: &str,
     value: &'a str,
     custom_props: &StylesheetCustomProperties,
+    custom_units: Option<&HashSet<String>>,
 ) -> Option<((usize, usize), Vec<&'a str>, String)> {
     let raw_calls = find_var_calls(value);
     if raw_calls.is_empty() {
@@ -1645,7 +1682,8 @@ fn check_var_substitutions<'a>(
                 false,
             ));
         }
-        let Some((m_start, m_end)) = find_string_mismatch(prop_lower, &token_separated, reg_prop)
+        let Some((m_start, m_end)) =
+            find_string_mismatch(prop_lower, &token_separated, reg_prop, custom_units)
         else {
             // At least one combination is valid!
             return None;
@@ -1814,7 +1852,7 @@ impl DeclarationPropertyValueNoUnknown {
                         let val_start = decl_start as usize + colon_rel + 1;
                         let raw_val = &src[val_start..i];
                         let trimmed_val = raw_val.trim();
-                        if !matches_registered_syntax(reg, trimmed_val) {
+                        if !matches_registered_syntax(reg, trimmed_val, None) {
                             let lead = raw_val.len() - raw_val.trim_start().len();
                             let s = (val_start + lead) as u32;
                             let e = if trimmed_val.is_empty() {
@@ -1888,6 +1926,11 @@ impl DeclarationPropertyValueNoUnknown {
         {
             return;
         }
+        let custom_units = {
+            let units = &ctx.language().syntax.all_custom_units;
+            (!units.is_empty()).then(|| units.clone())
+        };
+        let custom_units_ref = custom_units.as_ref();
         let lower_owned;
         let lower = if prop.bytes().any(|byte| byte.is_ascii_uppercase()) {
             lower_owned = prop.to_ascii_lowercase();
@@ -1942,7 +1985,7 @@ impl DeclarationPropertyValueNoUnknown {
             .map(|reg| reg.syntax.as_str());
         if has_var && let Some(cp) = &custom_props {
             if let Some(((start, end), var_fns, unknown_val)) =
-                check_var_substitutions(self, prop, lower, value, cp)
+                check_var_substitutions(self, prop, lower, value, cp, custom_units_ref)
             {
                 let report_span = Span {
                     start: span.start + start as u32,
@@ -1957,7 +2000,7 @@ impl DeclarationPropertyValueNoUnknown {
             return;
         }
         if let Some(reg) = custom_props.as_ref().and_then(|cp| cp.typed.get(prop)) {
-            if matches_registered_syntax(reg, value) {
+            if matches_registered_syntax(reg, value, custom_units_ref) {
                 return;
             }
             let (report_span, unknown_val) =
@@ -1993,32 +2036,36 @@ impl DeclarationPropertyValueNoUnknown {
         } else {
             None
         };
-        let report_span = if let Some(mismatch) =
-            typed.or_else(|| font_or_edge_mismatch(lower, tokens))
-        {
-            mismatch
-        } else {
-            if known_value(lower, value, tokens) != Some(false) {
-                return;
-            }
-            if let Some(bad) = tokens.iter().find(|token| {
-                known_length_property(lower, token.raw, std::slice::from_ref(token)) == Some(false)
-            }) {
-                bad.span
-            } else if let Some(first) = tokens.first() {
-                Span {
-                    start: first.span.start,
-                    end: span.end,
-                }
+        let report_span =
+            if let Some(mismatch) = typed.or_else(|| font_or_edge_mismatch(lower, tokens)) {
+                mismatch
             } else {
-                let rest = &ctx.source[span.start as usize..];
-                let start = span.start + (rest.len() - rest.trim_start().len()) as u32;
-                Span {
-                    start,
-                    end: start + 1,
+                if known_value(lower, value, tokens, custom_units_ref) != Some(false) {
+                    return;
                 }
-            }
-        };
+                if let Some(bad) = tokens.iter().find(|token| {
+                    known_length_property(
+                        lower,
+                        token.raw,
+                        std::slice::from_ref(token),
+                        custom_units_ref,
+                    ) == Some(false)
+                }) {
+                    bad.span
+                } else if let Some(first) = tokens.first() {
+                    Span {
+                        start: first.span.start,
+                        end: span.end,
+                    }
+                } else {
+                    let rest = &ctx.source[span.start as usize..];
+                    let start = span.start + (rest.len() - rest.trim_start().len()) as u32;
+                    Span {
+                        start,
+                        end: start + 1,
+                    }
+                }
+            };
         let unknown_val = if report_span.start >= span.end {
             ""
         } else {
