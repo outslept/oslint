@@ -350,47 +350,28 @@ fn sanitize_parser_rejects(input: &str) -> Option<String> {
         }
     }
 
-    // Blank trailing unmatched closing parentheses after a declaration value.
+    // Blank unmatched closing parentheses in a declaration value.
     let mut seen_colon = false;
-    let mut value_has_char = false;
     let mut paren_depth = 0usize;
     let mut i = 0usize;
     while i < len {
         if let Some(next) = skip_string_or_comment(&bytes, i) {
-            if seen_colon {
-                value_has_char = true;
-            }
             i = next;
             continue;
         }
         match bytes[i] {
-            b'(' => {
-                paren_depth += 1;
-                if seen_colon {
-                    value_has_char = true;
-                }
-            }
-            b')' if paren_depth > 0 => {
-                paren_depth -= 1;
-                if seen_colon {
-                    value_has_char = true;
-                }
-            }
-            b')' if seen_colon && value_has_char && i > 0 && bytes[i - 1] == b')' => {
-                bytes[i] = b' ';
+            b'(' => paren_depth += 1,
+            b')' if paren_depth > 0 => paren_depth -= 1,
+            b')' if seen_colon => {
+                bytes[i] = b'x';
                 changed = true;
             }
             b':' => seen_colon = true,
             b'{' | b'}' | b';' => {
                 seen_colon = false;
-                value_has_char = false;
+                paren_depth = 0;
             }
-            b if b.is_ascii_whitespace() => {}
-            _ => {
-                if seen_colon {
-                    value_has_char = true;
-                }
-            }
+            _ => {}
         }
         i += 1;
     }
@@ -931,6 +912,19 @@ mod tests {
         assert!(
             fatal > 0,
             "none of the samples is a fatal syntax error; use an input from the runner tests"
+        );
+    }
+
+    #[test]
+    fn unmatched_closing_parentheses_in_values_do_not_make_the_file_fatal() {
+        let config = r#"{"rules":{"length-zero-no-unit":true}}"#;
+        let source = "a { right: clamp(50rem, 50vw, 0rem))); }\nb { color: ); }\n";
+        let pass = lint(source, config);
+        assert!(pass.parse_error.is_none(), "{:?}", pass.parse_error);
+        assert!(
+            pass.warnings.iter().all(|w| w.rule != "CssSyntaxError"),
+            "{:?}",
+            pass.warnings
         );
     }
 

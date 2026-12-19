@@ -440,11 +440,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     ),
     (Syntax::Scss, "a { transform: ${scale}(1); }"),
     (Syntax::Scss, "a { transform: ${fn}(1); }"),
-    (Syntax::Css, "a { right: clamp(50rem, 50vw, 0rem))); }"),
-    (
-        Syntax::Css,
-        "a { right: calc(clamp(50rem, 50vw, 0rem)))); }",
-    ),
     // color-named & container-name-pattern (Less variable interpolation)
     (Syntax::Less, "a { color: @{red}; }"),
     (Syntax::Less, "a { container-name: @{var}; }"),
@@ -483,9 +478,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // selector-no-qualifying-type
     (Syntax::Css, ":lang(a.bar)"),
     // value-no-invalid
-    (Syntax::Css, "a { top: ); }"),
-    (Syntax::Css, "@font-face { src: ); }"),
-    (Syntax::Css, "a { content: attr(data-foo) ); }"),
     // unit-disallowed-list
     // selector-type-no-unknown (naive-css-in-js)
     (Syntax::Css, "css` a {} `;"),
@@ -534,7 +526,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Css, "::slotted(a .foo) {}"),
     (Syntax::Css, "::slotted(> a) {}"),
     (Syntax::Css, "::slotted(a .foo) .foo {}"),
-    (Syntax::Css, "a { color: ); }"),
     // string-no-newline (CRLF variant on Windows)
     (Syntax::Css, "a[href^='one\\\r\ntwo'] { display: block; }"),
 ];

@@ -3,16 +3,13 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 71 (failed: 71, panic: 0)
+# total_failures: 68 (failed: 68, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    color-no-invalid-hex[g2.accept#0]                (scss) parse error: expect token `:`, but found `#` (CssSyntaxError) | code: a { border-#$side: 0; }
 ParseErrorOnAccept    color-no-invalid-hex[g2.accept#1]                (scss) parse error: component value is expected (CssSyntaxError) | code: a { box-sizing: #$type-box; }
 ParseErrorOnReject    declaration-empty-line-before[g2.reject#3]       (less) parse error: expect token `(`, but found `{` (CssSyntaxError) | code: a{\n $var: 15px;\n @{var}: 15px;}
-ParseErrorOnAccept    declaration-property-value-no-unknown[g0.accept#39] (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { color: ); }
 ParseErrorOnAccept    keyframe-selector-notation[g0.accept#7]          (css ) parse error: keyframe block is expected (CssSyntaxError) | code: @keyframes foo { .from {} }
-ParseErrorOnAccept    length-zero-no-unit[g0.accept#12]                (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: clamp(50rem, 50vw, 0rem))); }
-ParseErrorOnAccept    length-zero-no-unit[g0.accept#13]                (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: calc(clamp(50rem, 50vw, 0rem)))); }
 ParseErrorOnAccept    no-descending-specificity[g0.accept#18]          (css ) parse error: simple selector is expected (CssSyntaxError) | code: .selector, { color: red; }
 ParseErrorOnReject    no-descending-specificity[g0.reject#1]           (css ) parse error: simple selector is expected (CssSyntaxError) | code: b a, { color: red; } a, { color: red; }
 ParseErrorOnAccept    no-invalid-double-slash-comments[g0.accept#3]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: /* stylelint-disable-next-line no-invalid-double-slash-comments */\n.a, // Comment 1\n/* stylelint-dis...
