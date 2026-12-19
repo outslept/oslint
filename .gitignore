@@ -18,6 +18,7 @@ oxc
 /editors/vscode/dist/
 /editors/vscode/bin/
 /editors/vscode/test-dist/
+/editors/vscode/dist-vsix/
 /editors/vscode/*.vsix
 /editors/zed/target/
 /editors/zed/*.wasm

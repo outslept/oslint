@@ -168,8 +168,8 @@ for oxstyle: diagnostics, quick fixes, disable-comment actions, formatting, comp
 and the `:OxstyleFixAll`, `:OxstyleRestart`, `:OxstyleLintWorkspace` and
 `:OxstyleClearProblems` commands. Add the directory to `runtimepath` and call
 `require('oxstyle').setup()`; server settings are passed through `setup({ settings = ... })`.
-See the [plugin README](editors/nvim/README.md) for installation, settings and development
-instructions.
+Release archives are attached to GitHub releases as `oxstyle-nvim-v<version>.tar.gz`. See the
+[plugin README](editors/nvim/README.md) for installation, settings and development instructions.
 
 ### Other editors
 

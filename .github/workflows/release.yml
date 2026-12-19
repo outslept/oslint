@@ -376,7 +376,22 @@ jobs:
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: node .github/scripts/changelog-notes.mjs "$VERSION" "$RUNNER_TEMP/release-notes.md"
-      - name: Publish standalone CLI
+      - name: Pack Neovim plugin
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          staging="$RUNNER_TEMP/nvim-package"
+          rm -rf "$staging"
+          mkdir -p "$staging/oxstyle.nvim"
+          cp -R editors/nvim/lsp editors/nvim/lua editors/nvim/plugin editors/nvim/doc "$staging/oxstyle.nvim/"
+          cp editors/nvim/README.md editors/nvim/LICENSE "$staging/oxstyle.nvim/"
+          if [[ -f editors/nvim/CHANGELOG.md ]]; then
+            cp editors/nvim/CHANGELOG.md "$staging/oxstyle.nvim/"
+          fi
+          tar -czf "$GITHUB_WORKSPACE/cli/oxstyle-nvim-v${VERSION}.tar.gz" -C "$staging" oxstyle.nvim
+      - name: Publish release assets
         shell: bash
         working-directory: cli
         env:
@@ -404,3 +419,15 @@ jobs:
               --notes-file "$NOTES_FILE" "${flags[@]}" \
               oxstyle-*.tar.gz SHA256SUMS
           fi
+
+  vscode:
+    name: VS Code extension
+    needs: [check, github-release]
+    if: needs.check.outputs.publish == 'true' && github.repository == 'outslept/oxstyle'
+    permissions:
+      contents: read # downloads release assets in the extension workflow
+      id-token: write # grants VS Code Marketplace and Open VSX trusted publishing
+    uses: ./.github/workflows/publish-vscode.yml # zizmor: ignore[self-repository] actionlint does not yet accept the $/... form
+    with:
+      version: ${{ needs.check.outputs.version }}
+      publish: true

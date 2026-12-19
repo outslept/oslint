@@ -1,0 +1,220 @@
+name: VS Code extension
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version matching an existing v<version> GitHub release (for example 0.0.3)"
+        type: string
+        required: true
+      publish:
+        description: "Publish VSIX packages to VS Code Marketplace and Open VSX"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vscode-extension-${{ inputs.version }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package (${{ matrix.vscode_target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - vscode_target: linux-x64
+            release_target: x86_64-unknown-linux-musl
+            platform: linux
+            arch: x64
+            executable: oxstyle
+          - vscode_target: linux-arm64
+            release_target: aarch64-unknown-linux-musl
+            platform: linux
+            arch: arm64
+            executable: oxstyle
+          - vscode_target: alpine-x64
+            release_target: x86_64-unknown-linux-musl
+            platform: linux
+            arch: x64
+            executable: oxstyle
+          - vscode_target: alpine-arm64
+            release_target: aarch64-unknown-linux-musl
+            platform: linux
+            arch: arm64
+            executable: oxstyle
+          - vscode_target: darwin-x64
+            release_target: x86_64-apple-darwin
+            platform: darwin
+            arch: x64
+            executable: oxstyle
+          - vscode_target: darwin-arm64
+            release_target: aarch64-apple-darwin
+            platform: darwin
+            arch: arm64
+            executable: oxstyle
+          - vscode_target: win32-x64
+            release_target: x86_64-pc-windows-msvc
+            platform: win32
+            arch: x64
+            executable: oxstyle.exe
+          - vscode_target: win32-arm64
+            release_target: aarch64-pc-windows-msvc
+            platform: win32
+            arch: arm64
+            executable: oxstyle.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Check version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node .github/scripts/sync-cargo-version.mjs --check
+          actual=$(node -p "require('./editors/vscode/package.json').version")
+          if [[ "$actual" != "$VERSION" ]]; then
+            printf '::error::Requested version %s does not match editors/vscode/package.json version %s\n' "$VERSION" "$actual"
+            exit 1
+          fi
+      - name: Download oxstyle binary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_TARGET: ${{ matrix.release_target }}
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/oxstyle-binary"
+          mkdir -p "$directory"
+          asset="oxstyle-${RELEASE_TARGET}.tar.gz"
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$directory"
+          tar -xzf "$directory/$asset" -C "$directory"
+      - name: Install extension dependencies
+        working-directory: editors/vscode
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Stage server binary
+        working-directory: editors/vscode
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          EXECUTABLE: ${{ matrix.executable }}
+        run: |
+          set -euo pipefail
+          node scripts/stage-server.ts \
+            --from "$RUNNER_TEMP/oxstyle-binary/$EXECUTABLE" \
+            --platform "$PLATFORM" \
+            --arch "$ARCH"
+      - name: Package VSIX
+        working-directory: editors/vscode
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          VSCODE_TARGET: ${{ matrix.vscode_target }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-vsix
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--pre-release); fi
+          npm exec -- vsce package --no-dependencies --target "$VSCODE_TARGET" \
+            "${flags[@]}" --out "dist-vsix/oxstyle-vscode-${VERSION}-${VSCODE_TARGET}.vsix"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: vscode-vsix-${{ matrix.vscode_target }}
+          path: editors/vscode/dist-vsix/*.vsix
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-vscode-marketplace:
+    name: Publish to VS Code Marketplace
+    needs: package
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: vscode-marketplace
+    permissions:
+      contents: read # checks out the publishing tooling
+      id-token: write # VS Code Marketplace trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: vscode-vsix-*
+          path: vsix
+          merge-multiple: true
+      - name: Install publishing tools
+        working-directory: editors/vscode
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Publish VSIX packages
+        working-directory: editors/vscode
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--pre-release); fi
+          for file in "$GITHUB_WORKSPACE"/vsix/*.vsix; do
+            echo "Publishing $(basename "$file") to VS Code Marketplace"
+            npm exec -- vsce publish --oidc --packagePath "$file" --skip-duplicate "${flags[@]}"
+          done
+
+  publish-open-vsx:
+    name: Publish to Open VSX
+    needs: package
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: open-vsx
+    permissions:
+      contents: read # checks out the publishing tooling
+      id-token: write # Open VSX trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: vscode-vsix-*
+          path: vsix
+          merge-multiple: true
+      - name: Install publishing tools
+        working-directory: editors/vscode
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Publish VSIX packages
+        working-directory: editors/vscode
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in "$GITHUB_WORKSPACE"/vsix/*.vsix; do
+            echo "Publishing $(basename "$file") to Open VSX"
+            npm exec -- ovsx publish --trusted-publishing --packagePath "$file" --skip-duplicate
+          done

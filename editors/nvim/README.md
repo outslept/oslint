@@ -30,7 +30,17 @@ Add this plugin directory to Neovim's runtimepath with your plugin manager. For 
 }
 ```
 
-The extension needs an `oxstyle` executable on `PATH`, or an explicit `cmd` in `setup()`:
+Alternatively, download `oxstyle-nvim-v<version>.tar.gz` from the
+[oxstyle releases](https://github.com/outslept/oxstyle/releases) and unpack `oxstyle.nvim` into a
+Neovim package directory on `runtimepath`:
+
+```sh
+mkdir -p ~/.local/share/nvim/site/pack/oxstyle/start
+tar -xzf oxstyle-nvim-v0.0.3.tar.gz -C ~/.local/share/nvim/site/pack/oxstyle/start
+```
+
+Then call `require('oxstyle').setup()` from your Neovim configuration. The extension needs an
+`oxstyle` executable on `PATH`, or an explicit `cmd` in `setup()`:
 
 ```lua
 require('oxstyle').setup({

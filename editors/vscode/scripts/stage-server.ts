@@ -6,23 +6,45 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = path.resolve(root, '..', '..')
 const args = process.argv.slice(2)
+
+const valueAfter = (flag: string): string | undefined => {
+  const index = args.indexOf(flag)
+  return index === -1 ? undefined : args[index + 1]
+}
+
+const fromFlag = valueAfter('--from')
+const platformFlag = valueAfter('--platform')
+const archFlag = valueAfter('--arch')
 const optional = args.includes('--optional')
 
-let source = process.env.OXSTYLE_SERVER_BINARY
-const fromIndex = args.indexOf('--from')
-if (!source && fromIndex !== -1) {
-  source = args[fromIndex + 1]
-}
+let source = process.env.OXSTYLE_SERVER_BINARY ?? fromFlag
 if (!source) {
-  source = args.find((arg) => !arg.startsWith('--'))
+  const valueFlags = new Set(['--from', '--platform', '--arch'])
+  const positionalIndex = args.findIndex(
+    (arg, index) => !arg.startsWith('--') && !valueFlags.has(args[index - 1] ?? ''),
+  )
+  if (positionalIndex !== -1) source = args[positionalIndex]
 }
 
-const exe = process.platform === 'win32' ? 'oxstyle.exe' : 'oxstyle'
+const targetPlatform = platformFlag ?? process.env.OXSTYLE_TARGET_PLATFORM ?? process.platform
+const targetArch = archFlag ?? process.env.OXSTYLE_TARGET_ARCH ?? process.arch
+const supportedPlatforms = new Set(['win32', 'linux', 'darwin'])
+const supportedArches = new Set(['x64', 'arm64'])
+if (!supportedPlatforms.has(targetPlatform)) {
+  console.error(`Unsupported target platform: ${targetPlatform}`)
+  process.exit(1)
+}
+if (!supportedArches.has(targetArch)) {
+  console.error(`Unsupported target architecture: ${targetArch}`)
+  process.exit(1)
+}
+
+const hostExe = process.platform === 'win32' ? 'oxstyle.exe' : 'oxstyle'
 const candidates = source
   ? [path.resolve(source)]
   : [
-      path.join(repoRoot, 'target', 'release', exe),
-      path.join(repoRoot, 'target', 'debug', exe),
+      path.join(repoRoot, 'target', 'release', hostExe),
+      path.join(repoRoot, 'target', 'debug', hostExe),
     ]
 
 const binary = candidates.find(
@@ -38,10 +60,11 @@ if (!binary) {
   process.exit(1)
 }
 
-const platformKey = `${process.platform}-${process.arch}`
+const targetExe = targetPlatform === 'win32' ? 'oxstyle.exe' : 'oxstyle'
+const platformKey = `${targetPlatform}-${targetArch}`
 const destinationDir = path.join(root, 'bin', platformKey)
-const destination = path.join(destinationDir, exe)
+const destination = path.join(destinationDir, targetExe)
 mkdirSync(destinationDir, { recursive: true })
 copyFileSync(binary, destination)
-if (process.platform !== 'win32') chmodSync(destination, 0o755)
+if (targetPlatform !== 'win32') chmodSync(destination, 0o755)
 console.log(`Staged ${path.relative(root, destination)}`)

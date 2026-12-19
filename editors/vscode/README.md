@@ -133,11 +133,18 @@ npm run stage-server
 You can also point `oxstyle.serverPath` at `target/debug/oxstyle` (or `oxstyle.exe` on Windows)
 without staging.
 
-To package a VSIX after building and staging the server:
+To package a platform-specific VSIX after building and staging the matching server binary:
 
 ```sh
-npx @vscode/vsce package --no-dependencies
+node scripts/stage-server.ts --from /path/to/oxstyle --platform linux --arch x64
+npm exec -- vsce package --no-dependencies --target linux-x64 \
+  --out dist-vsix/oxstyle-vscode-0.0.3-linux-x64.vsix
 ```
+
+Supported VS Code targets are `linux-x64`, `linux-arm64`, `alpine-x64`, `alpine-arm64`,
+`darwin-x64`, `darwin-arm64`, `win32-x64` and `win32-arm64`. The release pipeline packages
+these targets and publishes them to the VS Code Marketplace and Open VSX through
+`.github/workflows/publish-vscode.yml`.
 
 The extension currently uses the same native language server as `oxstyle --lsp`. JavaScript or
 TypeScript configuration files, JavaScript plugins and custom syntax modules are part of the

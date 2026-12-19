@@ -337,15 +337,32 @@ changeset version && node ../.github/scripts/sync-cargo-version.mjs
 The version script updates `napi/package.json`, `napi/package-lock.json` and
 `napi/CHANGELOG.md`, then writes the same version into the Cargo workspace and lockfile, the
 VS Code extension manifests, the Zed extension manifests and its lockfile. It also regenerates
-`editors/vscode/CHANGELOG.md` and `editors/zed/CHANGELOG.md` from `napi/CHANGELOG.md` so the
-extension changelogs stay generated rather than hand-maintained.
+`editors/vscode/CHANGELOG.md`, `editors/zed/CHANGELOG.md` and `editors/nvim/CHANGELOG.md` from
+`napi/CHANGELOG.md` so the extension changelogs stay generated rather than hand-maintained.
 
 Merging the release pull request runs `.github/workflows/release.yml`. It checks the
 repository, builds and tests all targets, packs and smoke-tests the npm packages, attests the
 standalone CLI archives, publishes the npm packages and the `oxstyle` crate through trusted
 publishing, verifies the published npm package, and creates the `v<version>` GitHub release
-with CLI archives and `SHA256SUMS`. The other workspace crates have `publish = false`; only
-`oxstyle` is published to crates.io.
+with CLI archives, the Neovim plugin archive (`oxstyle-nvim-v<version>.tar.gz`) and
+`SHA256SUMS`. The other workspace crates have `publish = false`; only `oxstyle` is published to
+crates.io.
+
+After the GitHub release is created, `release.yml` calls the reusable
+`.github/workflows/publish-vscode.yml` workflow. It packages platform-specific VSIX files from
+the release CLI archives and publishes them in two independent jobs:
+
+- **VS Code Marketplace** uses the `vscode-marketplace` environment and GitHub OIDC trusted
+  publishing (`vsce publish --oidc`).
+- **Open VSX** uses the `open-vsx` environment and GitHub OIDC trusted publishing
+  (`ovsx publish --trusted-publishing`).
+
+Configure a publisher named `oxstyle` in both registries and register this repository/workflow as
+a trusted publisher for the extension before publishing VS Code extension releases. The jobs
+request `id-token: write`; no PAT secrets are required. The workflow can also be run manually from
+the Actions tab for an existing `v<version>` GitHub release with `publish: false` to build VSIX
+artifacts without publishing, or with `publish: true` to retry publishing. Republishing skips
+targets that already contain the version.
 
 Creating the release pull request requires the repository setting "Allow GitHub Actions to
 create and approve pull requests" to be enabled.
