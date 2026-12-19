@@ -3,9 +3,8 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 319 (failed: 319, panic: 0)
+# total_failures: 311 (failed: 311, panic: 0)
 
-Message               alpha-value-notation[g0.reject#12]               (css ) expected "Expected \"50%\" to be \"0.5\" (alpha-value-notation)", got "Expected \"25%\" to be \"0.25\" (alpha-value-notation)" | code: a { color: rgb(from rgb(127 127 127 / 25%) 0 0 0 / 50%) }
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#1]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n\n  @media {}\n}
@@ -49,7 +48,6 @@ ParseErrorOnAccept    function-url-quotes[g1.accept#23]                (css ) pa
 ParseErrorOnAccept    function-url-quotes[g1.accept#24]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable-one + "foo.css" + $variable-two);
 EditInfo              function-url-quotes[g1.reject#23]                (css ) warning #1 EditInfo mismatch: expected None, got Some((42, 51, "bar.css")) | code: a { background-image: url("foo.css"), url('bar.css'); }
 ParseErrorOnAccept    function-url-quotes[g6.accept#2]                 (scss) parse error: expect token `$var`, but found `)` (CssSyntaxError) | code: @forward "module" with (\n\t// foo\n)
-Message               hue-degree-notation[g0.reject#7]                 (css ) expected "Expected \"0\" to be \"0deg\" (hue-degree-notation)", got "Expected \"10\" to be \"10deg\" (hue-degree-notation)" | code: a { color: hsl(FROM lch(0 0 10) 0 s l) }
 ParseErrorOnAccept    keyframe-selector-notation[g0.accept#7]          (css ) parse error: keyframe block is expected (CssSyntaxError) | code: @keyframes foo { .from {} }
 EditInfo              keyframe-selector-notation[g0.reject#3]          (css ) warning #1 EditInfo mismatch: expected None, got Some((21, 23, "from")) | code: @keyframes foo { 0%, 0% {} }
 EditInfo              keyframe-selector-notation[g0.reject#4]          (css ) warning #1 EditInfo mismatch: expected None, got Some((23, 25, "from")) | code: @keyframes foo { 100%, 0% {} }
@@ -82,8 +80,6 @@ ParseErrorOnAccept    no-irregular-whitespace[g0.accept#41]            (css ) pa
 ParseErrorOnAccept    no-irregular-whitespace[g0.accept#42]            (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: :is(input[type="checkbox "])
 ParseErrorOnAccept    no-irregular-whitespace[g0.accept#47]            (css ) parse error: invalid An+B syntax (CssSyntaxError) | code: :nth-child(" 2n+ 1 ")
 ParseErrorOnAccept    no-unknown-custom-properties[g0.accept#5]        (css ) parse error: expect token `{`, but found `,` (CssSyntaxError) | code: @property --foo, --bar { syntax: "<color>"; inherits: false; initial-value: #f00; }\na { color: var(-...
-Message               order/properties-order[g11.reject#0]             (css ) expected "Expected \"height\" to come before \"font-size\" (order/properties-order)", got "Expected an empty line before property \"font-size\" (order/properties-order)" | code: \n\t\t\t\ta {\n\t\t\t\t\twidth: 100%;\n\t\t\t\t\tfont-size: 14px;\n\t\t\t\t\theight: 100%;\n\t\t\t\t\tfont-family: "Arial", "Helv...
-Message               order/properties-order[g13.reject#0]             (css ) expected "Expected \"height\" to come before \"font-size\" (order/properties-order)", got "Expected an empty line before property \"font-size\" (order/properties-order)" | code: \n\t\t\t\ta {\n\t\t\t\t\twidth: 100%;\n\t\t\t\t\tfont-size: 14px;\n\t\t\t\t\theight: 100%;\n\t\t\t\t\tfont-family: "Arial", "Helv...
 EditInfo              property-layout-mappings[g3.reject#14]           (css ) warning #1 EditInfo mismatch: expected None, got Some((46, 49, "inline-star")) | code: a { margin: 0 1px 2px 3px; transition: margin-left 0 ease; }
 EditInfo              relative-selector-nesting-notation[g0.reject#0]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& a")), got Some((3, 4, " & ")) | code: a { a {} }
 EditInfo              relative-selector-nesting-notation[g0.reject#1]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& >")), got Some((3, 4, " & ")) | code: a { > a {} }
@@ -154,8 +150,6 @@ ParseErrorOnAccept    scss/at-import-partial-extension-disallowed-list[g0.accept
 ParseErrorOnAccept    scss/at-import-partial-extension-disallowed-list[g0.accept#14] (scss) parse error: expect token `<string>`, but found `<ident>` (CssSyntaxError) | code: \n      @import _file.scss tv,screen;\n    
 ParseErrorOnReject    scss/at-mixin-pattern[g2.reject#3]               (scss) parse error: expect token `<ident>`, but found `<number>` (CssSyntaxError) | code: \n        @mixin 1\n        foo\n        ($p) {\n        }\n      
 ParseErrorOnAccept    scss/at-rule-no-unknown[g0.accept#29]            (scss) parse error: component value is expected (CssSyntaxError) | code: @if ($i) {} @else if {} @else {}
-Message               scss/declaration-nested-properties[g2.reject#1]  (css ) expected "Expected property \"background-repeat\" to be in a nested form (scss/declaration-nested-properties)", got "Expected property \"background-image\" to be in a nested form (scss/declaration-nested-properties)" | code: \n      a {\n        background-color: red;\n        @media (color) { background-image: url(img.png); }...
-Message               scss/declaration-nested-properties[g4.reject#1]  (scss) expected "Expected property \"background-repeat\" to be in a nested form (scss/declaration-nested-properties)", got "Expected property \"background-image\" to be in a nested form (scss/declaration-nested-properties)" | code: \n      a {\n        background-color: red;\n        @media (color) { background-image: url(img.png); }...
 ParseErrorOnAccept    scss/declaration-property-value-no-unknown[g0.accept#79] (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<color>"; }
 UnexpectedWarning     scss/declaration-property-value-no-unknown[g0.accept#104] (css ) config=true -> unexpected "Unknown value \"1px 1px 1px 7px\" for property \"width\" (scss/declaration-property-value-no-unknown)" | code: \n    div {\n      border: solid #000 {\n        width: 1px 1px 1px 7px;\n      }\n    }\n    
 UnexpectedWarning     scss/declaration-property-value-no-unknown[g0.accept#109] (css ) config=true -> unexpected "Unknown value \"1px 1px 1px 7px\" for property \"width\" (scss/declaration-property-value-no-unknown)" | code: \n        border: solid #000 {\n          width: 1px 1px 1px 7px;\n        }\n      
@@ -289,7 +283,6 @@ ParseErrorOnReject    selector-no-invalid[g0.reject#15]                (css ) pa
 ParseErrorOnReject    selector-no-invalid[g0.reject#16]                (css ) parse error: simple selector is expected (CssSyntaxError) | code: ::slotted(> a) {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#24]                (css ) parse error: expect token `)`, but found `.` (CssSyntaxError) | code: ::slotted(a .foo) .foo {}
 ParseErrorOnAccept    selector-no-qualifying-type[g0.accept#82]        (css ) parse error: expect token `)`, but found `.` (CssSyntaxError) | code: :lang(a.bar)
-Message               selector-no-qualifying-type[g0.reject#54]        (css ) expected "Disallowed qualifying type selector \"b\" in \":is(a, [attribute]):is(b, .class)\" (selector-no-qualifying-type)", got "Disallowed qualifying type selector \"a\" in \":is(a, [attribute]):is(b, .class)\" (selector-no-qualifying-type)" | code: a :is(a, [attribute]):is(b, .class) a {}
 WarningCount          selector-no-qualifying-type[g0.reject#60]        (css ) config=[true]: expected 1 warning(s), got 0 | code: a.class:is(,) {}
 WarningCount          selector-no-qualifying-type[g0.reject#61]        (css ) config=[true]: expected 1 warning(s), got 0 | code: a.class:has(,) {}
 ParseErrorOnAccept    selector-not-notation[g0.accept#0]               (css ) parse error: simple selector is expected (CssSyntaxError) | code: :not() {}
@@ -323,4 +316,3 @@ ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#11]           (css ) pa
 EditInfo              unit-layout-mappings[g2.reject#5]                (css ) warning #1 EditInfo mismatch: expected None, got Some((36, 37, "b")) | code: a { padding-inline: 0vw /* foo */ 0vh; }
 EditInfo              unit-layout-mappings[g3.reject#2]                (css ) warning #1 EditInfo mismatch: expected None, got Some((36, 37, "i")) | code: a { padding-inline: 0vw /* foo */ 0vh; }
 EditInfo              value-keyword-layout-mappings[g2.reject#4]       (css ) warning #1 EditInfo mismatch: expected None, got Some((23, 26, "inline-star")) | code: a { offset-anchor: top left; }
-Message               value-no-invalid[g0.reject#2]                    (css ) expected "Invalid value \"20px + 10\", a number and a dimension or percentage cannot be added (value-no-invalid)", got "Invalid value \"alpha(opacity=calc(20px + 10))\", \")\" is expected (value-no-invalid)" | code: a { filter: alpha(opacity=calc(20px + 10)); }

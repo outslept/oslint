@@ -38,7 +38,6 @@ impl LintPass {
     pub fn into_warnings(self) -> Vec<StylelintWarning> {
         let mut warnings = self.warnings;
         warnings.extend(self.parse_error);
-        warnings.sort_by_key(|w| (w.line, w.column, w.rule));
         warnings
     }
 }
@@ -724,7 +723,7 @@ mod tests {
     // ---- LintPass --------------------------------------------------------------------
 
     #[test]
-    fn into_warnings_orders_by_position_then_rule_and_includes_the_parse_error() {
+    fn into_warnings_keeps_report_order_and_appends_the_parse_error() {
         let at = |line, column, rule| StylelintWarning {
             line,
             column,
@@ -741,7 +740,7 @@ mod tests {
             ..LintPass::default()
         };
         let order: Vec<&str> = pass.into_warnings().iter().map(|w| w.rule).collect();
-        assert_eq!(order, ["m", "CssSyntaxError", "a", "z", "b"]);
+        assert_eq!(order, ["b", "z", "a", "m", "CssSyntaxError"]);
     }
 
     // ---- @charset retry --------------------------------------------------------------

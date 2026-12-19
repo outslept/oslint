@@ -97,7 +97,6 @@ pub(crate) fn lint_file_text_with_path(
     if let Some(out) = fixed.as_mut() {
         out.push_str(&source[cursor..]);
     }
-    sort_warnings(&mut warnings);
     Outcome {
         warnings,
         fixed,
@@ -159,8 +158,7 @@ fn lint_unguarded(
         Some(_) => (pass, Some(source.to_owned()), Vec::new()),
         None => (pass, None, Vec::new()),
     };
-    let mut warnings = pass.into_warnings();
-    sort_warnings(&mut warnings);
+    let warnings = pass.into_warnings();
     Outcome {
         warnings,
         fixed,
@@ -193,19 +191,6 @@ fn guarded(source: &str, run: RunOptions, work: impl FnOnce() -> Outcome) -> Out
             }
         }
     }
-}
-
-/// Stable, deterministic order: position first, then rule name.
-fn sort_warnings(warnings: &mut [StylelintWarning]) {
-    warnings.sort_by(|a, b| {
-        (a.line, a.column, a.end_line, a.end_column, a.rule).cmp(&(
-            b.line,
-            b.column,
-            b.end_line,
-            b.end_column,
-            b.rule,
-        ))
-    });
 }
 
 /// `computeEditInfo` data for each warning, in the order of `warnings`.
@@ -491,11 +476,9 @@ mod tests {
     use super::super::file_kind::FileKind;
     use super::{
         FixMode, INTERNAL_ERROR_RULE, Outcome, RunOptions, edit_infos, guarded, lint_file_text,
-        sort_warnings,
     };
     use crate::{
         config::{Config, ConfigStore, ResolvedConfig},
-        diagnostic::StylelintWarning,
         lint::LintPatch,
     };
     use std::sync::Arc;
@@ -511,19 +494,6 @@ mod tests {
         }
     }
 
-    fn warning(line: usize, column: usize, rule: &'static str) -> StylelintWarning {
-        StylelintWarning {
-            line,
-            column,
-            end_line: line,
-            end_column: column,
-            rule,
-            severity: "error",
-            text: String::new(),
-            fix: None,
-        }
-    }
-
     #[test]
     fn panic_becomes_an_internal_error_warning() {
         let outcome: Outcome = guarded("a {}", fixing(), || panic!("boom"));
@@ -531,14 +501,6 @@ mod tests {
         assert_eq!(outcome.warnings[0].rule, INTERNAL_ERROR_RULE);
         assert!(outcome.warnings[0].text.contains("boom"));
         assert_eq!(outcome.fixed.as_deref(), Some("a {}"));
-    }
-
-    #[test]
-    fn warnings_sort_by_position_then_rule() {
-        let mut list = vec![warning(2, 1, "a"), warning(1, 5, "z"), warning(1, 5, "b")];
-        sort_warnings(&mut list);
-        let order: Vec<_> = list.iter().map(|w| (w.line, w.rule)).collect();
-        assert_eq!(order, [(1, "b"), (1, "z"), (2, "a")]);
     }
 
     const BLOCK_NO_EMPTY: &str = r#"{"rules":{"block-no-empty":true}}"#;
