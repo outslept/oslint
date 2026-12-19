@@ -105,7 +105,11 @@ impl NoUnknownCustomMedia {
         let at_rules = collect_stylesheet_at_rules(stylesheet.statements);
         let mut declared = HashSet::new();
         for at_rule in &at_rules {
-            if at_rule.name.name.eq_ignore_ascii_case("custom-media")
+            if at_rule
+                .name
+                .span
+                .slice(ctx.source)
+                .eq_ignore_ascii_case("custom-media")
                 && let Some(sp) = at_rule_prelude_span(source, at_rule)
                 && let Some(name) = parse_custom_media_name(source, sp)
             {
@@ -113,7 +117,12 @@ impl NoUnknownCustomMedia {
             }
         }
         for at_rule in at_rules {
-            if !at_rule.name.name.eq_ignore_ascii_case("media") {
+            if !at_rule
+                .name
+                .span
+                .slice(ctx.source)
+                .eq_ignore_ascii_case("media")
+            {
                 continue;
             }
             let Some(sp) = at_rule_prelude_span(source, at_rule) else {

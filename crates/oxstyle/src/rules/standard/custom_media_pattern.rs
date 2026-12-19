@@ -88,10 +88,13 @@ impl CssRule for CustomMediaPattern {
         let AstKind::AtRule(at_rule) = node.kind() else {
             return;
         };
-        if !at_rule.name.name.eq_ignore_ascii_case(CUSTOM_MEDIA) {
+        let source = ctx.source;
+        if !ctx
+            .slice(at_rule.name.span)
+            .eq_ignore_ascii_case(CUSTOM_MEDIA)
+        {
             return;
         }
-        let source = ctx.source;
         let Some(params_span) = at_rule_prelude_span(source, at_rule) else {
             return;
         };

@@ -110,7 +110,11 @@ fn collect_statements<'a>(
                 collect_statements(rule.block.statements, source, declared);
             }
             Statement::AtRule(at_rule) => {
-                if at_rule.name.name.eq_ignore_ascii_case("property")
+                if at_rule
+                    .name
+                    .span
+                    .slice(source)
+                    .eq_ignore_ascii_case("property")
                     && let Some(prelude) = at_rule_prelude_span(source, at_rule)
                 {
                     for tok in crate::utils::value_tokens(source, prelude) {

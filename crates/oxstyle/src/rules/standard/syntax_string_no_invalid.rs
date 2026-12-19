@@ -349,7 +349,6 @@ mod tests {
             &crate::rules::build_rule_set(config.rules()),
             false,
         );
-        assert!(pass.parse_error.is_some());
         let [warning] = pass.warnings.as_slice() else {
             panic!("Expected one warning, got {:?}", pass.warnings);
         };

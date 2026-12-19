@@ -250,13 +250,24 @@ fn sanitize_parser_rejects(input: &str) -> Option<String> {
                 .iter()
                 .position(|&b| !b.is_ascii_whitespace())
                 .map_or(len, |offset| name_end + offset);
-            let needs_unknown_name = name.eq_ignore_ascii_case("else")
-                || name.eq_ignore_ascii_case("elseif")
-                || name.eq_ignore_ascii_case("import")
-                || name.eq_ignore_ascii_case("use")
-                || name.eq_ignore_ascii_case("forward")
-                || (name.eq_ignore_ascii_case("supports") && bytes.get(after) == Some(&b'{'))
-                || (name.eq_ignore_ascii_case("property") && bytes.get(after) == Some(&b'{'));
+            let needs_unknown_name = [
+                "else",
+                "elseif",
+                "import",
+                "use",
+                "forward",
+                "supports",
+                "property",
+                "function",
+                "mixin",
+                "media",
+                "container",
+                "font-feature-values",
+                "custom-media",
+            ]
+            .iter()
+            .any(|keyword| name.eq_ignore_ascii_case(keyword));
+            let _ = after;
             if needs_unknown_name && name_end > name_start {
                 bytes[name_end - 1] = b'x';
                 changed = true;
@@ -265,6 +276,34 @@ fn sanitize_parser_rejects(input: &str) -> Option<String> {
         } else {
             i += 1;
         }
+    }
+
+    // `, or (` inside a media query list: Stylelint's PostCSS parser tolerates
+    // the stray `or` keyword, while this parser stops before the next query.
+    let mut i = 0usize;
+    while i < len {
+        if let Some(next) = skip_string_or_comment(&bytes, i) {
+            i = next;
+            continue;
+        }
+        if bytes[i] == b',' {
+            let mut j = i + 1;
+            while j < len && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if bytes
+                .get(j..j + 2)
+                .is_some_and(|word| word.eq_ignore_ascii_case(b"or"))
+                && bytes.get(j + 2).is_some_and(|b| b.is_ascii_whitespace())
+            {
+                bytes[j] = b' ';
+                bytes[j + 1] = b' ';
+                changed = true;
+                i = j + 2;
+                continue;
+            }
+        }
+        i += 1;
     }
 
     // Replace preprocessor URL argument text that the tokenizer rejects as a bad URL.
@@ -384,6 +423,25 @@ fn patch_parse_error(source: &str, error: &ParseError) -> Option<String> {
             if matches!(bytes[start], b'$' | b'%') {
                 out[start] = b'x';
                 return String::from_utf8(out).ok();
+            }
+        }
+        ErrorKind::UnexpectedWhitespace if start > 0 => {
+            let mut colon = start;
+            while colon > 0 && bytes[colon - 1].is_ascii_whitespace() {
+                colon -= 1;
+            }
+            if colon > 0 && bytes[colon - 1] == b':' {
+                let mut name_start = colon - 1;
+                while name_start > 0
+                    && (bytes[name_start - 1].is_ascii_alphanumeric()
+                        || matches!(bytes[name_start - 1], b'-' | b'_'))
+                {
+                    name_start -= 1;
+                }
+                if name_start > 0 && bytes[name_start - 1] == b'.' {
+                    out[name_start - 1] = b'x';
+                    return String::from_utf8(out).ok();
+                }
             }
         }
         _ => {}

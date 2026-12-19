@@ -58,20 +58,18 @@ impl CssRule for ScssFunctionCalculationNoInterpolation {
                 if !matches!(call.name, "calc" | "max" | "min" | "clamp") {
                     continue;
                 }
-                let Some(open) = source.get(call.open_paren as usize..call.close_paren as usize)
+                let Some(inner) =
+                    source.get(call.open_paren as usize + 1..call.close_paren as usize)
                 else {
                     continue;
                 };
-                if open.contains("#{") || open.contains('}') {
-                    let pos = open
-                        .find("#{")
-                        .unwrap_or_else(|| open.find('}').unwrap_or(0));
-                    let start = call.open_paren + pos as u32;
+                if let Some((start, end)) = direct_interpolation_word(inner) {
+                    let absolute = call.open_paren + 1;
                     ctx.report(
                         Self::NAME,
                         oxc_css_parser::Span {
-                            start,
-                            end: start + 2,
+                            start: absolute + start as u32,
+                            end: absolute + end as u32,
                         },
                         format!("Unexpected interpolation in \"{}\"", call.name),
                     );
@@ -79,6 +77,99 @@ impl CssRule for ScssFunctionCalculationNoInterpolation {
             }
         }
     }
+}
+
+/// Finds the first direct ``postcss-value-parser`` word node inside a function's
+/// arguments whose text matches Stylelint's interpolation prefilter (`#\{...` or
+/// containing `}`). Nested functions are not descended into.
+fn direct_interpolation_word(inner: &str) -> Option<(usize, usize)> {
+    let bytes = inner.as_bytes();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut depth = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i = (i + 2).min(bytes.len());
+            } else {
+                if b == q {
+                    quote = None;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => {
+                quote = Some(b);
+                i += 1;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = inner[i + 2..]
+                    .find("*/")
+                    .map_or(bytes.len(), |offset| i + 2 + offset + 2);
+            }
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b if b.is_ascii_whitespace() || matches!(b, b',' | b'/' | b':') => i += 1,
+            _ => {
+                let start = i;
+                while i < bytes.len()
+                    && !bytes[i].is_ascii_whitespace()
+                    && !matches!(bytes[i], b',' | b'/' | b':' | b'(' | b')' | b'"' | b'\'')
+                {
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == b'(' {
+                    // A function node: skip its whole argument list.
+                    let mut nested = 1usize;
+                    i += 1;
+                    while i < bytes.len() && nested > 0 {
+                        match bytes[i] {
+                            b'"' | b'\'' => {
+                                let q = bytes[i];
+                                i += 1;
+                                while i < bytes.len() {
+                                    if bytes[i] == b'\\' {
+                                        i = (i + 2).min(bytes.len());
+                                    } else if bytes[i] == q {
+                                        i += 1;
+                                        break;
+                                    } else {
+                                        i += 1;
+                                    }
+                                }
+                            }
+                            b'(' => {
+                                nested += 1;
+                                i += 1;
+                            }
+                            b')' => {
+                                nested -= 1;
+                                i += 1;
+                            }
+                            _ => i += 1,
+                        }
+                    }
+                    continue;
+                }
+                if depth == 0 {
+                    let word = &inner[start..i];
+                    if word.starts_with("#{") || word.contains('}') {
+                        return Some((start, i));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 crate::impl_rule_runner!(ScssFunctionCalculationNoInterpolation, run_once);

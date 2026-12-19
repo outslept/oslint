@@ -151,7 +151,10 @@ impl ContainerNamePattern {
 
     /// `root.walkAtRules(/^container$/i)`.
     fn check_at_rule<'a>(&self, at_rule: &AtRule<'a>, ctx: &mut LintContext<'a>) {
-        if !at_rule.name.name.eq_ignore_ascii_case("container") {
+        if !ctx
+            .slice(at_rule.name.span)
+            .eq_ignore_ascii_case("container")
+        {
             return;
         }
         let source = ctx.source;

@@ -336,7 +336,12 @@ impl UnitNoUnknown {
         if !is_standard_syntax_at_rule(ctx.source, at_rule) {
             return;
         }
-        if !at_rule.name.name.eq_ignore_ascii_case("media") {
+        if !at_rule
+            .name
+            .span
+            .slice(ctx.source)
+            .eq_ignore_ascii_case("media")
+        {
             return;
         }
         let Some(span) = at_rule_prelude_span(ctx.source, at_rule) else {

@@ -389,7 +389,6 @@ impl<'a> Tester<'a> {
 // shortcut: per-input allow-list; shrink it as the parser improves (the Tester fails on stale entries).
 const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // expect token `<ident>`, but found `;`
-    (Syntax::Css, "@custom-media --;"),
     // expect token `{`, but found `;`
     (Syntax::Css, "a { @nest .foo; }"),
     // `!important` is expected
@@ -397,54 +396,32 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // `!important` is expected
     (Syntax::Scss, "a { color: #{$green} !imprtant; }"),
     // expect token `{`, but found `,`
-    (Syntax::Css, "@property --foo, --bar {}"),
     // expect token `;`, but found `<string>`
     (Syntax::Css, "@layer \"foo\";"),
     // expect token `{`, but found `.`
     (Syntax::Css, "@scope .foo {}"),
     // expect token `<ident>`, but found `<hash>`
-    (Syntax::Css, "@font-feature-values #foo {}"),
     // expect token `{`, but found `;`
-    (Syntax::Css, "@property foo;"),
     // expect token `{`, but found `<eof>`
-    (Syntax::Css, "@container (min-width: 700px)"),
     // expect token `{`, but found `<eof>`
-    (Syntax::Css, "@CONTAINER (min-width: 500px)"),
     // expect token `:`, but found `#`
     (Syntax::Scss, "a { border-#$side: 0; }"),
     // component value is expected
     (Syntax::Scss, "a { box-sizing: #$type-box; }"),
     // expect token `{`, but found `<ident>`
-    (Syntax::Css, "@container foo-bar style(--cards small) {}"),
     // expect token `{`, but found `(`
-    (
-        Syntax::Css,
-        "@container foo-bar (inline-size > 30em) and foo-baz style(--large: true) {}",
-    ),
     // expect token `<ident>`, but found `<eof>`
-    (Syntax::Css, "@custom-media --Ape-ageLess"),
     // expect token `<ident>`, but found `<eof>`
-    (Syntax::Css, "@custom-media --Purr-piratePlant"),
     // expect token `<ident>`, but found `<eof>`
-    (Syntax::Css, "@custom-media --ape-ageLess"),
     // expect token `<ident>`, but found `<eof>`
-    (Syntax::Css, "@custom-media --Ape-AgeLess"),
     // expect token `{`, but found `,`
-    (Syntax::Css, "@property --foo, --Bar {}"),
     // expect token `{`, but found `,`
-    (Syntax::Css, "@property --foo, --bar {} a { color: --bar; }"),
     // expect token `<ident>`, but found `<at-keyword>`
-    (Syntax::Css, "@media @foo {}"),
     // expect token `{`, but found `<ident>`
-    (Syntax::Css, "@media screen or (min-width > 500px) {}"),
     // expect token `{`, but found `<ident>`
-    (Syntax::Css, "@media (color) and (hover) or (width) {}"),
     // expect token `{`, but found `<ident>`
-    (Syntax::Css, "@media foo screen {}"),
     // expect token `{`, but found `<ident>`
-    (Syntax::Css, "@media not screen foo (min-width: 300px) {}"),
     // expect token `{`, but found `<eof>`
-    (Syntax::Css, "@font-feature-values \"foo\u{a0}bar\""),
     // expect token `{`, but found `<eof>`
     (Syntax::Css, ":lang(\"en\u{a0}us \")"),
     // expect token `{`, but found `<eof>`
@@ -456,14 +433,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // invalid An+B syntax
     (Syntax::Css, ":nth-child(\" 2n+ 1\u{a0}\")"),
     // expect token `{`, but found `,`
-    (
-        Syntax::Css,
-        "@property --foo, --bar { syntax: \"<color>\"; inherits: false; initial-value: #f00; }\na { color: var(--bar); }",
-    ),
-    (
-        Syntax::Css,
-        "@font-feature-values \"Font One\", Font Two {}",
-    ),
     (Syntax::Css, "@font-face;"),
     (
         Syntax::Scss,
@@ -476,11 +445,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
         Syntax::Css,
         "a { right: calc(clamp(50rem, 50vw, 0rem)))); }",
     ),
-    (Syntax::Css, "@media (min-width: 0)"),
-    (
-        Syntax::Css,
-        "@property --foo, --bar { syntax: \"<color>\"; }\na { --bar: 1px; }",
-    ),
     // color-named & container-name-pattern (Less variable interpolation)
     (Syntax::Less, "a { color: @{red}; }"),
     (Syntax::Less, "a { container-name: @{var}; }"),
@@ -488,21 +452,7 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Css, "@keyframes foo { .from {} }"),
     // max-nesting-depth
     // media-feature-name-value-allowed-list & media-feature-range-notation
-    (
-        Syntax::Css,
-        "@media (400px < min-width < 500px) and (min-width < 1200px)",
-    ),
-    (
-        Syntax::Css,
-        "@media not (min-width: 1000px) and (max-width: 2000px) {}",
-    ),
-    (
-        Syntax::Css,
-        "@media not (min-width: 1px) and (max-width: 2px) {}",
-    ),
     // media-type-no-deprecated
-    (Syntax::Css, "@media tty or (min-width: 600px) {}"),
-    (Syntax::Css, "@media tty and {}"),
     (Syntax::Css, "@media #{$tty} {}"),
     (Syntax::Css, "@media @{tty} {}"),
     // nesting-selector-no-missing-scoping-root
@@ -527,10 +477,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     ),
     (Syntax::Css, "a,//div { color: pink; }"),
     (Syntax::Css, "/* foo *///div { color: pink; }"),
-    (
-        Syntax::Css,
-        "@PROPERTY /* c */ --foo /* c */, --bar { syntax: \"*\"; inherits: false; }\na { color: var(/* c */ --foo); }",
-    ),
     (Syntax::Scss, "[class=#{$variable}] { } { }"),
     (Syntax::Scss, ".[#{interpolation}] {}"),
     (Syntax::Css, ":-webkit-any() {}\n:-moz-any() {}"),
@@ -541,10 +487,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Css, "@font-face { src: ); }"),
     (Syntax::Css, "a { content: attr(data-foo) ); }"),
     // unit-disallowed-list
-    (
-        Syntax::Css,
-        "@media screen and (min-width: 699px) and (min-width: 520px), (max-width: 1151px)",
-    ),
     // selector-type-no-unknown (naive-css-in-js)
     (Syntax::Css, "css` a {} `;"),
     (Syntax::Css, "css` unknown {} `;"),
