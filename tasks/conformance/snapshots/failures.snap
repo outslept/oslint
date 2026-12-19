@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 290 (failed: 290, panic: 0)
+# total_failures: 287 (failed: 287, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -52,9 +52,6 @@ ParseErrorOnAccept    length-zero-no-unit[g0.accept#13]                (css ) pa
 ParseErrorOnAccept    length-zero-no-unit[g0.accept#29]                (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: @media (min-width: 0)
 Fix                   length-zero-no-unit[g0.reject#12]                (css ) expected fixed="a { padding: calc(1in + 0in * 2)) 0 calc(0px) 0; }", got "a { padding: calc(1in + 0in * 2)) 0in calc(0px) 0px; }" | code: a { padding: calc(1in + 0in * 2)) 0in calc(0px) 0px; }
 ParseErrorOnAccept    less/container-name-pattern[g0.accept#7]         (less) parse error: expect token `{`, but found `<ident>` (CssSyntaxError) | code: @container foo-test and (width > 500px) {}
-EditInfo              media-feature-range-notation[g0.reject#4]        (css ) warning #1 EditInfo mismatch: expected None, got Some((31, 41, "width <=")) | code: @media (min-width: 1px)\n  and (max-width: 2px)\n  and (width: 3px) {}
-EditInfo              media-feature-range-notation[g1.reject#3]        (css ) warning #1 EditInfo mismatch: expected None, got Some((30, 40, "width <=")) | code: @media (min-width: 1px)\n\tand (max-width: 2px)\n\tand (width: 3px) {}
-EditInfo              media-feature-range-notation[g3.reject#2]        (css ) warning #1 EditInfo mismatch: expected None, got Some((27, 28, " =")) | code: @media (width: 1px), (width: 2px) {}
 ParseErrorOnAccept    no-descending-specificity[g0.accept#18]          (css ) parse error: simple selector is expected (CssSyntaxError) | code: .selector, { color: red; }
 ParseErrorOnReject    no-descending-specificity[g0.reject#1]           (css ) parse error: simple selector is expected (CssSyntaxError) | code: b a, { color: red; } a, { color: red; }
 ParseErrorOnAccept    no-invalid-double-slash-comments[g0.accept#3]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: /* stylelint-disable-next-line no-invalid-double-slash-comments */\n.a, // Comment 1\n/* stylelint-dis...

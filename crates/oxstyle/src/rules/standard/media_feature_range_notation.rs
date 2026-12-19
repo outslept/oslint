@@ -102,6 +102,7 @@ impl MediaFeatureRangeNotation {
         open_paren: &ValueToken<'_>,
         close_paren: &ValueToken<'_>,
         inner_tokens: &[ValueToken<'_>],
+        at_rule_span: Span,
         ctx: &mut LintContext<'_>,
     ) {
         let Some(parsed) =
@@ -159,10 +160,10 @@ impl MediaFeatureRangeNotation {
                     start: name_tok.span.start,
                     end: colon_tok.span.end,
                 };
-                Some(Fix::single(
-                    replace_span,
-                    format!("{unprefixed}{after}{op}"),
-                ))
+                Some(
+                    Fix::single(replace_span, format!("{unprefixed}{after}{op}"))
+                        .with_node(at_rule_span),
+                )
             }
             (MediaRangeMode::Prefix, ScannedMediaFeature::Range { .. }) => None,
         };
@@ -211,6 +212,7 @@ fn is_ratio_operand(tokens: &[ValueToken<'_>]) -> bool {
 /// Walks a single `<media-query>` token slice and visits each valid parenthesized feature group.
 fn walk_media_query(
     tokens: &[ValueToken<'_>],
+    at_rule_span: Span,
     ctx: &mut LintContext<'_>,
     rule: &MediaFeatureRangeNotation,
 ) {
@@ -231,6 +233,7 @@ fn walk_media_query(
                         &tokens[open_idx],
                         tok,
                         &tokens[open_idx + 1..idx],
+                        at_rule_span,
                         ctx,
                     );
                 }
@@ -350,13 +353,13 @@ impl MediaFeatureRangeNotation {
                 ValueTokenKind::Other if tok.raw == "(" => depth += 1,
                 ValueTokenKind::CloseParen => depth = depth.saturating_sub(1),
                 ValueTokenKind::Comma if depth == 0 => {
-                    walk_media_query(&tokens[query_start..i], ctx, self);
+                    walk_media_query(&tokens[query_start..i], at_rule.span, ctx, self);
                     query_start = i + 1;
                 }
                 _ => {}
             }
         }
-        walk_media_query(&tokens[query_start..], ctx, self);
+        walk_media_query(&tokens[query_start..], at_rule.span, ctx, self);
     }
 }
 
