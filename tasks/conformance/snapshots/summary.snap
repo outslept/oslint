@@ -5,27 +5,27 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 227/233 (97.42%)
-strict_pass_rate:     12067/12084 (99.86%)
-lenient_pass_rate:    12072/12084 (99.90%)
-accounting_balance:   extracted=12253 = strict(12067) + perr(5) + failed(12) + panic(0) + skip_syntax(150) + skip_flag(19)
+rules_100_pct_strict: 228/233 (97.85%)
+strict_pass_rate:     12068/12084 (99.87%)
+lenient_pass_rate:    12073/12084 (99.91%)
+accounting_balance:   extracted=12253 = strict(12068) + perr(5) + failed(11) + panic(0) + skip_syntax(150) + skip_flag(19)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
 css                8861     8843     8828      5      10      0      18   99.83%
-scss               2940     2940     2938      0       2      0       0   99.93%
+scss               2940     2940     2939      0       1      0       0   99.97%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      297      0       0      0       1  100.00%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12084    12067      5      12      0     169   99.86%
+total             12253    12084    12068      5      11      0     169   99.87%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
-UnsupportedConfig               1     8.33%
-WarningCount                   11    91.67%
+UnsupportedConfig               1     9.09%
+WarningCount                   10    90.91%
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -209,7 +209,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] scss__operator-no-newline-before                    9      9     0      0     0     2   100.0%
 [PASS ] scss__operator-no-unspaced                        346    346     0      0     0     2   100.0%
 [PASS ] scss__partial-no-import                            20     20     0      0     0     0   100.0%
-[FAIL ] scss__percent-placeholder-pattern                  32     33     0      1     0     0    97.0%
+[PASS ] scss__percent-placeholder-pattern                  33     33     0      0     0     0   100.0%
 [PASS ] scss__property-no-unknown                          54     54     0      0     0     0   100.0%
 [PASS ] scss__selector-class-pattern                       65     65     0      0     0     0   100.0%
 [PASS ] scss__selector-nest-combinators                    40     40     0      0     0     0   100.0%

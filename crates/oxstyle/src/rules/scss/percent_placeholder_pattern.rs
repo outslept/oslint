@@ -180,9 +180,7 @@ fn placeholder_names(selector: &str) -> Vec<&str> {
         {
             i += 1;
         }
-        if i > name_start {
-            out.push(&selector[name_start..i]);
-        }
+        out.push(&selector[name_start..i]);
     }
     out
 }

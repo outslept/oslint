@@ -3,9 +3,8 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 12 (failed: 12, panic: 0)
+# total_failures: 11 (failed: 11, panic: 0)
 
-WarningCount          scss/percent-placeholder-pattern[g2.reject#1]    (scss) config=["/^foo$/"]: expected 1 warning(s), got 0 | code: % foo { top: 1em; }
 WarningCount          selector-no-qualifying-type[g0.reject#60]        (css ) config=[true]: expected 1 warning(s), got 0 | code: a.class:is(,) {}
 WarningCount          selector-no-qualifying-type[g0.reject#61]        (css ) config=[true]: expected 1 warning(s), got 0 | code: a.class:has(,) {}
 WarningCount          selector-not-notation[g0.reject#0]               (css ) config=["simple"]: expected 1 warning(s), got 0 | code: :not(:not()) {}
