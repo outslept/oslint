@@ -66,6 +66,12 @@ just
 Running `just` with no arguments lists the available recipes. The workspace uses the pinned
 `Cargo.lock`; keep it in sync when changing dependencies.
 
+### Dev container
+
+Open the checkout in a Dev Containers-compatible editor. The `.devcontainer/` setup provides
+Rust, Node.js and `just`, and installs the toolchain pinned by `rust-toolchain.toml` plus the
+`wasm32-wasip2` target on creation.
+
 ## Project structure
 
 - `crates/oxstyle` is the linter library. Its modules are layered: `utils`, `lint`, `rules`,
