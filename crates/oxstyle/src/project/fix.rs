@@ -167,10 +167,21 @@ fn edit_info(source: &str, fix: &Fix) -> Option<(u32, u32, String)> {
         slid_edit(source, start + prefix, &old[prefix..], &new[prefix..])
     };
 
-    // Context characters kept around a pure insertion.
+    // Context characters kept around a pure insertion. Stylelint widens toward
+    // the right when the insertion starts at the fixed node, otherwise toward the
+    // left, falling back to the other side at the source edge.
     let (mut before, mut after) = ("", "");
     if from == to {
-        if let Some(ch) = source[..from].chars().next_back() {
+        let at_node_start = fix.node.is_some_and(|node| node.start as usize == from);
+        let right = if at_node_start {
+            source[to..].chars().next().map(|ch| to + ch.len_utf8())
+        } else {
+            None
+        };
+        if let Some(widened) = right {
+            after = &source[to..widened];
+            to = widened;
+        } else if let Some(ch) = source[..from].chars().next_back() {
             let widened = from - ch.len_utf8();
             before = &source[widened..from];
             from = widened;
@@ -593,6 +604,13 @@ mod tests {
             edit_info("ab", &Fix::single(span(1, 1), "x")),
             Some((0, 1, "ax".to_owned()))
         );
+    }
+
+    #[test]
+    fn edit_info_widens_a_pure_insertion_at_the_node_start_to_the_right() {
+        let source = "a { a {} }";
+        let insert = Fix::single(span(4, 4), "& ").with_node(span(4, 7));
+        assert_eq!(edit_info(source, &insert), Some((4, 5, "& a".to_owned())));
     }
 
     #[test]

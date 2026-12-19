@@ -249,17 +249,20 @@ impl RelativeSelectorNestingNotation {
             let fix = if self.explicit {
                 let at =
                     selector.span.start + (raw.len() - strip_leading_comments(raw).len()) as u32;
-                Some(Fix::single(Span { start: at, end: at }, "& "))
+                Some(Fix::single(Span { start: at, end: at }, "& ").with_node(rule.span))
             } else if let Some(rest) = explicit_ampersand {
                 let amp_start = selector.span.start + (raw.len() - leading.len()) as u32;
                 let whitespace = rest.len() - rest.trim_start().len();
-                Some(Fix::single(
-                    Span {
-                        start: amp_start,
-                        end: amp_start + 1 + whitespace as u32,
-                    },
-                    "",
-                ))
+                Some(
+                    Fix::single(
+                        Span {
+                            start: amp_start,
+                            end: amp_start + 1 + whitespace as u32,
+                        },
+                        "",
+                    )
+                    .with_node(rule.span),
+                )
             } else {
                 None
             };

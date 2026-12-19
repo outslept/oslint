@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 287 (failed: 287, panic: 0)
+# total_failures: 279 (failed: 279, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -62,14 +62,6 @@ ParseErrorOnAccept    no-irregular-whitespace[g0.accept#41]            (css ) pa
 ParseErrorOnAccept    no-irregular-whitespace[g0.accept#42]            (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: :is(input[type="checkbox "])
 ParseErrorOnAccept    no-irregular-whitespace[g0.accept#47]            (css ) parse error: invalid An+B syntax (CssSyntaxError) | code: :nth-child(" 2n+ 1 ")
 ParseErrorOnAccept    no-unknown-custom-properties[g0.accept#5]        (css ) parse error: expect token `{`, but found `,` (CssSyntaxError) | code: @property --foo, --bar { syntax: "<color>"; inherits: false; initial-value: #f00; }\na { color: var(-...
-EditInfo              relative-selector-nesting-notation[g0.reject#0]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& a")), got Some((3, 4, " & ")) | code: a { a {} }
-EditInfo              relative-selector-nesting-notation[g0.reject#1]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& >")), got Some((3, 4, " & ")) | code: a { > a {} }
-EditInfo              relative-selector-nesting-notation[g0.reject#2]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& [")), got Some((3, 4, " & ")) | code: a { [foo] {} }
-EditInfo              relative-selector-nesting-notation[g0.reject#3]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& +")), got Some((3, 4, " & ")) | code: a { + a & {} }
-EditInfo              relative-selector-nesting-notation[g0.reject#4]  (css ) warning #0 EditInfo mismatch: expected Some((17, 18, "& a")), got Some((16, 17, " & ")) | code: a { @media all { a {} } }
-EditInfo              relative-selector-nesting-notation[g0.reject#5]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& ~")), got Some((3, 4, " & ")) | code: a { ~ /* foo */ a {} }
-EditInfo              relative-selector-nesting-notation[g0.reject#6]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& >")), got Some((3, 4, " & ")) | code: a { > .foo, /* bar */ + .baz {} }
-EditInfo              relative-selector-nesting-notation[g0.reject#7]  (css ) warning #0 EditInfo mismatch: expected Some((5, 6, "& >")), got Some((4, 5, "\t& ")) | code: a {\n\t>  .foo {}\n\t+\n\t.bar {}\n}
 ParseErrorOnAccept    scss/at-else-closing-brace-newline-after[g0.accept#2] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else if {\n\n      } @else {}\n\n      width: 10px;\n    }
 ParseErrorOnAccept    scss/at-else-closing-brace-newline-after[g0.accept#3] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else if { } @else { }\n\n      width: 10px;\n    }
 ParseErrorOnReject    scss/at-else-closing-brace-newline-after[g0.reject#1] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else if { }\n      @else { }\n    }
