@@ -5,31 +5,31 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 165/233 (70.82%)
-strict_pass_rate:     11781/12098 (97.38%)
-lenient_pass_rate:    11820/12098 (97.70%)
-accounting_balance:   extracted=12253 = strict(11781) + perr(39) + failed(278) + panic(0) + skip_syntax(150) + skip_flag(5)
+rules_100_pct_strict: 166/233 (71.24%)
+strict_pass_rate:     11783/12098 (97.40%)
+lenient_pass_rate:    11822/12098 (97.72%)
+accounting_balance:   extracted=12253 = strict(11783) + perr(39) + failed(276) + panic(0) + skip_syntax(150) + skip_flag(5)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8678     39     140      0       4   97.98%
+css                8861     8857     8680     39     138      0       4   98.00%
 scss               2940     2940     2805      0     135      0       0   95.41%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      294      0       3      0       1   98.99%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    11781     39     278      0     155   97.38%
+total             12253    12098    11783     39     276      0     155   97.40%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
 UnsupportedConfig               1     0.36%
-ParseErrorOnAccept            160    57.55%
-ParseErrorOnReject             76    27.34%
-UnexpectedWarning               6     2.16%
-WarningCount                   27     9.71%
-Message                         6     2.16%
+ParseErrorOnAccept            160    57.97%
+ParseErrorOnReject             76    27.54%
+UnexpectedWarning               4     1.45%
+WarningCount                   27     9.78%
+Message                         6     2.17%
 Fix                             2     0.72%
 
 # by rule
@@ -91,7 +91,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] function-disallowed-list                           36     36     0      0     0     0   100.0%
 [PASS ] function-linear-gradient-no-nonstandard-direction     66     66     0      0     0     0   100.0%
 [PASS ] function-name-case                                 96     96     0      0     0     0   100.0%
-[FAIL ] function-no-unknown                                31     33     0      2     0     0    93.9%
+[PASS ] function-no-unknown                                33     33     0      0     0     0   100.0%
 [PASS ] function-url-no-scheme-relative                    33     33     0      0     0     4   100.0%
 [FAIL ] function-url-quotes                               134    147     0     13     0     4    91.2%
 [PASS ] function-url-scheme-allowed-list                   62     62     0      0     0     0   100.0%

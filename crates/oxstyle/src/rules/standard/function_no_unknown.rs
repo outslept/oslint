@@ -242,6 +242,60 @@ pub(crate) fn is_known_function(name: &str) -> bool {
     }
 }
 
+/// Returns `true` if a syntax grammar defines a function called `name`.
+///
+/// Mirrors Stylelint collecting `Function` nodes from every type, property, at-rule
+/// prelude, and at-rule descriptor grammar in the configured lexer.
+#[must_use]
+fn grammar_defines_function(grammar: &str, name: &str) -> bool {
+    let bytes = grammar.as_bytes();
+    let name = name.as_bytes();
+    if name.is_empty() || bytes.len() < name.len() {
+        return false;
+    }
+    let is_name_byte = |byte: u8| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'\\') || byte >= 0x80
+    };
+    for start in 0..=bytes.len() - name.len() {
+        if !bytes[start..start + name.len()].eq_ignore_ascii_case(name) {
+            continue;
+        }
+        if start > 0 && is_name_byte(bytes[start - 1]) {
+            continue;
+        }
+        if bytes.get(start + name.len()) == Some(&b'(') {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if the configured `languageOptions.syntax` defines function `name`.
+fn language_defines_function(ctx: &LintContext<'_>, name: &str) -> bool {
+    let syntax = &ctx.language().syntax;
+    if syntax
+        .types
+        .values()
+        .any(|g| grammar_defines_function(g, name))
+        || syntax
+            .properties
+            .values()
+            .any(|g| grammar_defines_function(g, name))
+    {
+        return true;
+    }
+    syntax.at_rules.values().any(|at_rule| {
+        at_rule
+            .prelude
+            .as_deref()
+            .is_some_and(|g| grammar_defines_function(g, name))
+            || at_rule
+                .descriptors
+                .values()
+                .any(|g| grammar_defines_function(g, name))
+    })
+}
+
 /// Returns `true` if the function starting at `func_start` in `val_raw` is immediately
 /// preceded by a SCSS module namespace (`<namespace>.`), such as `color.adjust(...)`.
 #[inline]
@@ -338,6 +392,7 @@ impl FunctionNoUnknown {
                     }
                     if options_matches(&self.ignore_functions, func_name)
                         || is_known_function(func_name)
+                        || language_defines_function(ctx, func_name)
                     {
                         continue;
                     }
@@ -476,6 +531,26 @@ mod tests {
             fail,
         )
         .test();
+    }
+
+    #[test]
+    fn stylelint_language_options_syntax_functions() {
+        let pass = ["a { top: foo(5px); }", "@bar { baz: qux(5px); }"];
+        let fail = [reject(
+            "a { top: bar(5px); }",
+            None,
+            rejected_message("bar"),
+            (1, 10, 1, 13),
+        )];
+        Tester::new("function-no-unknown", json!(true), pass, fail)
+            .with_language_options(json!({
+                "syntax": {
+                    "atRules": { "bar": { "descriptors": { "baz": "qux( <length> )" } } },
+                    "properties": { "top": "| <foo()>" },
+                    "types": { "foo()": "foo( <length-percentage> )" }
+                }
+            }))
+            .test();
     }
 
     #[test]
