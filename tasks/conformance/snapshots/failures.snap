@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 336 (failed: 336, panic: 0)
+# total_failures: 319 (failed: 319, panic: 0)
 
 Message               alpha-value-notation[g0.reject#12]               (css ) expected "Expected \"50%\" to be \"0.5\" (alpha-value-notation)", got "Expected \"25%\" to be \"0.25\" (alpha-value-notation)" | code: a { color: rgb(from rgb(127 127 127 / 25%) 0 0 0 / 50%) }
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
@@ -32,23 +32,6 @@ EditInfo              font-family-name-quotes[g6.reject#21]            (css ) wa
 EditInfo              font-family-name-quotes[g7.reject#14]            (css ) warning #1 EditInfo mismatch: expected None, got Some((44, 64, "BlinkMacSystemFont")) | code: a { font-family: -apple-system, Hawaii 5-0, 'BlinkMacSystemFont', Segoe UI, 'Roboto', 'sans-serif'; ...
 EditInfo              font-family-name-quotes[g8.reject#11]            (css ) warning #1 EditInfo mismatch: expected None, got Some((44, 64, "BlinkMacSystemFont")) | code: a { font-family: -apple-system, Hawaii 5-0, 'BlinkMacSystemFont', Segoe UI, 'Roboto', 'sans-serif'; ...
 EditInfo              font-weight-notation[g0.reject#11]               (css ) warning #1 EditInfo mismatch: expected None, got Some((33, 37, "700")) | code: @font-face { font-weight: normal bold; }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#0]  (css ) warning #1 EditInfo mismatch: expected None, got Some((16, 17, "x ")) | code: a { top: calc(2px+1px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#1]  (css ) warning #1 EditInfo mismatch: expected None, got Some((20, 21, "x ")) | code: a { top: calc(1px*2px+3px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#2]  (css ) warning #1 EditInfo mismatch: expected None, got Some((18, 19, "2 ")) | code: a { top: calc(1px/2-3px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#3]  (css ) warning #1 EditInfo mismatch: expected None, got Some((26, 27, "x ")) | code: a { top: calc(1px + 2px*3px+4px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#4]  (css ) warning #1 EditInfo mismatch: expected None, got Some((26, 27, "x ")) | code: a { top: calc-size(any, 2px+1px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#5]  (css ) warning #1 EditInfo mismatch: expected None, got Some((27, 28, "2 ")) | code: a { transform: rotate(acos(2+1)); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#6]  (css ) warning #1 EditInfo mismatch: expected None, got Some((16, 17, "0 ")) | code: a { scale: rem(10+2, 1.7); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#7]  (css ) warning #1 EditInfo mismatch: expected None, got Some((28, 29, "n ")) | code: a { rotate: rem(10turn, 2turn+1turn); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#39] (css ) warning #1 EditInfo mismatch: expected None, got Some((20, 21, "x ")) | code: a { padding: calc(1px+2px+3px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#40] (css ) warning #1 EditInfo mismatch: expected None, got Some((20, 21, "x ")) | code: a { padding: calc(1px+2px-3px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#41] (css ) warning #1 EditInfo mismatch: expected None, got Some((20, 21, "x ")) | code: a { padding: calc(1px+2px-3px-4px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#45] (css ) warning #1 EditInfo mismatch: expected None, got Some((37, 38, "m ")) | code: a { font-size: clamp(1rem, 2.5vw, 1rem+1rem); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#46] (css ) warning #1 EditInfo mismatch: expected None, got Some((28, 29, "- ")) | code: a { top: clamp(1px +2px, 3px-4px, none); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#47] (css ) warning #1 EditInfo mismatch: expected None, got Some((18, 19, "w ")) | code: a { width: min(25vw+25vw); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#48] (css ) warning #1 EditInfo mismatch: expected None, got Some((35, 36, "x ")) | code: a { padding: calc(1px+ 2px) calc(3px+ 4px); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#49] (css ) warning #1 EditInfo mismatch: expected None, got Some((27, 28, "r ")) | code: a { top: rgb(from red calc(r+1) calc(g-+2) calc(clamp(10px+2px, g+2, none))); }
-EditInfo              function-calc-no-unspaced-operator[g0.reject#50] (css ) warning #1 EditInfo mismatch: expected None, got Some((40, 41, "a ")) | code: a { padding: calc(1\\23 - 2px) calc(1\\23 a- 2px) calc(1\\23 g- 2px); }
 UnexpectedWarning     function-no-unknown[g3.accept#0]                 (css ) config=true -> unexpected "Unknown function \"foo\" (function-no-unknown)" | code: a { top: foo(5px); }
 UnexpectedWarning     function-no-unknown[g3.accept#1]                 (css ) config=true -> unexpected "Unknown function \"qux\" (function-no-unknown)" | code: @bar { baz: qux(5px); }
 ParseErrorOnAccept    function-url-quotes[g0.accept#33]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable + 'foo.css');

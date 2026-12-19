@@ -191,7 +191,7 @@ impl FunctionCalcNoUnspacedOperator {
                     break;
                 }
                 if group.math {
-                    check_operations(&terms[group.first..], ctx);
+                    check_operations(&terms[group.first..], decl.span, ctx);
                 }
                 terms.truncate(group.first);
                 if groups.last().is_some_and(|parent| parent.math) {
@@ -337,7 +337,7 @@ fn push_term(terms: &mut Vec<Term>, token: ValueToken<'_>, mut span: Span) {
 
 /// Walks consecutive operands within each boundary-delimited slice and checks
 /// binary `+` and `-` operator spacing.
-fn check_operations(terms: &[Term], ctx: &mut LintContext<'_>) {
+fn check_operations(terms: &[Term], node: Span, ctx: &mut LintContext<'_>) {
     for part in terms.split(|term| matches!(term.kind, TermKind::Boundary)) {
         let mut terms = part.iter();
         let Some(mut lhs) = terms.next() else {
@@ -367,14 +367,21 @@ fn check_operations(terms: &[Term], ctx: &mut LintContext<'_>) {
                 }
                 _ => break,
             };
-            check_spacing(op, before, after, sign, ctx);
+            check_spacing(op, before, after, sign, node, ctx);
             lhs = rhs;
         }
     }
 }
 
 /// Validates and autofixes whitespace before and after the operator at byte offset `op`.
-fn check_spacing(op: u32, before: u32, after: u32, sign: bool, ctx: &mut LintContext<'_>) {
+fn check_spacing(
+    op: u32,
+    before: u32,
+    after: u32,
+    sign: bool,
+    node: Span,
+    ctx: &mut LintContext<'_>,
+) {
     let mut sides = [(before, op, op, true), (op + 1, after, op + 1, false)];
     if sign {
         sides.swap(0, 1);
@@ -440,7 +447,12 @@ fn check_spacing(op: u32, before: u32, after: u32, sign: bool, ctx: &mut LintCon
         } else {
             expected_after_message(operator)
         };
-        ctx.report_with_fix(NAME, span, message, Fix::single(range, replacement));
+        ctx.report_with_fix(
+            NAME,
+            span,
+            message,
+            Fix::single(range, replacement).with_node(node),
+        );
     }
 }
 
