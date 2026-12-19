@@ -152,7 +152,7 @@ impl MediaFeatureNameNoVendorPrefix {
             let fix = prefix().find(matched).map(|p| {
                 let start = params_span.start + (found.start() + p.start()) as u32;
                 let end = params_span.start + (found.start() + p.end()) as u32;
-                Fix::single(Span { start, end }, String::new())
+                Fix::single(Span { start, end }, String::new()).with_node(at_rule.span)
             });
             ctx.report_with_fix(Self::NAME, span, REJECTED_MESSAGE, fix);
         }
