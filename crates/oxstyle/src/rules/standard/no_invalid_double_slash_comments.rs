@@ -201,7 +201,8 @@ fn double_slash_spans(source: &str, line_comments: &[Span]) -> Vec<Span> {
     spans
 }
 
-/// Checks whether the line immediately preceding `offset` contains a
+/// Checks whether the line immediately preceding `offset` contains an
+/// `/* oxstyle-disable-next-line ... */` or compatible
 /// `/* stylelint-disable-next-line ... */` comment that suppresses this rule
 /// (used as a fallback when `oxc_css_parser` stops lexing comments after the first `//`).
 fn is_suppressed_on_previous_line(source: &str, offset: usize) -> bool {
@@ -213,19 +214,24 @@ fn is_suppressed_on_previous_line(source: &str, offset: usize) -> bool {
     let prev_line_end = line_start - 1;
     let prev_line_start = source[..prev_line_end].rfind('\n').map_or(0, |idx| idx + 1);
     let prev_line = source[prev_line_start..prev_line_end].trim();
-    if let Some(inner) = prev_line
+    let Some(inner) = prev_line
         .strip_prefix("/*")
         .and_then(|s| s.strip_suffix("*/"))
         .map(str::trim)
-        && let Some(rest) = inner.strip_prefix("stylelint-disable-next-line")
-    {
-        let rules = rest.split("--").next().unwrap_or("").trim();
-        return rules.is_empty()
-            || rules
-                .split([',', ' ', '\t'])
-                .any(|r| r.trim() == NoInvalidDoubleSlashComments::NAME);
-    }
-    false
+    else {
+        return false;
+    };
+    let Some(rest) = ["oxstyle-disable-next-line", "stylelint-disable-next-line"]
+        .into_iter()
+        .find_map(|prefix| inner.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    let rules = rest.split("--").next().unwrap_or("").trim();
+    rules.is_empty()
+        || rules
+            .split([',', ' ', '\t'])
+            .any(|r| r.trim() == NoInvalidDoubleSlashComments::NAME)
 }
 
 impl crate::rules::CssRule for NoInvalidDoubleSlashComments {
@@ -276,6 +282,7 @@ mod tests {
             "/* a { color: pink; } */",
             "a { background: url(//foo.com/bar.png) }",
             "/* stylelint-disable-next-line no-invalid-double-slash-comments */\n.a, // Comment 1\n/* stylelint-disable-next-line no-invalid-double-slash-comments */\n.b, // Comment 2\n.c {\n\tcolor: red;\n}",
+            "/* oxstyle-disable-next-line no-invalid-double-slash-comments */\n.a, // Comment 1\n/* oxstyle-disable-next-line no-invalid-double-slash-comments */\n.b, // Comment 2\n.c {\n\tcolor: red;\n}",
         ];
 
         let fail = [

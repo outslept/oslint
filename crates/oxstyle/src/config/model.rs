@@ -584,7 +584,7 @@ pub enum ConfigError {
     },
     /// An inline configuration (not read from a file) that is not a JSON object.
     InlineNotAnObject,
-    MissingStylelintKey {
+    MissingConfigKey {
         path: PathBuf,
     },
     NotFound {
@@ -621,8 +621,12 @@ impl fmt::Display for ConfigError {
             Self::InlineNotAnObject => {
                 write!(f, "The inline configuration must be a JSON object")
             }
-            Self::MissingStylelintKey { path } => {
-                write!(f, "{}: no \"stylelint\" property", path.display())
+            Self::MissingConfigKey { path } => {
+                write!(
+                    f,
+                    "{}: no \"oxstyle\" or \"stylelint\" property",
+                    path.display()
+                )
             }
             Self::NotFound { lookup } => {
                 write!(
@@ -668,7 +672,7 @@ mod tests {
             },
             ConfigError::Unsupported { path: path() },
             ConfigError::NotAnObject { path: path() },
-            ConfigError::MissingStylelintKey { path: path() },
+            ConfigError::MissingConfigKey { path: path() },
         ];
         for error in &errors {
             let text = error.to_string();

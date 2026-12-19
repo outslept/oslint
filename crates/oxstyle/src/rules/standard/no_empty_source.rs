@@ -6,7 +6,7 @@
 //!    no statements or comments (only whitespace, tabs, newlines, or a UTF-8 BOM).
 //! 2. **Configuration-Comment-Only Stylesheets**: Reports stylesheets whose only
 //!    comments are Stylelint configuration comments (such as
-//!    `/* stylelint-disable foo */`) and that contain no other statements or
+//!    `/* oxstyle-disable foo */` or `/* stylelint-disable foo */`) and that contain no other statements or
 //!    regular comments.
 //! 3. **Non-Standard Residual Text (`#8547`)**: Treats stylesheets with non-empty
 //!    trailing non-whitespace text (such as unparsed template interpolations) as

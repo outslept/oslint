@@ -8,7 +8,7 @@
 //! 1. **It has no parsed children** (declarations, rules, at-rules).
 //!
 //! 2. **Its comments do not count as content.**
-//!    - Linter configuration comments (e.g. `/* stylelint-disable */`) never
+//!    - Linter configuration comments (e.g. `/* oxstyle-disable */` or `/* stylelint-disable */`) never
 //!      count (`isConfigurationComment`).
 //!    - Other comments (`/* ... */`, and `// ...` in SCSS/Less) count as
 //!      content, unless `{ "ignore": ["comments"] }` is set.

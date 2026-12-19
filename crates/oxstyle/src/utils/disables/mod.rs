@@ -1,5 +1,5 @@
-//! Turns `stylelint-` and `oxstyle-` configuration comments into per-rule disabled line
-//! ranges.
+//! Turns `oxstyle-` and Stylelint-compatible `stylelint-` configuration comments into
+//! per-rule disabled line ranges.
 //!
 //! A custom `configurationComment` replaces the built-in pair rather than adding to it.
 //! `crate::lint::disable` is the in-crate caller: it adapts oxc comments and records what
@@ -112,14 +112,16 @@ const ALL_COMMANDS: [&str; 4] = [
     ENABLE_COMMAND,
 ];
 
-/// The prefix Stylelint itself uses, as in `/* stylelint-disable */`.
-pub(crate) const DEFAULT_CONFIGURATION_COMMENT: &str = "stylelint";
-/// The prefix this port accepts as well, as in `/* oxstyle-disable */`.
+/// The primary prefix, as in `/* oxstyle-disable */`.
 pub(crate) const OXSTYLE_CONFIGURATION_COMMENT: &str = "oxstyle";
+/// The Stylelint prefix still accepted for compatibility, as in `/* stylelint-disable */`.
+pub(crate) const STYLELINT_CONFIGURATION_COMMENT: &str = "stylelint";
 
-/// The prefixes accepted when the configuration names none, in the order tried.
-pub(crate) const DEFAULT_CONFIGURATION_COMMENTS: &[&str] =
-    &[DEFAULT_CONFIGURATION_COMMENT, OXSTYLE_CONFIGURATION_COMMENT];
+/// The prefixes accepted when the configuration names none, primary first.
+pub(crate) const DEFAULT_CONFIGURATION_COMMENTS: &[&str] = &[
+    OXSTYLE_CONFIGURATION_COMMENT,
+    STYLELINT_CONFIGURATION_COMMENT,
+];
 
 /// JavaScript's `\s`.
 ///
@@ -257,7 +259,7 @@ mod error_tests {
 mod configuration_comment_tests {
     use super::*;
 
-    const P: &str = DEFAULT_CONFIGURATION_COMMENT;
+    const P: &str = STYLELINT_CONFIGURATION_COMMENT;
 
     #[test]
     fn the_four_commands_are_configuration_comments() {
@@ -272,12 +274,16 @@ mod configuration_comment_tests {
     }
 
     #[test]
-    fn the_oxstyle_prefix_is_accepted_too() {
+    fn the_oxstyle_prefix_is_accepted_and_stylelint_remains_a_fallback() {
         for text in [
             "oxstyle-disable",
             "oxstyle-disable-line",
             "oxstyle-disable-next-line",
             "oxstyle-enable",
+            "stylelint-disable",
+            "stylelint-disable-line",
+            "stylelint-disable-next-line",
+            "stylelint-enable",
         ] {
             assert!(
                 is_configuration_comment(text, DEFAULT_CONFIGURATION_COMMENTS),

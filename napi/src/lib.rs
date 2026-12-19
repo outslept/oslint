@@ -125,13 +125,13 @@ pub struct LinterOptions {
     ///
     /// @default process.cwd()
     pub cwd: Option<String>,
-    /// Ignore `stylelint-disable` comments and report the problems they would suppress.
+    /// Ignore `oxstyle-disable` and compatible `stylelint-disable` comments and report the problems they would suppress.
     ///
     /// @default false
     ///
     /// @see [ignoreDisables](https://stylelint.io/user-guide/options/#ignoredisables)
     pub ignore_disables: Option<bool>,
-    /// Path or paths of files containing ignore patterns in `.stylelintignore` format.
+    /// Path or paths of files containing ignore patterns in `.oxstyleignore` format.
     ///
     /// @see [ignorePath](https://stylelint.io/user-guide/options/#ignorepath)
     pub ignore_path: Option<Either<String, Vec<String>>>,

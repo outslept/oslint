@@ -15,7 +15,7 @@ crate::define_oxstyle_rule! {
     /// Require a single space or disallow whitespace after the closing brace of `@if`
     /// statements. This rule might have conflicts with Stylelint's core
     /// [`block-closing-brace-space-after`](https://stylelint.io/user-guide/rules/block-closing-brace-space-after)
-    /// rule if the latter is set up in your `.stylelintrc` config file.
+    /// rule if the latter is set up in your `.oxstylerc` config file.
     ///
     /// ### Why is this bad?
     ///

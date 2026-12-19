@@ -63,7 +63,7 @@ test('keeps the BOM and non-ASCII text when fixing', async () => {
 })
 
 test('uses codeFilename and customSyntax for syntax and rule overrides', async () => {
-  const source = '// stylelint-disable-next-line color-hex-length\n' + code
+  const source = '// oxstyle-disable-next-line color-hex-length\n' + code
   const disabled = await lint({ code: source, codeFilename: 'src/style.scss', config })
   assert.deepEqual(disabled.results[0].warnings, [])
 
@@ -146,7 +146,7 @@ function cliProject(t, files) {
 
 test('lints files on disk with globs, formatters, and maxWarnings', async (t) => {
   const project = cliProject(t, {
-    '.stylelintrc.json': JSON.stringify({
+    '.oxstylerc.json': JSON.stringify({
       rules: { 'color-hex-length': ['short', { severity: 'warning' }] },
     }),
     'a.css': code,
@@ -175,14 +175,14 @@ test('lints files on disk with globs, formatters, and maxWarnings', async (t) =>
 
 test('CLI expands quoted globs, subtracts exclusions, and finds the nearest JSON config', (t) => {
   const project = cliProject(t, {
-    '.stylelintrc.json': JSON.stringify(config),
-    '.stylelintignore': 'vendor/\n',
+    '.oxstylerc.json': JSON.stringify(config),
+    '.oxstyleignore': 'vendor/\n',
     '.hidden/style.css': code,
     'node_modules/dep/style.css': code,
     'docker/style.css': code,
     'vendor/style.css': code,
     'top.css': code,
-    'src/.stylelintrc.json': JSON.stringify({ rules: { 'color-hex-length': 'long' } }),
+    'src/.oxstylerc.json': JSON.stringify({ rules: { 'color-hex-length': 'long' } }),
     'src/style.scss': code,
     'src/style.sass': 'a\n  color: #FFFFFF\n',
   })
@@ -199,7 +199,7 @@ test('CLI expands quoted globs, subtracts exclusions, and finds the nearest JSON
 test('CLI fixes files in place and can save the stderr report', (t) => {
   const project = cliProject(t, {
     'explicit.json': JSON.stringify({ ...config, ignoreFiles: ['ignored.css'] }),
-    '.stylelintrc.json': JSON.stringify({ rules: {} }),
+    '.oxstylerc.json': JSON.stringify({ rules: {} }),
     'style.css': code,
     'ignored.css': code,
   })
@@ -216,7 +216,7 @@ test('CLI fixes files in place and can save the stderr report', (t) => {
 
 test('CLI reads piped CSS and keeps fixed code separate from reports', (t) => {
   const project = cliProject(t, {
-    'src/.stylelintrc.json': JSON.stringify(config),
+    'src/.oxstylerc.json': JSON.stringify(config),
   })
   const args = ['--stdin-filename', 'src/virtual.scss', '--fix', '-f', 'json']
   const result = project.run(args, `// comment\n${code}`)
@@ -239,8 +239,8 @@ test('CLI distinguishes usage, config, and lint failures', (t) => {
     'style.css': code,
     'invalid.json': '{',
     'src/style.css': code,
-    'src/stylelint.config.mjs': 'export default {}',
-    '.stylelintrc.json': JSON.stringify({ ...config, defaultSeverity: 'warning' }),
+    'src/oxstyle.config.mjs': 'export default {}',
+    '.oxstylerc.json': JSON.stringify({ ...config, defaultSeverity: 'warning' }),
   })
   assert.equal(project.run(['absent/**/*.css']).status, 1)
   const empty = project.run(['absent/**/*.css', '--allow-empty-input', '-f', 'json'])

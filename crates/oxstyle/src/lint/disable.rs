@@ -4,8 +4,8 @@
 //! port of Stylelint's `assignDisabledRanges`. This module adapts oxc comments to it,
 //! tracks which directives suppressed something, and builds the meta diagnostics.
 //!
-//! The `stylelint-` and `oxstyle-` spellings are both accepted by default; a custom
-//! `configurationComment` replaces the pair rather than adding to it.
+//! The `oxstyle-` and Stylelint-compatible `stylelint-` spellings are both accepted by
+//! default; a custom `configurationComment` replaces the pair rather than adding to it.
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -43,7 +43,7 @@ pub struct DisableDirectives {
     /// Configuration comment prefixes accepted in this file, in match order.
     ///
     /// One entry when the config sets `configurationComment`, the built-in
-    /// `stylelint` and `oxstyle` pair otherwise.
+    /// `oxstyle` and `stylelint` pair otherwise.
     prefixes: Prefixes,
 }
 
@@ -92,8 +92,8 @@ impl DisableDirectives {
     }
     /// Parses the disable comments of one file.
     ///
-    /// A custom `configurationComment` replaces the built-in `stylelint-` and
-    /// `oxstyle-` prefixes. `ignoreDisables` keeps the directives (so
+    /// A custom `configurationComment` replaces the built-in `oxstyle-` and
+    /// `stylelint-` prefixes. `ignoreDisables` keeps the directives (so
     /// `report*Disables` still work) but turns suppression off.
     ///
     /// Fails when a comment is out of order (`enable` of something never disabled,

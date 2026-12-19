@@ -6,7 +6,8 @@
 //! - [`text`]: string manipulation.
 //! - [`options`]: reading rule configuration from JSON.
 //! - [`mod@reference`]: CSS names and lookup tables.
-//! - [`mod@disables`]: `stylelint-disable` comments and the ranges they cover.
+//! - [`mod@disables`]: `oxstyle-disable` (and compatible `stylelint-disable`) comments and
+//!   the ranges they cover.
 //! - [`mod@rule_options`]: validating and matching rule options.
 //!
 //! The public items of `ast`, `options`, `reference`, `scan`, `syntax` and `text`

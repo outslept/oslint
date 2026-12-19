@@ -87,7 +87,8 @@ impl RuleCustomMessage {
 pub struct CommonOptions {
     pub message: Option<RuleCustomMessage>,
     pub url: Option<Arc<str>>,
-    /// `stylelint-disable` comments for this rule are themselves reported.
+    /// `oxstyle-disable` (and compatible `stylelint-disable`) comments for this rule are
+    /// themselves reported.
     pub report_disables: bool,
     pub disable_fix: bool,
 }

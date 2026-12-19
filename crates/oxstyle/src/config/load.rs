@@ -17,13 +17,36 @@ use crate::{diagnostic::Issue, rules::RuleSettings};
 
 const PACKAGE_JSON: &str = "package.json";
 
-/// Search places in the order cosmiconfig's async defaults use for module `stylelint`.
+/// Search places in priority order. `package.json` is first, then oxstyle's own names
+/// (`.oxstylerc*`, `.config/oxstylerc*`, `oxstyle.config.*`), then the Stylelint-compatible
+/// fallback names (`.stylelintrc*`, `.config/stylelintrc*`, `stylelint.config.*`) so
+/// existing Stylelint projects keep working.
 ///
-/// `package.json` is first. The `.js`/`.ts`/`.cjs`/`.mjs` entries are present even though
-/// oxstyle cannot execute them: otherwise a project with `stylelint.config.mjs` would
+/// The `.js`/`.ts`/`.cjs`/`.mjs` entries are present even though oxstyle cannot execute
+/// them: otherwise a project with `oxstyle.config.mjs` or `stylelint.config.mjs` would
 /// silently fall through to a parent config.
 const SEARCH_PLACES: &[&str] = &[
     PACKAGE_JSON,
+    ".oxstylerc",
+    ".oxstylerc.json",
+    ".oxstylerc.yaml",
+    ".oxstylerc.yml",
+    ".oxstylerc.js",
+    ".oxstylerc.ts",
+    ".oxstylerc.cjs",
+    ".oxstylerc.mjs",
+    ".config/oxstylerc",
+    ".config/oxstylerc.json",
+    ".config/oxstylerc.yaml",
+    ".config/oxstylerc.yml",
+    ".config/oxstylerc.js",
+    ".config/oxstylerc.ts",
+    ".config/oxstylerc.cjs",
+    ".config/oxstylerc.mjs",
+    "oxstyle.config.js",
+    "oxstyle.config.ts",
+    "oxstyle.config.cjs",
+    "oxstyle.config.mjs",
     ".stylelintrc",
     ".stylelintrc.json",
     ".stylelintrc.yaml",
@@ -136,7 +159,8 @@ pub(super) fn parent_of(path: &Path) -> PathBuf {
 }
 
 /// cosmiconfig treats any `package.<ext>` (and a file literally named `package`) as a
-/// package file whose config lives under the `stylelint` property.
+/// package file whose config lives under the `oxstyle` property, with `stylelint` as the
+/// compatible fallback key.
 fn is_package_file(path: &Path) -> bool {
     path.file_stem().is_some_and(|stem| stem == "package")
 }
@@ -244,11 +268,11 @@ fn resolve_package_target(package_dir: &Path, subpath: Option<&str>) -> Option<P
             return Some(absolute(&candidate));
         }
     }
-    if manifest
-        .as_ref()
-        .and_then(|manifest| manifest.get("stylelint"))
-        .is_some_and(|value| !value.is_null())
-    {
+    if manifest.as_ref().is_some_and(|manifest| {
+        ["oxstyle", "stylelint"]
+            .into_iter()
+            .any(|key| manifest.get(key).is_some_and(|value| !value.is_null()))
+    }) {
         return Some(absolute(&package_dir.join(PACKAGE_JSON)));
     }
     None
@@ -355,14 +379,22 @@ fn parse_config(path: &Path, format: Format, text: &str) -> Result<Value, Config
     parsed.map_err(|message| parse_error(path, message))
 }
 
-/// Applies cosmiconfig's loader post-processing: package files yield the `stylelint`
-/// property; `null` (or a missing package property) means "no config".
+/// Applies cosmiconfig's loader post-processing: package files yield the `oxstyle`
+/// property, falling back to the Stylelint-compatible `stylelint` property; `null` (or a
+/// missing package property) means "no config".
 fn extract_config(path: &Path, value: Value) -> Option<Value> {
     if is_package_file(path) {
         let Value::Object(mut table) = value else {
             return None;
         };
-        table.remove("stylelint").filter(|value| !value.is_null())
+        for key in ["oxstyle", "stylelint"] {
+            if let Some(value) = table.remove(key)
+                && !value.is_null()
+            {
+                return Some(value);
+            }
+        }
+        None
     } else if value.is_null() {
         None
     } else {
@@ -492,7 +524,7 @@ fn resolve_imports(
 
 /// Reads and parses one config file, applying package extraction and `$import`.
 /// `Ok(None)` means an empty file, `null`, or a package file without a non-null
-/// `stylelint` value.
+/// `oxstyle` or `stylelint` value.
 pub(super) fn load_value(
     path: &Path,
     stack: &mut Vec<PathBuf>,
@@ -540,8 +572,9 @@ impl Config {
     /// Reads and validates the config file at `path`.
     ///
     /// `.json` files use strict JSON; `.yaml`, `.yml` and extensionless files
-    /// (including `.stylelintrc`) use YAML, which also accepts JSON syntax. For a
-    /// `package.<ext>` file the config is the value under its `stylelint` key.
+    /// (including `.oxstylerc`) use YAML, which also accepts JSON syntax. For a
+    /// `package.<ext>` file the config is the value under its `oxstyle` key, falling
+    /// back to its `stylelint` key.
     ///
     /// cosmiconfig's `$import` is resolved first: its value is a path or a list of
     /// paths relative to the containing file. Imports are resolved recursively,
@@ -557,8 +590,8 @@ impl Config {
     /// reading), [`ConfigError::Io`] if the file or an imported file cannot be read,
     /// [`ConfigError::Parse`] for invalid JSON/YAML or malformed `$import`,
     /// [`ConfigError::NotAnObject`] if the top level (or an imported config) is not an
-    /// object, and [`ConfigError::MissingStylelintKey`] for a package file without a
-    /// non-null `stylelint` value.
+    /// object, and [`ConfigError::MissingConfigKey`] for a package file without a
+    /// non-null `oxstyle` or `stylelint` value.
     pub fn from_file(path: &Path) -> Result<(Config, Vec<Issue>), ConfigError> {
         Self::from_file_with_basedir(path, None)
     }
@@ -589,7 +622,7 @@ impl Config {
         let mut stack = vec![path.clone()];
         let Some(value) = load_value(&path, &mut stack)? else {
             return Err(if is_package_file(&path) {
-                ConfigError::MissingStylelintKey { path }
+                ConfigError::MissingConfigKey { path }
             } else {
                 ConfigError::NotAnObject { path }
             });
@@ -623,11 +656,11 @@ impl Config {
         }
     }
 
-    /// Finds the nearest config file, walking up from `start`, following cosmiconfig's
-    /// default search places (async variant, so `.mjs` is included). Within a directory
-    /// `package.json` is checked first, then `.stylelintrc*`, `.config/stylelintrc*`,
-    /// and `stylelint.config.*`; after the home directory the per-user global config
-    /// directory is checked too.
+    /// Finds the nearest config file, walking up from `start`. Within a directory
+    /// `package.json` is checked first, then `.oxstylerc*`, `.config/oxstylerc*` and
+    /// `oxstyle.config.*`, followed by the Stylelint-compatible `.stylelintrc*`,
+    /// `.config/stylelintrc*` and `stylelint.config.*`; after the home directory the
+    /// per-user global config directories are checked too.
     ///
     /// Empty and `null` config files are skipped. Unsupported but non-empty JS/TS files
     /// are returned too, so `from_file` can report "use JSON" instead of silently
@@ -652,11 +685,15 @@ impl Config {
                 break;
             }
         }
-        let global = global_config_dir()?;
-        GLOBAL_SEARCH_PLACES.iter().find_map(|name| {
-            let candidate = global.join(name);
-            stops_search(&candidate).then_some(candidate)
-        })
+        for global in global_config_dirs() {
+            for name in GLOBAL_SEARCH_PLACES {
+                let candidate = global.join(name);
+                if stops_search(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
     }
 
     /// Builds a config from an already-parsed JSON object (inline configuration).
@@ -720,24 +757,36 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `env-paths('stylelint', { suffix: '' }).config`, the directory cosmiconfig calls
-/// the global config directory.
-fn global_config_dir() -> Option<PathBuf> {
+/// Per-user global config directories (`env-paths(name, { suffix: '' }).config`), with
+/// oxstyle's directory checked before Stylelint's compatible directory.
+fn global_config_dirs() -> Vec<PathBuf> {
     let home = home_dir();
-    if cfg!(target_os = "windows") {
-        let app_data = env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
+    let mut dirs = Vec::new();
+    for name in ["oxstyle", "stylelint"] {
+        let dir = if cfg!(target_os = "windows") {
+            env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    home.as_ref()
+                        .map(|home| home.join("AppData").join("Roaming"))
+                })
+                .map(|base| base.join(name).join("Config"))
+        } else if cfg!(target_os = "macos") {
             home.as_ref()
-                .map(|home| home.join("AppData").join("Roaming"))
-        });
-        return app_data.map(|base| base.join("stylelint").join("Config"));
+                .map(|home| home.join("Library").join("Preferences").join(name))
+        } else {
+            env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| home.as_ref().map(|home| home.join(".config")))
+                .map(|base| base.join(name))
+        };
+        if let Some(dir) = dir
+            && !dirs.contains(&dir)
+        {
+            dirs.push(dir);
+        }
     }
-    if cfg!(target_os = "macos") {
-        return home.map(|home| home.join("Library").join("Preferences").join("stylelint"));
-    }
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home.map(|home| home.join(".config")));
-    base.map(|base| base.join("stylelint"))
+    dirs
 }
 
 #[cfg(test)]
@@ -972,36 +1021,71 @@ mod tests {
     }
 
     #[test]
-    fn package_json_uses_the_stylelint_key() {
+    fn package_json_uses_the_oxstyle_key_before_the_stylelint_key() {
         let dir = TempDir::new("package");
-        let path = dir.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
+        let path = dir.write(
+            PACKAGE_JSON,
+            r#"{ "name": "x", "oxstyle": { "rules": { "block-no-empty": true } }, "stylelint": { "rules": { "length-zero-no-unit": true } } }"#,
+        );
+        let (config, _) = Config::from_file(&path).expect("loads");
+        assert!(config.rules.contains_key("block-no-empty"));
+        assert!(!config.rules.contains_key("length-zero-no-unit"));
+        assert_eq!(config.base_dir(), dir.0);
+
+        let fallback = TempDir::new("package-fallback");
+        let path = fallback.write(PACKAGE_JSON, PACKAGE_WITH_CONFIG);
         let (config, _) = Config::from_file(&path).expect("loads");
         assert!(config.rules.contains_key("length-zero-no-unit"));
-        assert_eq!(config.base_dir(), dir.0);
+        assert_eq!(config.base_dir(), fallback.0);
+
+        let null_fallback = TempDir::new("package-null-fallback");
+        let path = null_fallback.write(
+            PACKAGE_JSON,
+            r#"{ "oxstyle": null, "stylelint": { "rules": { "length-zero-no-unit": true } } }"#,
+        );
+        let (config, _) = Config::from_file(&path).expect("fallback loads");
+        assert!(config.rules.contains_key("length-zero-no-unit"));
 
         let plain = TempDir::new("package-plain");
         let path = plain.write(PACKAGE_JSON, r#"{ "name": "x" }"#);
         assert!(matches!(
             load_error(&path),
-            ConfigError::MissingStylelintKey { .. }
+            ConfigError::MissingConfigKey { .. }
         ));
 
         let null = TempDir::new("package-null");
-        let path = null.write(PACKAGE_JSON, r#"{ "stylelint": null }"#);
+        let path = null.write(PACKAGE_JSON, r#"{ "oxstyle": null }"#);
         assert!(matches!(
             load_error(&path),
-            ConfigError::MissingStylelintKey { .. }
+            ConfigError::MissingConfigKey { .. }
+        ));
+
+        let legacy_null = TempDir::new("package-legacy-null");
+        let path = legacy_null.write(PACKAGE_JSON, r#"{ "stylelint": null }"#);
+        assert!(matches!(
+            load_error(&path),
+            ConfigError::MissingConfigKey { .. }
         ));
 
         let wrong_type = TempDir::new("package-wrong-type");
-        let path = wrong_type.write(PACKAGE_JSON, r#"{ "stylelint": "config.json" }"#);
+        let path = wrong_type.write(PACKAGE_JSON, r#"{ "oxstyle": "config.json" }"#);
         assert!(matches!(load_error(&path), ConfigError::NotAnObject { .. }));
     }
 
     #[test]
-    fn package_yaml_also_extracts_the_stylelint_key() {
+    fn package_yaml_also_extracts_the_oxstyle_and_stylelint_keys() {
         let dir = TempDir::new("package-yaml");
         let path = dir.write(
+            "package.yaml",
+            "name: x\noxstyle:\n  rules:\n    block-no-empty: true\nstylelint:\n  rules:\n    length-zero-no-unit: true\n",
+        );
+        let (config, issues) = Config::from_file(&path).expect("loads");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("block-no-empty"));
+        assert!(!config.rules.contains_key("length-zero-no-unit"));
+
+        let fallback = TempDir::new("package-yaml-fallback");
+        let path = fallback.write(
             "package.yaml",
             "name: x\nstylelint:\n  rules:\n    length-zero-no-unit: true\n",
         );
@@ -1236,6 +1320,24 @@ mod tests {
         dir.write(".stylelintrc.json", RULES);
         let first = dir.write(".stylelintrc", RULES);
         assert_eq!(find_in(once(dir.0.as_path())), Some(first));
+
+        dir.write(".oxstylerc.json", RULES);
+        let native = dir.write(".oxstylerc", RULES);
+        assert_eq!(find_in(once(dir.0.as_path())), Some(native));
+    }
+
+    #[test]
+    fn oxstyle_config_names_win_over_stylelint_fallback_names() {
+        let dir = TempDir::new("priority-oxstyle");
+        dir.write(".stylelintrc.json", RULES);
+        dir.write("stylelint.config.js", "module.exports = {};");
+        let expected = dir.write(".oxstylerc.json", RULES);
+        assert_eq!(find_in(once(dir.0.as_path())), Some(expected));
+
+        let config_dir = TempDir::new("priority-oxstyle-config-dir");
+        config_dir.write(".config/stylelintrc.json", RULES);
+        let expected = config_dir.write(".config/oxstylerc.json", RULES);
+        assert_eq!(find_in(once(config_dir.0.as_path())), Some(expected));
     }
 
     #[test]
@@ -1259,6 +1361,7 @@ mod tests {
     fn stylelint_config_json_is_not_a_search_place() {
         let dir = TempDir::new("no-stylelint-config-json");
         dir.write("stylelint.config.json", RULES);
+        dir.write("oxstyle.config.json", RULES);
         assert_eq!(find_in(once(dir.0.as_path())), None);
     }
 
@@ -1348,23 +1451,26 @@ mod tests {
     fn js_config_files_differ_from_stylelint_they_are_unsupported() {
         // D1: Stylelint loads JS/TS configs; oxstyle reads only JSON and YAML.
         for extension in JS_TS_EXTENSIONS {
-            let dir = TempDir::new(&format!("js-config-{extension}"));
-            let path = dir.write(
-                &format!("stylelint.config.{extension}"),
-                "export default {};",
-            );
-            assert!(matches!(
-                Config::from_file(&path),
-                Err(ConfigError::Unsupported { .. })
-            ));
+            for prefix in ["oxstyle", "stylelint"] {
+                let dir = TempDir::new(&format!("js-config-{prefix}-{extension}"));
+                let path = dir.write(
+                    &format!("{prefix}.config.{extension}"),
+                    "export default {};",
+                );
+                assert!(matches!(
+                    Config::from_file(&path),
+                    Err(ConfigError::Unsupported { .. })
+                ));
+            }
         }
     }
 
     #[test]
     fn unsupported_config_found_on_the_way_fails_on_load() {
         let dir = TempDir::new("find-js");
-        dir.write("stylelint.config.js", "module.exports = {}");
+        dir.write("oxstyle.config.js", "module.exports = {}");
         let found = Config::find(&dir.0).expect("found");
+        assert_eq!(found, dir.0.join("oxstyle.config.js"));
         assert!(matches!(
             load_error(&found),
             ConfigError::Unsupported { .. }

@@ -184,23 +184,28 @@ impl LintFlags {
     }
 }
 
-/// Run-wide ignores: `.stylelintignore` (or the given files), extra patterns and `node_modules`.
+/// Run-wide ignores: `.oxstyleignore` (or `.stylelintignore` as fallback, or the given files),
+/// extra patterns and `node_modules`.
 pub struct Ignores {
     matcher: Gitignore,
     default_ignores: bool,
 }
 
 impl Ignores {
-    /// An empty `files` list means `.stylelintignore` in `cwd`.
+    /// An empty `files` list means `.oxstyleignore` in `cwd`, falling back to `.stylelintignore`.
     pub fn new(
         cwd: &Path,
         files: &[PathBuf],
         patterns: &[String],
         default_ignores: bool,
     ) -> Result<Self, ProjectError> {
-        let default = [PathBuf::from(".stylelintignore")];
-        let files = if files.is_empty() {
-            &default[..]
+        let default = if cwd.join(".oxstyleignore").try_exists().unwrap_or(false) {
+            PathBuf::from(".oxstyleignore")
+        } else {
+            PathBuf::from(".stylelintignore")
+        };
+        let files: &[PathBuf] = if files.is_empty() {
+            std::slice::from_ref(&default)
         } else {
             files
         };
@@ -230,7 +235,8 @@ impl Ignores {
         .collect())
     }
 
-    /// Run-wide ignores only (`.stylelintignore`, patterns and default `node_modules`).
+    /// Run-wide ignores only (`.oxstyleignore`/`.stylelintignore`, patterns and default
+    /// `node_modules`).
     pub fn ignores_path_only(&self, path: &Path) -> bool {
         (self.default_ignores && default_ignored(path)) || ignored_by(&self.matcher, path)
     }
@@ -1265,5 +1271,23 @@ mod tests {
 
         let ignores = Ignores::new(&cwd, &[], &patterns, false).unwrap();
         assert!(!ignores.ignores_input(&cwd.join("node_modules/a.css"), &config));
+    }
+
+    #[test]
+    fn oxstyle_ignore_file_is_preferred_and_stylelint_is_a_fallback() {
+        let config = LoadedConfig::standard(LintPatch::default());
+
+        let dir = TempDir::new("ignore-oxstyle");
+        dir.write(".oxstyleignore", b"ours/**\n");
+        dir.write(".stylelintignore", b"legacy/**\n");
+        let ignores = Ignores::new(&dir.0, &[], &[], true).unwrap();
+        assert!(ignores.ignores_input(&dir.0.join("ours/a.css"), &config));
+        assert!(!ignores.ignores_input(&dir.0.join("legacy/a.css"), &config));
+
+        let fallback = TempDir::new("ignore-stylelint-fallback");
+        fallback.write(".stylelintignore", b"vendor/**\n");
+        let ignores = Ignores::new(&fallback.0, &[], &[], true).unwrap();
+        assert!(ignores.ignores_input(&fallback.0.join("vendor/a.css"), &config));
+        assert!(!ignores.ignores_input(&fallback.0.join("src/a.css"), &config));
     }
 }

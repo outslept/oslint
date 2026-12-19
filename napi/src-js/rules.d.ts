@@ -31,7 +31,7 @@ export interface RuleSecondaryOptions {
   message?: string | Record<string, string>
   /** Documentation URL attached to warnings reported by this rule. */
   url?: string
-  /** Report `stylelint-disable` comments that suppress this rule. */
+  /** Report `oxstyle-disable` comments that suppress this rule (`stylelint-disable` is also supported). */
   reportDisables?: boolean
   /** Disable autofix for this rule while still reporting its problems. */
   disableFix?: boolean

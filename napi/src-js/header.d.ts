@@ -161,7 +161,7 @@ export interface StylelintConfig {
   defaultSeverity?: Severity;
 
   /**
-   * Ignore `stylelint-disable` comments and report the problems they would suppress.
+   * Ignore `oxstyle-disable` and compatible `stylelint-disable` comments and report the problems they would suppress.
    *
    * @default false
    *
@@ -198,7 +198,7 @@ export interface StylelintConfig {
   reportUnscopedDisables?: DisableSettings;
 
   /**
-   * A string that sets what configuration comments such as `stylelint-disable` start with.
+   * A string that sets what configuration comments such as `oxstyle-disable` start with.
    *
    * Useful when using multiple linter instances with different configurations.
    *

@@ -1,4 +1,5 @@
-//! Turns the configuration comments of a file (`/* stylelint-disable a */` and
+//! Turns the configuration comments of a file (`/* oxstyle-disable a */` or compatible
+//! `/* stylelint-disable a */` and
 //! its `oxstyle` twin) into per-rule line ranges. The state machine is ported
 //! literally, including its quirks, because the ranges decide which warnings are
 //! dropped.

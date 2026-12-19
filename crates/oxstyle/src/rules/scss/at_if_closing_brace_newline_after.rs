@@ -17,7 +17,7 @@ crate::define_oxstyle_rule! {
     /// Require or disallow a newline after the closing brace of `@if` statements. This rule
     /// might have conflicts with Stylelint's core rule
     /// [`block-closing-brace-newline-after`](https://stylelint.io/user-guide/rules/block-closing-brace-newline-after)
-    /// if it doesn't have `"ignoreAtRules": ["if"]` in a `.stylelintrc` config file. That's
+    /// if it doesn't have `"ignoreAtRules": ["if"]` in a `.oxstylerc` config file. That's
     /// because an `@if { ... }` statement can be successfully parsed as an at-rule with a
     /// block. You might also want to set `"ignoreAtRules": ["else"]` for another stylelint's
     /// core rule -

@@ -207,7 +207,7 @@ struct Cli {
     #[arg(
         short = 'i',
         long,
-        help = "Read ignore patterns from this file instead of .stylelintignore"
+        help = "Read ignore patterns from this file instead of .oxstyleignore or .stylelintignore"
     )]
     ignore_path: Vec<PathBuf>,
 
@@ -220,7 +220,7 @@ struct Cli {
     #[arg(long, help = "Fail when the number of warnings exceeds this limit")]
     max_warnings: Option<usize>,
 
-    #[arg(long, help = "Ignore stylelint-disable comments")]
+    #[arg(long, help = "Ignore oxstyle-disable and stylelint-disable comments")]
     ignore_disables: bool,
 
     #[arg(long, help = "Report disable comments that suppress nothing")]
@@ -245,7 +245,7 @@ struct Cli {
     #[arg(
         long,
         conflicts_with = "paths",
-        help = "Start the Stylelint-compatible language server over stdio"
+        help = "Start the oxstyle language server over stdio"
     )]
     lsp: bool,
 

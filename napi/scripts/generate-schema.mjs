@@ -289,7 +289,7 @@ const UNIVERSAL_SECONDARY_PROPERTIES = {
   ),
   reportDisables: documented(
     { type: "boolean" },
-    docs("Report `stylelint-disable` comments that suppress this rule."),
+    docs("Report `oxstyle-disable` comments that suppress this rule (`stylelint-disable` is also supported)."),
   ),
   disableFix: documented(
     { type: "boolean" },
@@ -655,7 +655,7 @@ function buildRootConfigSchema(rulesDefinition) {
     Rules: rulesDefinition,
   };
 
-  const description = "Stylelint-compatible oxstyle configuration for `.stylelintrc.json`, `.stylelintrc.yaml` and `.stylelintrc` files. Point `$schema` at `./node_modules/oxstyle/configuration_schema.json` for editor completion and validation.";
+  const description = "Stylelint-compatible oxstyle configuration for `.oxstylerc.json`, `.oxstylerc.yaml` and `.oxstylerc` files (with `.stylelintrc*` fallback). Point `$schema` at `./node_modules/oxstyle/configuration_schema.json` for editor completion and validation.";
 
   return {
     $schema: "http://json-schema.org/draft-07/schema#",
