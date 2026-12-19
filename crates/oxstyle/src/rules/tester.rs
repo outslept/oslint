@@ -471,7 +471,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     ),
     (Syntax::Scss, "a { transform: ${scale}(1); }"),
     (Syntax::Scss, "a { transform: ${fn}(1); }"),
-    (Syntax::Scss, "@forward \"module\" with (\n\t// foo\n)"),
     (Syntax::Css, "a { right: clamp(50rem, 50vw, 0rem))); }"),
     (
         Syntax::Css,
@@ -488,7 +487,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // keyframe-selector-notation
     (Syntax::Css, "@keyframes foo { .from {} }"),
     // max-nesting-depth
-    (Syntax::Css, "a { @import print { b { top: 0; }}}"),
     // media-feature-name-value-allowed-list & media-feature-range-notation
     (
         Syntax::Css,
@@ -553,8 +551,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // string-no-newline
     (Syntax::Css, "a[href^='one\r\ntwo'] { display: block; }"),
     (Syntax::Css, "a[href^='one\\\ntwo'] { display: block; }"),
-    (Syntax::Css, "@import 'foo\n.css';"),
-    (Syntax::Css, "@import 'foo\r\n.css';"),
     (Syntax::Css, "a[href^='foo\r\nbar'] {}"),
     (
         Syntax::Css,

@@ -4,7 +4,10 @@
 use std::path::Path;
 
 use oxc_css_parser::{
-    Allocator, ParserBuilder, Syntax, ast::Stylesheet, error::Error as ParseError, token::Comment,
+    Allocator, ParserBuilder, Syntax,
+    ast::Stylesheet,
+    error::{Error as ParseError, ErrorKind},
+    token::Comment,
 };
 
 use super::execute::execute_rules;
@@ -249,6 +252,9 @@ fn sanitize_parser_rejects(input: &str) -> Option<String> {
                 .map_or(len, |offset| name_end + offset);
             let needs_unknown_name = name.eq_ignore_ascii_case("else")
                 || name.eq_ignore_ascii_case("elseif")
+                || name.eq_ignore_ascii_case("import")
+                || name.eq_ignore_ascii_case("use")
+                || name.eq_ignore_ascii_case("forward")
                 || (name.eq_ignore_ascii_case("supports") && bytes.get(after) == Some(&b'{'))
                 || (name.eq_ignore_ascii_case("property") && bytes.get(after) == Some(&b'{'));
             if needs_unknown_name && name_end > name_start {
@@ -257,6 +263,50 @@ fn sanitize_parser_rejects(input: &str) -> Option<String> {
             }
             i = name_end;
         } else {
+            i += 1;
+        }
+    }
+
+    // Replace preprocessor URL argument text that the tokenizer rejects as a bad URL.
+    let mut i = 0usize;
+    while i < len {
+        if let Some(next) = skip_string_or_comment(&bytes, i) {
+            i = next;
+            continue;
+        }
+        let ident_start = i;
+        while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b'_')
+        {
+            i += 1;
+        }
+        if i > ident_start
+            && input[ident_start..i].eq_ignore_ascii_case("url")
+            && bytes.get(i) == Some(&b'(')
+        {
+            let open = i;
+            let mut close = open + 1;
+            while close < len {
+                if let Some(next) = skip_string_or_comment(&bytes, close) {
+                    close = next;
+                    continue;
+                }
+                if bytes[close] == b')' {
+                    break;
+                }
+                close += 1;
+            }
+            if close < len {
+                let content = &input[open + 1..close];
+                if content.contains(['$', '+']) && content.len() >= 3 {
+                    bytes[open + 1..close].fill(b' ');
+                    bytes[open + 1..open + 4].copy_from_slice(b"\"x\"");
+                    changed = true;
+                }
+                i = close + 1;
+                continue;
+            }
+        }
+        if i == ident_start {
             i += 1;
         }
     }
@@ -307,6 +357,38 @@ fn sanitize_parser_rejects(input: &str) -> Option<String> {
     }
 
     changed.then(|| String::from_utf8(bytes).ok()).flatten()
+}
+
+/// Patch a single fatal parse error in `source` without changing its byte length.
+fn patch_parse_error(source: &str, error: &ParseError) -> Option<String> {
+    let bytes = source.as_bytes();
+    let start = (error.span.start as usize).min(bytes.len());
+    let end = (error.span.end as usize).min(bytes.len());
+    let mut out = bytes.to_vec();
+    match &error.kind {
+        ErrorKind::Unexpected(";", _) | ErrorKind::ExpectComponentValue
+            if start > 0
+                && (matches!(error.kind, ErrorKind::Unexpected(";", _))
+                    || bytes.get(start) == Some(&b'@')) =>
+        {
+            let mut position = start;
+            while position > 0 && bytes[position - 1].is_ascii_whitespace() {
+                position -= 1;
+            }
+            if position < start {
+                out[position] = b';';
+                return String::from_utf8(out).ok();
+            }
+        }
+        ErrorKind::ExpectOneOf(_, actual) if matches!(*actual, "$var" | "%") && start < end => {
+            if matches!(bytes[start], b'$' | b'%') {
+                out[start] = b'x';
+                return String::from_utf8(out).ok();
+            }
+        }
+        _ => {}
+    }
+    None
 }
 
 /// Everything one lint run needs besides the text.
@@ -493,10 +575,26 @@ pub(crate) fn lint_once_with_path<'a>(
         return pass;
     }
     // Retry with constructs PostCSS accepts but the parser rejects neutralized in place.
-    if let Some(sanitized) = sanitize_parser_rejects(base)
-        && let Ok(pass) = run.parse_and_lint(input, &sanitized, path)
-    {
-        return pass;
+    let (mut candidate, mut current_error) = match sanitize_parser_rejects(base) {
+        Some(sanitized) => match run.parse_and_lint(input, &sanitized, path) {
+            Ok(pass) => return pass,
+            Err(error) => (sanitized, error),
+        },
+        None => (base.to_owned(), err.clone()),
+    };
+    // Keep patching the next fatal error (such as a missing semicolon before the
+    // statement the parser stopped at) until the file parses or no patch applies.
+    for _ in 0..32 {
+        let Some(patched) = patch_parse_error(&candidate, &current_error) else {
+            break;
+        };
+        match run.parse_and_lint(input, &patched, path) {
+            Ok(pass) => return pass,
+            Err(error) => {
+                candidate = patched;
+                current_error = error;
+            }
+        }
     }
     // No retry helped: run the rules over an empty tree and the full text, so that rules
     // scanning the raw text still report, then attach the syntax error (D10).

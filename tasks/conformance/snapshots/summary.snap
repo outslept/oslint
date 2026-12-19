@@ -5,29 +5,29 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 176/233 (75.54%)
-strict_pass_rate:     11898/12098 (98.35%)
-lenient_pass_rate:    11928/12098 (98.59%)
-accounting_balance:   extracted=12253 = strict(11898) + perr(30) + failed(170) + panic(0) + skip_syntax(150) + skip_flag(5)
+rules_100_pct_strict: 186/233 (79.83%)
+strict_pass_rate:     11968/12098 (98.93%)
+lenient_pass_rate:    11995/12098 (99.15%)
+accounting_balance:   extracted=12253 = strict(11968) + perr(27) + failed(103) + panic(0) + skip_syntax(150) + skip_flag(5)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8742     30      85      0       4   98.70%
-scss               2940     2940     2858      0      82      0       0   97.21%
+css                8861     8857     8760     27      70      0       4   98.90%
+scss               2940     2940     2910      0      30      0       0   98.98%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      294      0       3      0       1   98.99%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    11898     30     170      0     155   98.35%
+total             12253    12098    11968     27     103      0     155   98.93%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
-UnsupportedConfig               1     0.59%
-ParseErrorOnAccept            108    63.53%
-ParseErrorOnReject             55    32.35%
-WarningCount                    6     3.53%
+UnsupportedConfig               1     0.97%
+ParseErrorOnAccept             60    58.25%
+ParseErrorOnReject             36    34.95%
+WarningCount                    6     5.83%
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -90,7 +90,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] function-name-case                                 96     96     0      0     0     0   100.0%
 [PASS ] function-no-unknown                                33     33     0      0     0     0   100.0%
 [PASS ] function-url-no-scheme-relative                    33     33     0      0     0     4   100.0%
-[FAIL ] function-url-quotes                               134    147     0     13     0     4    91.2%
+[PASS ] function-url-quotes                               147    147     0      0     0     4   100.0%
 [PASS ] function-url-scheme-allowed-list                   62     62     0      0     0     0   100.0%
 [PASS ] function-url-scheme-disallowed-list                50     50     0      0     0     0   100.0%
 [PASS ] hue-degree-notation                                52     52     0      0     0     0   100.0%
@@ -107,7 +107,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] less__declaration-property-value-no-unknown        33     33     0      0     0     0   100.0%
 [PASS ] less__no-duplicate-variables                        4      4     0      0     0     0   100.0%
 [PASS ] lightness-notation                                 58     58     0      0     0     0   100.0%
-[PERR ] max-nesting-depth                                  66     67     1      0     0     0    98.5%
+[PASS ] max-nesting-depth                                  67     67     0      0     0     0   100.0%
 [PASS ] media-feature-name-allowed-list                    43     43     0      0     0     0   100.0%
 [PASS ] media-feature-name-disallowed-list                 40     40     0      0     0     0   100.0%
 [PASS ] media-feature-name-no-unknown                      83     83     0      0     0     0   100.0%
@@ -158,8 +158,8 @@ status  rule                                           strict   eval  perr faile
 [PASS ] scss__at-if-closing-brace-newline-after            24     24     0      0     0     0   100.0%
 [PASS ] scss__at-if-closing-brace-space-after              22     22     0      0     0     0   100.0%
 [PASS ] scss__at-if-no-null                                14     14     0      0     0     0   100.0%
-[FAIL ] scss__at-import-partial-extension-allowed-list     32     34     0      2     0     0    94.1%
-[FAIL ] scss__at-import-partial-extension-disallowed-list     28     30     0      2     0     0    93.3%
+[PASS ] scss__at-import-partial-extension-allowed-list     34     34     0      0     0     0   100.0%
+[PASS ] scss__at-import-partial-extension-disallowed-list     30     30     0      0     0     0   100.0%
 [PASS ] scss__at-mixin-argumentless-call-parentheses       76     76     0      0     0     0   100.0%
 [PASS ] scss__at-mixin-named-arguments                     85     85     0      0     0     0   100.0%
 [PASS ] scss__at-mixin-no-risky-nesting-selector           15     15     0      0     0     0   100.0%
@@ -184,7 +184,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] scss__dollar-variable-empty-line-after             63     63     0      0     0     0   100.0%
 [PASS ] scss__dollar-variable-empty-line-before            70     70     0      0     0     0   100.0%
 [PASS ] scss__dollar-variable-first-in-block               63     63     0      0     0     0   100.0%
-[FAIL ] scss__dollar-variable-no-missing-interpolation     57     61     0      4     0     0    93.4%
+[PASS ] scss__dollar-variable-no-missing-interpolation     61     61     0      0     0     0   100.0%
 [PASS ] scss__dollar-variable-no-namespaced-assignment      3      3     0      0     0     0   100.0%
 [PASS ] scss__dollar-variable-pattern                      28     28     0      0     0     0   100.0%
 [PASS ] scss__double-slash-comment-empty-line-before       66     66     0      0     0     0   100.0%
@@ -193,20 +193,20 @@ status  rule                                           strict   eval  perr faile
 [FAIL ] scss__function-calculation-no-interpolation         1      9     0      8     0     0    11.1%
 [PASS ] scss__function-color-channel                       22     22     0      0     0     0   100.0%
 [PASS ] scss__function-color-relative                      15     15     0      0     0     0   100.0%
-[FAIL ] scss__function-disallowed-list                     14     19     0      5     0     0    73.7%
-[FAIL ] scss__function-no-unknown                          36     37     0      1     0     0    97.3%
+[PASS ] scss__function-disallowed-list                     19     19     0      0     0     0   100.0%
+[PASS ] scss__function-no-unknown                          37     37     0      0     0     0   100.0%
 [PASS ] scss__function-quote-no-quoted-strings-inside       6      6     0      0     0     0   100.0%
 [PASS ] scss__function-unquote-no-unquoted-strings-inside      6      6     0      0     0     0   100.0%
-[FAIL ] scss__load-no-partial-leading-underscore           52     56     0      4     0     0    92.9%
-[FAIL ] scss__load-partial-extension                      139    149     0     10     0     0    93.3%
+[PASS ] scss__load-no-partial-leading-underscore           56     56     0      0     0     0   100.0%
+[PASS ] scss__load-partial-extension                      149    149     0      0     0     0   100.0%
 [PASS ] scss__map-keys-quotes                              19     19     0      0     0     0   100.0%
 [FAIL ] scss__media-feature-value-dollar-variable          33     35     0      2     0     0    94.3%
 [PASS ] scss__no-dollar-variables                           9      9     0      0     0     0   100.0%
 [FAIL ] scss__no-duplicate-dollar-variables               107    109     0      2     0     0    98.2%
 [PASS ] scss__no-duplicate-load-rules                      58     58     0      0     0     0   100.0%
 [PASS ] scss__no-duplicate-mixins                           9      9     0      0     0     0   100.0%
-[FAIL ] scss__no-global-function-names                     39     58     0     19     0     0    67.2%
-[FAIL ] scss__no-unused-private-members                    18     24     0      6     0     0    75.0%
+[PASS ] scss__no-global-function-names                     58     58     0      0     0     0   100.0%
+[FAIL ] scss__no-unused-private-members                    22     24     0      2     0     0    91.7%
 [FAIL ] scss__operator-no-newline-after                     8     10     0      2     0     0    80.0%
 [FAIL ] scss__operator-no-newline-before                    9     11     0      2     0     0    81.8%
 [FAIL ] scss__operator-no-unspaced                        346    348     0      2     0     0    99.4%
@@ -253,7 +253,7 @@ status  rule                                           strict   eval  perr faile
 [FAIL ] selector-type-case                                 77     78     0      1     0     0    98.7%
 [PASS ] selector-type-no-unknown                           93     93     0      0     0     2   100.0%
 [PASS ] shorthand-property-no-redundant-values            104    104     0      0     0     0   100.0%
-[FAIL ] string-no-newline                                  11     21     5      5     0     3    52.4%
+[FAIL ] string-no-newline                                  16     21     3      2     0     3    76.2%
 [PASS ] syntax-string-no-invalid                           19     19     0      0     0     0   100.0%
 [PASS ] time-min-milliseconds                             104    104     0      0     0     0   100.0%
 [PASS ] unit-allowed-list                                  72     72     0      0     0     0   100.0%
