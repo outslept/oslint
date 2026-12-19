@@ -455,14 +455,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
         "<style>\n.highlight {\n\tpadding: 2px;\n}\n<%- SEVERITY_COLORS.each do |severity, color| %>\n.severity.<%= severity %> {\n\tcolor: <%= color %>;\n}\n.highlight.<%= severity %> {\n\tbackground-color: <%= color.fade_out(0.4) %>;\n}\n</style>",
     ),
     // selector-pseudo-class-no-unknown
-    (
-        Syntax::Css,
-        "/* stylelint-disable-next-line selector-pseudo-class-no-unknown */\n@page :unknown, /* stylelint-disable-next-line selector-pseudo-class-no-unknown */\n@page :unknown,\n/* stylelint-disable-next-line selector-pseudo-class-no-unknown */\n@page :unknown\n{}",
-    ),
-    (
-        Syntax::Css,
-        "/* a comment */\n@page :unknown, /* a comment */\n@page :unknown,\n/* a comment */\n@page :unknown\n{}",
-    ),
 ];
 
 fn resolve_syntax(custom_syntax: Option<&str>) -> Option<Syntax> {

@@ -342,6 +342,7 @@ fn sanitize_parser_rejects(input: &str, syntax: Syntax) -> Option<String> {
                 "mixin",
                 "media",
                 "container",
+                "page",
                 "font-feature-values",
                 "custom-media",
             ]

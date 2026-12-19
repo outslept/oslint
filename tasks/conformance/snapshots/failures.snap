@@ -3,7 +3,6 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 2 (failed: 2, panic: 0)
+# total_failures: 1 (failed: 1, panic: 0)
 
-WarningCount          selector-pseudo-class-no-unknown[g0.reject#19]   (css ) config=[true]: expected 3 warning(s), got 0 | code: /* a comment */\n@page :unknown, /* a comment */\n@page :unknown,\n/* a comment */\n@page :unknown\n{}
 UnsupportedConfig     string-no-newline[g1.accept#0]                   (scss) unsupported config=[]: rules.string-no-newline: the rule has no primary option; use null to turn the rule off | code: /// it's within a comment\na {}

@@ -685,4 +685,25 @@ mod tests {
         )
         .test();
     }
+
+    #[test]
+    fn multiline_page_at_rules_report_each_pseudo() {
+        let comment_case = "/* a comment */\n@page :unknown, /* a comment */\n@page :unknown,\n/* a comment */\n@page :unknown\n{}";
+        let disabled_case = "/* stylelint-disable-next-line selector-pseudo-class-no-unknown */\n@page :unknown, /* stylelint-disable-next-line selector-pseudo-class-no-unknown */\n@page :unknown,\n/* stylelint-disable-next-line selector-pseudo-class-no-unknown */\n@page :unknown\n{}";
+        Tester::new(
+            RULE_NAME,
+            json!(true),
+            [disabled_case],
+            [reject_warnings(
+                comment_case,
+                None,
+                vec![
+                    (rejected(":unknown"), (2, 7, 2, 15)),
+                    (rejected(":unknown"), (3, 7, 3, 15)),
+                    (rejected(":unknown"), (5, 7, 5, 15)),
+                ],
+            )],
+        )
+        .test();
+    }
 }
