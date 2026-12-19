@@ -16,7 +16,7 @@ use crate::{
     rules::CssRule,
     utils::{
         LEVEL_ONE_AND_TWO_PSEUDO_ELEMENTS, ident_name, in_set_ignore_case, is_standard_syntax_rule,
-        secondary_has_flag,
+        is_standard_syntax_selector, secondary_has_flag,
     },
 };
 
@@ -68,9 +68,7 @@ crate::define_oxstyle_rule! {
     ///
     /// ### Known differences from stylelint
     ///
-    /// 1. Selectors that the parser cannot turn into a selector list (for example
-    ///    `a.class:is(,)` and `a.class:has(,)`) are not checked. stylelint reports them.
-    /// 2. The text fallback that used to run when a stylesheet produced no AST was removed.
+    /// The text fallback that used to run when a stylesheet produced no AST was removed.
     "selector-no-qualifying-type", restriction,
     short_description = "Disallow qualifying a selector by type.";
     #[derive(Debug, Clone)]
@@ -451,6 +449,115 @@ impl SelectorNoQualifyingType {
         branches
     }
 
+    fn report_raw_unknown_rule(&self, raw: &str, base: u32, ctx: &mut LintContext<'_>) {
+        if self.ignores_everything()
+            || !is_standard_syntax_selector(raw)
+            || !raw.contains([',', '.', '#', '['])
+        {
+            return;
+        }
+        let trimmed = raw.trim();
+        let leading = raw.len() - raw.trim_start().len();
+        let bytes = trimmed.as_bytes();
+        let len = bytes.len();
+        if len == 0 || !bytes[0].is_ascii_alphabetic() {
+            return;
+        }
+        let mut tag_end = 1usize;
+        while tag_end < len
+            && (bytes[tag_end].is_ascii_alphanumeric() || matches!(bytes[tag_end], b'-' | b'_'))
+        {
+            tag_end += 1;
+        }
+        let tag = &trimmed[..tag_end];
+        let mut compound_end = tag_end;
+        let mut qualified = false;
+        let mut saw_empty_comma = false;
+        let mut i = tag_end;
+        while i < len {
+            match bytes[i] {
+                b'.' | b'#' => {
+                    if bytes[i] == b'.' {
+                        qualified |= !self.ignore_class;
+                    } else {
+                        qualified |= !self.ignore_id;
+                    }
+                    i += 1;
+                    while i < len
+                        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_'))
+                    {
+                        i += 1;
+                    }
+                    compound_end = i;
+                }
+                b'[' => {
+                    qualified |= !self.ignore_attribute;
+                    let mut j = i + 1;
+                    while j < len && bytes[j] != b']' {
+                        j += 1;
+                    }
+                    i = (j + 1).min(len);
+                    compound_end = i;
+                }
+                b':' => {
+                    let mut j = i + 1;
+                    if bytes.get(j) == Some(&b':') {
+                        j += 1;
+                    }
+                    let name_start = j;
+                    while j < len
+                        && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_'))
+                    {
+                        j += 1;
+                    }
+                    let name = &trimmed[name_start..j];
+                    if bytes.get(j) != Some(&b'(') {
+                        i = j;
+                        continue;
+                    }
+                    let mut depth = 1usize;
+                    let mut k = j + 1;
+                    while k < len && depth > 0 {
+                        match bytes[k] {
+                            b'(' => depth += 1,
+                            b')' => depth -= 1,
+                            _ => {}
+                        }
+                        if depth > 0 {
+                            k += 1;
+                        }
+                    }
+                    if depth != 0 {
+                        break;
+                    }
+                    let arg = &trimmed[j + 1..k];
+                    if arg.contains(',') && arg.split(',').all(|part| part.trim().is_empty()) {
+                        saw_empty_comma = true;
+                        if in_set_ignore_case(&["is", "matches", "not", "where", "host"], name) {
+                            compound_end = k + 1;
+                        }
+                        break;
+                    }
+                    i = k + 1;
+                }
+                b if b.is_ascii_whitespace() || matches!(b, b'>' | b'+' | b'~' | b',') => {
+                    break;
+                }
+                _ => i += 1,
+            }
+        }
+        if !qualified || !saw_empty_comma {
+            return;
+        }
+        let compound = trimmed[..compound_end.min(len)].trim_end();
+        let tag_start = base + leading as u32;
+        let span = Span {
+            start: tag_start,
+            end: tag_start + tag_end as u32,
+        };
+        ctx.report(Self::NAME, span, rejected_message(compound, tag));
+    }
+
     fn report_selector(
         &self,
         selector: &ComplexSelector<'_>,
@@ -500,6 +607,14 @@ impl CssRule for SelectorNoQualifyingType {
 
     fn run<'a>(&self, node: &AstNode<'a>, ctx: &mut LintContext<'a>) {
         if self.ignores_everything() || node.flags().in_keyframes() {
+            return;
+        }
+        if let AstKind::UnknownQualifiedRule(rule) = node.kind() {
+            self.report_raw_unknown_rule(
+                ctx.slice(rule.prelude.span),
+                rule.prelude.span.start,
+                ctx,
+            );
             return;
         }
         let AstKind::SelectorList(list) = node.kind() else {
@@ -555,7 +670,10 @@ impl CssRule for SelectorNoQualifyingType {
     }
 }
 
-crate::impl_rule_runner!(SelectorNoQualifyingType, run = [SelectorList]);
+crate::impl_rule_runner!(
+    SelectorNoQualifyingType,
+    run = [SelectorList, UnknownQualifiedRule]
+);
 
 fn strip_selector_span(source: &str, span: Span) -> Span {
     let raw = &source[span.start as usize..span.end as usize];
@@ -901,10 +1019,8 @@ mod tests {
                 ],
             ),
             warning("a/* comment */.class {}", "a.class", "a", (1, 1, 1, 2)),
-            // Disabled: the parser cannot turn these preludes into a selector list, so
-            // the rule never sees them. stylelint reports them.
-            // warning("a.class:is(,) {}", "a.class:is(,)", "a", (1, 1, 1, 2)),
-            // warning("a.class:has(,) {}", "a.class", "a", (1, 1, 1, 2)),
+            warning("a.class:is(,) {}", "a.class:is(,)", "a", (1, 1, 1, 2)),
+            warning("a.class:has(,) {}", "a.class", "a", (1, 1, 1, 2)),
             reject_warnings(
                 "a:is(:is(.b, .c), :is(.d, .e)) {}",
                 None,
