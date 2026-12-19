@@ -3,11 +3,9 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 23 (failed: 23, panic: 0)
+# total_failures: 21 (failed: 21, panic: 0)
 
 WarningCount          scss/percent-placeholder-pattern[g2.reject#1]    (scss) config=["/^foo$/"]: expected 1 warning(s), got 0 | code: % foo { top: 1em; }
-WarningCount          selector-no-deprecated[g0.reject#16]             (css ) config=[true]: expected 1 warning(s), got 0 | code: :is(), :matches() {}
-WarningCount          selector-no-deprecated[g0.reject#17]             (css ) config=[true]: expected 2 warning(s), got 0 | code: :-webkit-any() {}\n:-moz-any() {}
 WarningCount          selector-no-invalid[g0.reject#0]                 (css ) config=true: expected 1 warning(s), got 0 | code: a ) b {}
 WarningCount          selector-no-invalid[g0.reject#1]                 (css ) config=true: expected 1 warning(s), got 0 | code: , a {}
 WarningCount          selector-no-invalid[g0.reject#2]                 (css ) config=true: expected 1 warning(s), got 0 | code: :nth-child(2n+) {}

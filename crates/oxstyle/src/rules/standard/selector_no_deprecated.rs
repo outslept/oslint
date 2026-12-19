@@ -6,8 +6,8 @@ use crate::{
     rules::CssRule,
     utils::{
         DEPRECATED_HTML_TYPE_SELECTORS, DEPRECATED_PSEUDO_CLASSES, DEPRECATED_PSEUDO_ELEMENTS,
-        DEPRECATED_SVG_TYPE_SELECTORS, OptionMatcher, in_set_ignore_case, options_matches,
-        parse_option_matchers,
+        DEPRECATED_SVG_TYPE_SELECTORS, OptionMatcher, in_set_ignore_case,
+        is_standard_syntax_selector, options_matches, parse_option_matchers, selector_pseudos,
     },
 };
 use oxc_css_parser::{
@@ -109,7 +109,20 @@ impl SelectorNoDeprecated {
         let InterpolableIdent::Literal(ident) = name else {
             return;
         };
-        let text: &str = ident.name;
+        let span = Span {
+            start: pseudo_span.start,
+            end: ident.span.end,
+        };
+        self.check_pseudo_name(ident.name, span, is_element, ctx);
+    }
+
+    fn check_pseudo_name(
+        &self,
+        text: &str,
+        span: Span,
+        is_element: bool,
+        ctx: &mut LintContext<'_>,
+    ) {
         let lower = text.to_ascii_lowercase();
         let (deprecated, remap, colons) = if is_element {
             (
@@ -128,10 +141,6 @@ impl SelectorNoDeprecated {
             return;
         }
         // The reported range is the colon(s) and the name; arguments are excluded.
-        let span = Span {
-            start: pseudo_span.start,
-            end: ident.span.end,
-        };
         let value = ctx.slice(span).to_owned();
         match remap {
             Some(remap) => {
@@ -140,6 +149,26 @@ impl SelectorNoDeprecated {
                 ctx.report_with_fix(Self::NAME, span, message, Some(Fix::single(span, mapped)));
             }
             None => ctx.report(Self::NAME, span, rejected_message(&value)),
+        }
+    }
+
+    fn check_raw_pseudos(
+        &self,
+        raw: &str,
+        base: u32,
+        ast_pseudo_starts: &[u32],
+        ctx: &mut LintContext<'_>,
+    ) {
+        for (value_start, _value_end, name_start, name_end, is_element) in selector_pseudos(raw) {
+            let start = base + value_start as u32;
+            if ast_pseudo_starts.contains(&start) {
+                continue;
+            }
+            let span = Span {
+                start,
+                end: base + name_end as u32,
+            };
+            self.check_pseudo_name(&raw[name_start..name_end], span, is_element, ctx);
         }
     }
 
@@ -264,6 +293,16 @@ impl CssRule for SelectorNoDeprecated {
     }
 
     fn run<'a>(&self, node: &AstNode<'a>, ctx: &mut LintContext<'a>) {
+        if let AstKind::UnknownQualifiedRule(rule) = node.kind() {
+            if node.flags().in_keyframes() {
+                return;
+            }
+            let raw = ctx.slice(rule.prelude.span);
+            if is_standard_syntax_selector(raw) {
+                self.check_raw_pseudos(raw, rule.prelude.span.start, &[], ctx);
+            }
+            return;
+        }
         let AstKind::SelectorList(list) = node.kind() else {
             return;
         };
@@ -274,9 +313,11 @@ impl CssRule for SelectorNoDeprecated {
             return;
         }
         let mut fragment_tags: Vec<(Span, String)> = Vec::new();
+        let mut ast_pseudo_starts: Vec<u32> = Vec::new();
         for descendant in ctx.nodes().descendants(node.id()) {
             match descendant.kind() {
                 AstKind::PseudoClassSelector(pseudo) => {
+                    ast_pseudo_starts.push(pseudo.span.start);
                     self.check_pseudo(pseudo.span, &pseudo.name, false, ctx);
                     if let Some(arg) = &pseudo.arg
                         && let PseudoClassSelectorArgKind::TokenSeq(tokens) = &arg.kind
@@ -286,6 +327,7 @@ impl CssRule for SelectorNoDeprecated {
                     }
                 }
                 AstKind::PseudoElementSelector(pseudo) => {
+                    ast_pseudo_starts.push(pseudo.span.start);
                     self.check_pseudo(pseudo.span, &pseudo.name, true, ctx);
                     if let Some(arg) = &pseudo.arg
                         && let PseudoElementSelectorArgKind::TokenSeq(tokens) = &arg.kind
@@ -297,6 +339,15 @@ impl CssRule for SelectorNoDeprecated {
                 _ => {}
             }
         }
+        // The parser can drop selectors after an empty pseudo-class argument or
+        // reject the whole selector; scan the original selector text for deprecated
+        // pseudos the AST did not expose.
+        self.check_raw_pseudos(
+            ctx.slice(list.span),
+            list.span.start,
+            &ast_pseudo_starts,
+            ctx,
+        );
         let mut tags: Vec<(Span, String)> = Vec::new();
         for descendant in ctx.nodes().descendants(node.id()) {
             if let AstKind::TagNameSelector(tag) = descendant.kind()
@@ -313,7 +364,10 @@ impl CssRule for SelectorNoDeprecated {
     }
 }
 
-crate::impl_rule_runner!(SelectorNoDeprecated, run = [SelectorList]);
+crate::impl_rule_runner!(
+    SelectorNoDeprecated,
+    run = [SelectorList, UnknownQualifiedRule]
+);
 
 #[cfg(test)]
 mod tests {
@@ -420,19 +474,36 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_pseudo_class_argument_hides_the_selector_differs_from_stylelint() {
-        // Stylelint reports `:matches` in the first two inputs (`:is()`, `:matches()` and
-        // `:-webkit-any()` parse there) and both `-any` pseudo-classes in the third.
-        // The parser rejects an empty pseudo-class argument. A prelude that follows such an
-        // argument and is followed by another `:` is not parsed as selectors, so no selector
-        // rule sees it (`selector-class-pattern` ignores `.Foo` in `a:is(), .Foo {}`). The
-        // third input is a `CssSyntaxError` (`KNOWN_PARSE_FAILURES`).
-        let pass = [
-            ":is(), :matches() {}",
-            "a:matches() {}",
-            ":-webkit-any() {}\n:-moz-any() {}",
+    fn empty_pseudo_class_arguments_do_not_hide_deprecated_pseudos() {
+        // The parser drops selectors after an empty pseudo-class argument or rejects
+        // the selector; the raw selector scan still reports deprecated pseudos.
+        let fail = [
+            reject(
+                ":is(), :matches() {}",
+                ":is(), :is() {}",
+                expected(":matches", ":is"),
+                (1, 8, 1, 16),
+            )
+            .with_edit_info(0, (8, 14, "i")),
+            reject(
+                "a:matches() {}",
+                "a:is() {}",
+                expected(":matches", ":is"),
+                (1, 2, 1, 10),
+            )
+            .with_edit_info(0, (2, 8, "i")),
+            reject_warnings(
+                ":-webkit-any() {}\n:-moz-any() {}",
+                ":is() {}\n:is() {}",
+                vec![
+                    (expected(":-webkit-any", ":is"), (1, 1, 1, 13)),
+                    (expected(":-moz-any", ":is"), (2, 1, 2, 10)),
+                ],
+            )
+            .with_edit_info(0, (1, 12, "is"))
+            .with_edit_info(1, (19, 27, "is")),
         ];
-        Tester::new(RULE_NAME, json!(true), pass, [])
+        Tester::new(RULE_NAME, json!(true), [], fail)
             .with_fix(true)
             .test();
     }
