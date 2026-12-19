@@ -446,8 +446,8 @@ mod tests {
 
     #[test]
     fn stylelint_layer_string_and_scope_without_parentheses() {
-        // The parser rejects both sources; the engine runs the rule on the raw text anyway
-        // (D10), so the warnings match Stylelint's.
+        // PostCSS accepts both non-standard preludes; the parser retry handles them
+        // and the rule reports the same warnings as Stylelint.
         let fail = vec![
             reject(
                 "@layer \"foo\";",

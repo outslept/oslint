@@ -393,9 +393,7 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Css, "a { @nest .foo; }"),
     // expect token `{`, but found `,`
     // expect token `;`, but found `<string>`
-    (Syntax::Css, "@layer \"foo\";"),
     // expect token `{`, but found `.`
-    (Syntax::Css, "@scope .foo {}"),
     // expect token `<ident>`, but found `<hash>`
     // expect token `{`, but found `;`
     // expect token `{`, but found `<eof>`
