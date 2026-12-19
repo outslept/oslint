@@ -3,8 +3,8 @@
 //
 // Run after `changeset version`: changesets updates napi/package.json and
 // napi/CHANGELOG.md; this script propagates the version to the Cargo workspace,
-// napi/package-lock.json, the VS Code extension and the Zed extension, and
-// regenerates both extension CHANGELOG.md files from napi/CHANGELOG.md.
+// napi/package-lock.json, the VS Code and Zed extensions, and regenerates
+// all editor extension CHANGELOG.md files from napi/CHANGELOG.md.
 //
 // Pass --check to verify the files are already in sync without writing them.
 

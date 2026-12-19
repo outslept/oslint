@@ -91,7 +91,7 @@ You can also use Neovim's built-in LSP configuration directly:
 ```lua
 vim.lsp.config('oxstyle', {
   cmd = { 'oxstyle', '--lsp' },
-  filetypes = { 'css', 'scss', 'less', 'sass' },
+  filetypes = { 'css', 'scss', 'less', 'sass', 'postcss', 'sugarss' },
 })
 vim.lsp.enable('oxstyle')
 ```
