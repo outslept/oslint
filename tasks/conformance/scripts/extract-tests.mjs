@@ -450,20 +450,20 @@ function normWarning(warning) {
   };
 }
 
-function normCaseBase(testCase) {
+function normCaseBase(testCase, groupSkip = false) {
   return {
     code: testCase.code,
     codeFilename: filename(testCase.codeFilename),
     description: testCase.description ?? null,
-    skip: Boolean(testCase.skip),
+    skip: Boolean(groupSkip || testCase.skip),
   };
 }
 
-function normReject(testCase) {
+function normReject(testCase, groupSkip = false) {
   const warnings = Array.isArray(testCase.warnings) ? testCase.warnings : [testCase];
 
   return {
-    ...normCaseBase(testCase),
+    ...normCaseBase(testCase, groupSkip),
     fixed: testCase.fixed ?? null,
     unfixable: Boolean(testCase.unfixable),
     warnings: warnings.map(normWarning),
@@ -483,8 +483,10 @@ function normGroup(schema, fallbackRuleName) {
           : null,
     fix: Boolean(schema.fix),
     computeEditInfo: Boolean(schema.computeEditInfo),
-    accept: (schema.accept ?? []).map(normCaseBase),
-    reject: (schema.reject ?? []).map(normReject),
+    accept: (schema.accept ?? []).map((testCase) =>
+      normCaseBase(testCase, Boolean(schema.skip)),
+    ),
+    reject: (schema.reject ?? []).map((testCase) => normReject(testCase, Boolean(schema.skip))),
   };
 }
 

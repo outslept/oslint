@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 60 (failed: 60, panic: 0)
+# total_failures: 46 (failed: 46, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    color-no-invalid-hex[g2.accept#0]                (scss) parse error: expect token `:`, but found `#` (CssSyntaxError) | code: a { border-#$side: 0; }
@@ -11,22 +11,8 @@ ParseErrorOnAccept    color-no-invalid-hex[g2.accept#1]                (scss) pa
 ParseErrorOnReject    declaration-empty-line-before[g2.reject#3]       (less) parse error: expect token `(`, but found `{` (CssSyntaxError) | code: a{\n $var: 15px;\n @{var}: 15px;}
 ParseErrorOnAccept    keyframe-selector-notation[g0.accept#7]          (css ) parse error: keyframe block is expected (CssSyntaxError) | code: @keyframes foo { .from {} }
 ParseErrorOnAccept    no-invalid-double-slash-comments[g0.accept#3]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: /* stylelint-disable-next-line no-invalid-double-slash-comments */\n.a, // Comment 1\n/* stylelint-dis...
-ParseErrorOnAccept    scss/double-slash-comment-inline[g1.accept#0]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\na {} // Inline comment, outside a ruleset.\n</style>\n// Just t...
-ParseErrorOnReject    scss/double-slash-comment-inline[g1.reject#0]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\na {\n  // Non-inline comment (before a decl)\n  width: 10px;\n}\n...
-ParseErrorOnAccept    scss/double-slash-comment-inline[g4.accept#0]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\n// comment\n</style>\n// Just text\n
-ParseErrorOnReject    scss/double-slash-comment-inline[g4.reject#0]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\na {} // comment\n</style>\n// Just text\n
-ParseErrorOnAccept    scss/double-slash-comment-whitespace-inside[g1.accept#0] (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n//Just text\n<style type="text/scss">\n// Comment with one space\n</style>\n//Just text\n
-ParseErrorOnReject    scss/double-slash-comment-whitespace-inside[g1.reject#0] (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n//Just text\n<style type="text/scss">\n//Comment with no whitespace\n</style>\n//Just text\n
-ParseErrorOnAccept    scss/double-slash-comment-whitespace-inside[g3.accept#0] (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\n//Comment with one space\n</style>\n// Just text\n
-ParseErrorOnReject    scss/double-slash-comment-whitespace-inside[g3.reject#0] (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\n// Comment with no whitespace\n</style>\n// Just text\n
 ParseErrorOnAccept    scss/no-unused-private-members[g0.accept#8]      (scss) parse error: unexpected whitespace or comments (CssSyntaxError) | code: \n      $_app-bar-height: 65px;\n      $-header_height: 70px;\n      $_explorer-margin: 64px;\n      $_t...
 ParseErrorOnReject    scss/no-unused-private-members[g0.reject#9]      (scss) parse error: expect one of `<ident>` or `#{`, but found `<at-keyword>` (CssSyntaxError) | code: \n      $_a: '&:hover';\n      $_b: '&:not(:disabled):active';\n\n      .@mixin states-selector() {\n    ...
-ParseErrorOnAccept    scss/operator-no-newline-after[g1.accept#0]      (css ) parse error: simple selector is expected (CssSyntaxError) | code: \na {\n  width: 10px +\n    1;\n}\n<style type="text/scss">\na {\n  width: 10px\n    + 1;\n}\n</style>\n
-ParseErrorOnReject    scss/operator-no-newline-after[g1.reject#0]      (css ) parse error: simple selector is expected (CssSyntaxError) | code: \na {\n  width: 10px +\n    1;\n}\n<style type="text/scss">\n a {\n  width: 10px +\n    1;\n}\n</style>\n
-ParseErrorOnAccept    scss/operator-no-newline-before[g1.accept#0]     (css ) parse error: simple selector is expected (CssSyntaxError) | code: \na {\n  width: 10px\n    + 1;\n}\n<style type="text/scss">\na {\n  width: 10px +\n    1;\n}\n</style>\n
-ParseErrorOnReject    scss/operator-no-newline-before[g1.reject#0]     (css ) parse error: simple selector is expected (CssSyntaxError) | code: \na {\n  width: 10px\n    + 1;\n}\n<style type="text/scss">\n a {\n  width: 10px\n    + 1;\n}\n</style>\n
-ParseErrorOnAccept    scss/operator-no-unspaced[g38.accept#0]          (css ) parse error: a top-level `{}` block is disallowed in a declaration value (CssSyntaxError) | code: \na {\n  width: #{$var} + 1;\n}\n<style type="text/scss">\na {\n  width: #{$var} + 1;\n}\n</style>\n
-ParseErrorOnReject    scss/operator-no-unspaced[g38.reject#0]          (css ) parse error: simple selector is expected (CssSyntaxError) | code: \na {\n  width: 1 +$var;\n}\n<style type="text/scss">\na {\n  width: 1 +$var;\n}\n</style>\n
 ParseErrorOnReject    scss/percent-placeholder-pattern[g2.reject#1]    (scss) parse error: unexpected whitespace or comments (CssSyntaxError) | code: % foo { top: 1em; }
 ParseErrorOnAccept    scss/percent-placeholder-pattern[g5.accept#1]    (less) parse error: expect token `(`, but found `{` (CssSyntaxError) | code: a { &:extend(%class); }
 ParseErrorOnAccept    scss/selector-class-pattern[g4.accept#3]         (css ) parse error: simple selector is expected (CssSyntaxError) | code: .A { &B {}, .C {}, &D {} }

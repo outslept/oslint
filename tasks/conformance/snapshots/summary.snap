@@ -5,29 +5,29 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 208/233 (89.27%)
-strict_pass_rate:     12027/12098 (99.41%)
-lenient_pass_rate:    12038/12098 (99.50%)
-accounting_balance:   extracted=12253 = strict(12027) + perr(11) + failed(60) + panic(0) + skip_syntax(150) + skip_flag(5)
+rules_100_pct_strict: 213/233 (91.42%)
+strict_pass_rate:     12027/12084 (99.53%)
+lenient_pass_rate:    12038/12084 (99.62%)
+accounting_balance:   extracted=12253 = strict(12027) + perr(11) + failed(46) + panic(0) + skip_syntax(150) + skip_flag(19)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8800     11      46      0       4   99.36%
+css                8861     8843     8800     11      32      0      18   99.51%
 scss               2940     2940     2928      0      12      0       0   99.59%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      295      0       2      0       1   99.33%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    12027     11      60      0     155   99.41%
+total             12253    12084    12027     11      46      0     169   99.53%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
-UnsupportedConfig               1     1.67%
-ParseErrorOnAccept             27    45.00%
-ParseErrorOnReject             26    43.33%
-WarningCount                    6    10.00%
+UnsupportedConfig               1     2.17%
+ParseErrorOnAccept             20    43.48%
+ParseErrorOnReject             19    41.30%
+WarningCount                    6    13.04%
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -188,8 +188,8 @@ status  rule                                           strict   eval  perr faile
 [PASS ] scss__dollar-variable-no-namespaced-assignment      3      3     0      0     0     0   100.0%
 [PASS ] scss__dollar-variable-pattern                      28     28     0      0     0     0   100.0%
 [PASS ] scss__double-slash-comment-empty-line-before       66     66     0      0     0     0   100.0%
-[FAIL ] scss__double-slash-comment-inline                  16     20     0      4     0     0    80.0%
-[FAIL ] scss__double-slash-comment-whitespace-inside       21     25     0      4     0     0    84.0%
+[PASS ] scss__double-slash-comment-inline                  16     16     0      0     0     4   100.0%
+[PASS ] scss__double-slash-comment-whitespace-inside       21     21     0      0     0     4   100.0%
 [PASS ] scss__function-calculation-no-interpolation         9      9     0      0     0     0   100.0%
 [PASS ] scss__function-color-channel                       22     22     0      0     0     0   100.0%
 [PASS ] scss__function-color-relative                      15     15     0      0     0     0   100.0%
@@ -207,9 +207,9 @@ status  rule                                           strict   eval  perr faile
 [PASS ] scss__no-duplicate-mixins                           9      9     0      0     0     0   100.0%
 [PASS ] scss__no-global-function-names                     58     58     0      0     0     0   100.0%
 [FAIL ] scss__no-unused-private-members                    22     24     0      2     0     0    91.7%
-[FAIL ] scss__operator-no-newline-after                     8     10     0      2     0     0    80.0%
-[FAIL ] scss__operator-no-newline-before                    9     11     0      2     0     0    81.8%
-[FAIL ] scss__operator-no-unspaced                        346    348     0      2     0     0    99.4%
+[PASS ] scss__operator-no-newline-after                     8      8     0      0     0     2   100.0%
+[PASS ] scss__operator-no-newline-before                    9      9     0      0     0     2   100.0%
+[PASS ] scss__operator-no-unspaced                        346    346     0      0     0     2   100.0%
 [PASS ] scss__partial-no-import                            20     20     0      0     0     0   100.0%
 [FAIL ] scss__percent-placeholder-pattern                  31     33     0      2     0     0    93.9%
 [PASS ] scss__property-no-unknown                          54     54     0      0     0     0   100.0%
