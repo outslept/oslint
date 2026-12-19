@@ -94,6 +94,322 @@ pub fn expected_message(mode: &str) -> String {
 /// without a fix, `Some(Some((span, text)))` a report with a replacement for `span`.
 type Verdict = Option<Option<(Span, String)>>;
 
+#[derive(Clone, Copy)]
+struct RawNotCall {
+    start: usize,
+    open_paren: usize,
+    close_paren: usize,
+    depth: usize,
+}
+
+/// Finds every `:not(...)` pseudo-class in raw selector text, including nested
+/// ones, recording its byte range and parenthesis nesting depth.
+fn raw_not_calls(source: &str) -> Vec<RawNotCall> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    while i < len {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(b, b'"' | b'\'') {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'(' {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if b == b')' {
+            depth = depth.saturating_sub(1);
+            i += 1;
+            continue;
+        }
+        if b == b':' {
+            let name_start = i + 1;
+            if bytes
+                .get(name_start..name_start + 3)
+                .is_some_and(|word| word.eq_ignore_ascii_case(b"not"))
+                && bytes.get(name_start + 3) == Some(&b'(')
+            {
+                let open_paren = name_start + 3;
+                let mut j = open_paren + 1;
+                let mut d = 1usize;
+                let mut inner_quote: Option<u8> = None;
+                while j < len && d > 0 {
+                    let c = bytes[j];
+                    if let Some(q) = inner_quote {
+                        if c == b'\\' {
+                            j += 2;
+                            continue;
+                        }
+                        if c == q {
+                            inner_quote = None;
+                        }
+                        j += 1;
+                        continue;
+                    }
+                    if matches!(c, b'"' | b'\'') {
+                        inner_quote = Some(c);
+                        j += 1;
+                        continue;
+                    }
+                    match c {
+                        b'(' => d += 1,
+                        b')' => d -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if d == 0 {
+                    let close_paren = j - 1;
+                    out.push(RawNotCall {
+                        start: i,
+                        open_paren,
+                        close_paren,
+                        depth,
+                    });
+                    // Continue inside the arguments so nested calls are found too.
+                    i = open_paren + 1;
+                    depth += 1;
+                    continue;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn split_top_level_commas(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                out.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push(&text[start..]);
+    out
+}
+
+fn has_empty_not_slot(source: &str) -> bool {
+    raw_not_calls(source).into_iter().any(|call| {
+        let content = &source[call.open_paren + 1..call.close_paren];
+        split_top_level_commas(content)
+            .into_iter()
+            .any(|part| part.trim().is_empty())
+    })
+}
+
+fn is_ident_text(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn raw_simple_selector(text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    if bytes
+        .iter()
+        .any(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'+' | b'~' | b','))
+    {
+        return false;
+    }
+    if let Some(rest) = text.strip_prefix('[') {
+        return rest.ends_with(']') && !rest[..rest.len() - 1].contains(']');
+    }
+    if let Some(rest) = text.strip_prefix('.') {
+        return is_ident_text(rest);
+    }
+    if let Some(rest) = text.strip_prefix('#') {
+        return is_ident_text(rest);
+    }
+    if let Some(rest) = text.strip_prefix(':') {
+        if rest.starts_with(':') {
+            return false;
+        }
+        let name_end = rest
+            .bytes()
+            .position(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+            .unwrap_or(rest.len());
+        let name = &rest[..name_end];
+        if name.eq_ignore_ascii_case("not") {
+            return false;
+        }
+        let tail = &rest[name_end..];
+        return !name.is_empty()
+            && (tail.is_empty() || (tail.starts_with('(') && tail.ends_with(')')));
+    }
+    is_ident_text(text) || text == "*"
+}
+
+fn check_raw_selector(mode: SelectorNotMode, source: &str, base: u32, ctx: &mut LintContext<'_>) {
+    let calls = raw_not_calls(source);
+    if calls.is_empty() {
+        return;
+    }
+    let message = expected_message(mode.as_str());
+    let mut fix_available = true;
+    let mut found: Vec<(Span, Option<Fix>)> = Vec::new();
+    match mode {
+        SelectorNotMode::Simple => {
+            for call in &calls {
+                let content = &source[call.open_paren + 1..call.close_paren];
+                let parts = split_top_level_commas(content);
+                let nonempty: Vec<&str> = parts
+                    .iter()
+                    .map(|part| part.trim())
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                let args_len = parts.len();
+                let simple =
+                    args_len == 1 && (nonempty.is_empty() || raw_simple_selector(nonempty[0]));
+                if simple {
+                    continue;
+                }
+                let fixable = args_len > 1
+                    && (nonempty.len() < args_len
+                        || nonempty.iter().all(|part| raw_simple_selector(part)));
+                let span = Span {
+                    start: base + call.start as u32,
+                    end: base + call.close_paren as u32 + 1,
+                };
+                let edit = if fixable {
+                    let head = &source[call.start..call.open_paren];
+                    let replacement = if nonempty.is_empty() {
+                        format!("{head}()")
+                    } else {
+                        nonempty
+                            .iter()
+                            .map(|part| format!("{head}({part})"))
+                            .collect::<String>()
+                    };
+                    Some((span, replacement))
+                } else {
+                    None
+                };
+                let (line, _) = ctx.line_index.line_col(ctx.source, span.start);
+                if ctx.disables.is_suppressed(SelectorNotNotation::NAME, line) {
+                    continue;
+                }
+                let fix = match edit {
+                    Some((s, replacement)) if fix_available => {
+                        fix_available = false;
+                        Some(make_minimal_fix(ctx.slice(s), s, &replacement))
+                    }
+                    _ => None,
+                };
+                found.push((span, fix));
+            }
+        }
+        SelectorNotMode::Complex => {
+            let mut index = 0usize;
+            while index < calls.len() {
+                let first = calls[index];
+                let mut end = index + 1;
+                while end < calls.len()
+                    && calls[end].depth == first.depth
+                    && calls[end].start == calls[end - 1].close_paren + 1
+                {
+                    end += 1;
+                }
+                let chain = &calls[index..end];
+                if chain.len() >= 2 {
+                    let chain_start = chain[0].start;
+                    let chain_end = chain[chain.len() - 1].close_paren + 1;
+                    let items: Vec<&str> = chain
+                        .iter()
+                        .flat_map(|call| {
+                            split_top_level_commas(&source[call.open_paren + 1..call.close_paren])
+                                .into_iter()
+                                .map(str::trim)
+                                .filter(|part| !part.is_empty())
+                                .collect::<Vec<_>>()
+                        })
+                        .collect();
+                    let head = &source[chain[0].start..chain[0].open_paren];
+                    let replacement = format!("{head}({})", items.join(", "));
+                    let chain_span = Span {
+                        start: base + chain_start as u32,
+                        end: base + chain_end as u32,
+                    };
+                    for call in &chain[1..] {
+                        let span = Span {
+                            start: base + call.start as u32,
+                            end: base + call.close_paren as u32 + 1,
+                        };
+                        let (line, _) = ctx.line_index.line_col(ctx.source, span.start);
+                        if ctx.disables.is_suppressed(SelectorNotNotation::NAME, line) {
+                            continue;
+                        }
+                        let fix = if fix_available {
+                            fix_available = false;
+                            Some(make_minimal_fix(
+                                ctx.slice(chain_span),
+                                chain_span,
+                                &replacement,
+                            ))
+                        } else {
+                            None
+                        };
+                        found.push((span, fix));
+                    }
+                }
+                index = end;
+            }
+        }
+    }
+    for (span, fix) in found {
+        ctx.report_with_fix(SelectorNotNotation::NAME, span, message.clone(), fix);
+    }
+}
+
 impl CssRule for SelectorNotNotation {
     fn from_configuration(primary: Option<&Value>, _secondary: Option<&Value>) -> Option<Self> {
         let mode = match primary?.as_str()? {
@@ -105,6 +421,16 @@ impl CssRule for SelectorNotNotation {
     }
 
     fn run<'a>(&self, node: &AstNode<'a>, ctx: &mut LintContext<'a>) {
+        if let AstKind::UnknownQualifiedRule(rule) = node.kind() {
+            if node.flags().in_keyframes() {
+                return;
+            }
+            let raw = ctx.slice(rule.prelude.span);
+            if contains_not_call(raw) && has_empty_not_slot(raw) {
+                check_raw_selector(self.mode, raw, rule.prelude.span.start, ctx);
+            }
+            return;
+        }
         let AstKind::SelectorList(list) = node.kind() else {
             return;
         };
@@ -112,6 +438,11 @@ impl CssRule for SelectorNotNotation {
             return;
         };
         if list.span != own.span || !contains_not_call(ctx.slice(list.span)) {
+            return;
+        }
+        let raw_selector = ctx.slice(list.span);
+        if has_empty_not_slot(raw_selector) {
+            check_raw_selector(self.mode, raw_selector, list.span.start, ctx);
             return;
         }
 
@@ -157,7 +488,10 @@ impl CssRule for SelectorNotNotation {
     }
 }
 
-crate::impl_rule_runner!(SelectorNotNotation, run = [SelectorList]);
+crate::impl_rule_runner!(
+    SelectorNotNotation,
+    run = [SelectorList, UnknownQualifiedRule]
+);
 
 // Mirrors stylelint's `/:not\(/i` prefilter.
 fn contains_not_call(selector: &str) -> bool {
@@ -362,17 +696,10 @@ mod tests {
 
     const RULE_NAME: &str = SelectorNotNotation::NAME;
 
-    // Cases marked "disabled" below contain an empty `:not()` argument or an
-    // empty slot in its list. The parser reports a fatal syntax error
-    // ("simple selector is expected") for them, so no rule ever runs on them.
-    // stylelint reports (and fixes) these selectors. Re-enable the cases if the
-    // parser starts accepting such input.
-
     #[test]
     fn simple() {
         let pass = [
-            // Disabled: fatal parse error, the rule never runs.
-            // ":not() {}",
+            ":not() {}",
             ":not( a ) {}",
             ":nOt(a) {}",
             ":not(*) {}",
@@ -383,8 +710,7 @@ mod tests {
         ];
         let msg = expected_message("simple");
         let fail = [
-            // Disabled: fatal parse error, the rule never runs.
-            // reject(":not(:not()) {}", None, &msg, (1, 1, 1, 13)),
+            reject(":not(:not()) {}", None, &msg, (1, 1, 1, 13)),
             reject(":not(::before) {}", None, &msg, (1, 1, 1, 15)),
             reject(":not(:first-line) {}", None, &msg, (1, 1, 1, 18)),
             reject(
@@ -436,13 +762,12 @@ mod tests {
                 (1, 17, 1, 33),
             )
             .with_edit_info(0, (25, 27, "):not(")),
-            // Disabled: fatal parse error, the rule never runs.
-            // reject(":not(a ,) {}", Some(":not(a) {}"), &msg, (1, 1, 1, 10))
-            //     .with_edit_info(0, (6, 8, "")),
-            // reject(":not(, a) {}", Some(":not(a) {}"), &msg, (1, 1, 1, 10))
-            //     .with_edit_info(0, (5, 7, "")),
-            // reject(":not(,) {}", Some(":not() {}"), &msg, (1, 1, 1, 8))
-            //     .with_edit_info(0, (5, 6, "")),
+            reject(":not(a ,) {}", Some(":not(a) {}"), &msg, (1, 1, 1, 10))
+                .with_edit_info(0, (6, 8, "")),
+            reject(":not(, a) {}", Some(":not(a) {}"), &msg, (1, 1, 1, 10))
+                .with_edit_info(0, (5, 7, "")),
+            reject(":not(,) {}", Some(":not() {}"), &msg, (1, 1, 1, 8))
+                .with_edit_info(0, (5, 6, "")),
             reject(":not(a.foo) {}", None, &msg, (1, 1, 1, 12)),
             reject_warnings(
                 "/* a comment */\n:not(a, div), /* a comment */\n:not(a, div),\n/* a comment */\n:not(a, div)\n{}",
@@ -529,8 +854,7 @@ mod tests {
     #[test]
     fn complex() {
         let pass = [
-            // Disabled: fatal parse error, the rule never runs.
-            // ":not()::after {}",
+            ":not()::after {}",
             ":not(a, div) {}",
             ":not(a.foo) {}",
             ":not(a).foo:not(:empty) {}",
@@ -546,13 +870,12 @@ mod tests {
                 (1, 21, 1, 32),
             )
             .with_edit_info(0, (5, 27, ".foo, :hover, a, ")),
-            // Disabled: fatal parse error, the rule never runs.
-            // reject(":not():not(a) {}", Some(":not(a) {}"), &msg, (1, 7, 1, 14))
-            //     .with_edit_info(0, (5, 11, "")),
-            // reject(":not(a):not() {}", Some(":not(a) {}"), &msg, (1, 8, 1, 14))
-            //     .with_edit_info(0, (7, 13, "")),
-            // reject(":not():not() {}", Some(":not() {}"), &msg, (1, 7, 1, 13))
-            //     .with_edit_info(0, (6, 12, "")),
+            reject(":not():not(a) {}", Some(":not(a) {}"), &msg, (1, 7, 1, 14))
+                .with_edit_info(0, (5, 11, "")),
+            reject(":not(a):not() {}", Some(":not(a) {}"), &msg, (1, 8, 1, 14))
+                .with_edit_info(0, (7, 13, "")),
+            reject(":not():not() {}", Some(":not() {}"), &msg, (1, 7, 1, 13))
+                .with_edit_info(0, (6, 12, "")),
             reject_warnings(
                 ":not(.foo):not(.bar):not(.baz) {}",
                 Some(":not(.foo, .bar, .baz) {}"),
