@@ -3,8 +3,11 @@
 # Recipes mirror the local checks in .github/workflows/ci.yml and
 # .github/workflows/security.yml. Keep them in sync when changing workflows.
 
+[unix]
 set shell := ["bash", "-euo", "pipefail", "-c"]
-set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
+
+[windows]
+set shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
 default:
     @just --list
