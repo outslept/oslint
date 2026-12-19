@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 311 (failed: 311, panic: 0)
+# total_failures: 303 (failed: 303, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -39,14 +39,12 @@ ParseErrorOnAccept    function-url-quotes[g0.accept#35]                (css ) pa
 ParseErrorOnAccept    function-url-quotes[g0.accept#36]                (css ) parse error: expect token `)`, but found `+` (CssSyntaxError) | code: @import url("foo.css" + $variable);
 ParseErrorOnAccept    function-url-quotes[g0.accept#37]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable-one + 'foo.css' + $variable-two);
 ParseErrorOnAccept    function-url-quotes[g0.accept#38]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable-one + "foo.css" + $variable-two);
-EditInfo              function-url-quotes[g0.reject#12]                (css ) warning #1 EditInfo mismatch: expected None, got Some((40, 47, "\"bar.css\"")) | code: a { background-image: url(foo.css), url(bar.css); }
 ParseErrorOnAccept    function-url-quotes[g1.accept#19]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable + 'foo.css');
 ParseErrorOnAccept    function-url-quotes[g1.accept#20]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable + "foo.css");
 ParseErrorOnAccept    function-url-quotes[g1.accept#21]                (css ) parse error: expect token `)`, but found `+` (CssSyntaxError) | code: @import url('foo.css' + $variable);
 ParseErrorOnAccept    function-url-quotes[g1.accept#22]                (css ) parse error: expect token `)`, but found `+` (CssSyntaxError) | code: @import url("foo.css" + $variable);
 ParseErrorOnAccept    function-url-quotes[g1.accept#23]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable-one + 'foo.css' + $variable-two);
 ParseErrorOnAccept    function-url-quotes[g1.accept#24]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable-one + "foo.css" + $variable-two);
-EditInfo              function-url-quotes[g1.reject#23]                (css ) warning #1 EditInfo mismatch: expected None, got Some((42, 51, "bar.css")) | code: a { background-image: url("foo.css"), url('bar.css'); }
 ParseErrorOnAccept    function-url-quotes[g6.accept#2]                 (scss) parse error: expect token `$var`, but found `)` (CssSyntaxError) | code: @forward "module" with (\n\t// foo\n)
 ParseErrorOnAccept    keyframe-selector-notation[g0.accept#7]          (css ) parse error: keyframe block is expected (CssSyntaxError) | code: @keyframes foo { .from {} }
 EditInfo              keyframe-selector-notation[g0.reject#3]          (css ) warning #1 EditInfo mismatch: expected None, got Some((21, 23, "from")) | code: @keyframes foo { 0%, 0% {} }
@@ -80,7 +78,6 @@ ParseErrorOnAccept    no-irregular-whitespace[g0.accept#41]            (css ) pa
 ParseErrorOnAccept    no-irregular-whitespace[g0.accept#42]            (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: :is(input[type="checkbox "])
 ParseErrorOnAccept    no-irregular-whitespace[g0.accept#47]            (css ) parse error: invalid An+B syntax (CssSyntaxError) | code: :nth-child(" 2n+ 1 ")
 ParseErrorOnAccept    no-unknown-custom-properties[g0.accept#5]        (css ) parse error: expect token `{`, but found `,` (CssSyntaxError) | code: @property --foo, --bar { syntax: "<color>"; inherits: false; initial-value: #f00; }\na { color: var(-...
-EditInfo              property-layout-mappings[g3.reject#14]           (css ) warning #1 EditInfo mismatch: expected None, got Some((46, 49, "inline-star")) | code: a { margin: 0 1px 2px 3px; transition: margin-left 0 ease; }
 EditInfo              relative-selector-nesting-notation[g0.reject#0]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& a")), got Some((3, 4, " & ")) | code: a { a {} }
 EditInfo              relative-selector-nesting-notation[g0.reject#1]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& >")), got Some((3, 4, " & ")) | code: a { > a {} }
 EditInfo              relative-selector-nesting-notation[g0.reject#2]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& [")), got Some((3, 4, " & ")) | code: a { [foo] {} }
@@ -89,7 +86,6 @@ EditInfo              relative-selector-nesting-notation[g0.reject#4]  (css ) wa
 EditInfo              relative-selector-nesting-notation[g0.reject#5]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& ~")), got Some((3, 4, " & ")) | code: a { ~ /* foo */ a {} }
 EditInfo              relative-selector-nesting-notation[g0.reject#6]  (css ) warning #0 EditInfo mismatch: expected Some((4, 5, "& >")), got Some((3, 4, " & ")) | code: a { > .foo, /* bar */ + .baz {} }
 EditInfo              relative-selector-nesting-notation[g0.reject#7]  (css ) warning #0 EditInfo mismatch: expected Some((5, 6, "& >")), got Some((4, 5, "\t& ")) | code: a {\n\t>  .foo {}\n\t+\n\t.bar {}\n}
-EditInfo              relative-selector-nesting-notation[g1.reject#4]  (css ) warning #1 EditInfo mismatch: expected None, got Some((22, 24, "")) | code: a { & .foo, /* bar */ & .baz {} }
 ParseErrorOnAccept    scss/at-else-closing-brace-newline-after[g0.accept#2] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else if {\n\n      } @else {}\n\n      width: 10px;\n    }
 ParseErrorOnAccept    scss/at-else-closing-brace-newline-after[g0.accept#3] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else if { } @else { }\n\n      width: 10px;\n    }
 ParseErrorOnReject    scss/at-else-closing-brace-newline-after[g0.reject#1] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else if { }\n      @else { }\n    }
@@ -263,7 +259,6 @@ ParseErrorOnAccept    scss/selector-class-pattern[g5.accept#3]         (css ) pa
 ParseErrorOnReject    scss/selector-no-redundant-nesting-selector[g0.reject#19] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: \n      @theme: ~'dark';\n      p {\n        & when (@theme = dark) {\n          color: #000;\n        }\n...
 ParseErrorOnAccept    scss/selector-no-redundant-nesting-selector[g1.accept#0] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: \n        @theme: ~'dark';\n        p {\n          & when (@theme = dark) {\n            color: #000;\n  ...
 ParseErrorOnAccept    scss/selector-no-redundant-nesting-selector[g1.accept#2] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: \n        @theme: ~'dark';\n        p {\n          & regex (@theme = dark) {}\n          & regex not (@t...
-EditInfo              selector-attribute-quotes[g0.reject#9]           (css ) warning #1 EditInfo mismatch: expected None, got Some((58, 61, "\"top\"")) | code: /* a comment */\na[title=flower], /* a comment */\na[class^=top],\n/* a comment */\na[title~=text]\n{ }
 ParseErrorOnAccept    selector-attribute-quotes[g2.accept#2]           (scss) parse error: CSS rule is expected (CssSyntaxError) | code: [class=#{$variable}] { } { }
 ParseErrorOnAccept    selector-max-attribute[g2.accept#0]              (scss) parse error: expect one of `<ident>` or `#{`, but found `[` (CssSyntaxError) | code: .[#{$interpolation}] {}
 ParseErrorOnAccept    selector-max-specificity[g0.accept#12]           (css ) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: .foo() {\n&.bar {}}
@@ -313,6 +308,3 @@ ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#8]            (css ) pa
 ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#9]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "foo | <color>"; }
 ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#10]           (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<length> | <color>#"; }
 ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#11]           (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "*"; }
-EditInfo              unit-layout-mappings[g2.reject#5]                (css ) warning #1 EditInfo mismatch: expected None, got Some((36, 37, "b")) | code: a { padding-inline: 0vw /* foo */ 0vh; }
-EditInfo              unit-layout-mappings[g3.reject#2]                (css ) warning #1 EditInfo mismatch: expected None, got Some((36, 37, "i")) | code: a { padding-inline: 0vw /* foo */ 0vh; }
-EditInfo              value-keyword-layout-mappings[g2.reject#4]       (css ) warning #1 EditInfo mismatch: expected None, got Some((23, 26, "inline-star")) | code: a { offset-anchor: top left; }

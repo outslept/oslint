@@ -433,12 +433,14 @@ function filename(value) {
 }
 
 function normWarning(warning) {
+  const hasFix = Object.prototype.hasOwnProperty.call(warning, 'fix');
   const editInfo =
     warning.fix && Array.isArray(warning.fix.range)
       ? { range: warning.fix.range, text: warning.fix.text }
       : null;
 
   return {
+    hasFix,
     message: normMessage(warning.message),
     line: warning.line ?? null,
     column: warning.column ?? null,

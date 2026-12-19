@@ -184,6 +184,11 @@ struct RejectCase {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExpectedWarning {
+    /// Whether the test object has an explicit `fix` property. Stylelint's test
+    /// harness only compares edit info when the expected warning declares `fix`
+    /// (including `fix: undefined`).
+    #[serde(default)]
+    has_fix: bool,
     message: Option<String>,
     line: Option<usize>,
     column: Option<usize>,
@@ -786,7 +791,7 @@ fn evaluate_reject_case(
                 ),
             );
         }
-        if group.compute_edit_info {
+        if group.compute_edit_info && expected.has_fix {
             let actual_edit = edit_infos
                 .get(w_idx)
                 .and_then(|edit| edit.as_ref())
