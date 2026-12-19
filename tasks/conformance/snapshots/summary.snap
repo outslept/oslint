@@ -5,29 +5,29 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 207/233 (88.84%)
-strict_pass_rate:     12021/12098 (99.36%)
-lenient_pass_rate:    12032/12098 (99.45%)
-accounting_balance:   extracted=12253 = strict(12021) + perr(11) + failed(66) + panic(0) + skip_syntax(150) + skip_flag(5)
+rules_100_pct_strict: 208/233 (89.27%)
+strict_pass_rate:     12027/12098 (99.41%)
+lenient_pass_rate:    12038/12098 (99.50%)
+accounting_balance:   extracted=12253 = strict(12027) + perr(11) + failed(60) + panic(0) + skip_syntax(150) + skip_flag(5)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8794     11      52      0       4   99.29%
+css                8861     8857     8800     11      46      0       4   99.36%
 scss               2940     2940     2928      0      12      0       0   99.59%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      295      0       2      0       1   99.33%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    12021     11      66      0     155   99.36%
+total             12253    12098    12027     11      60      0     155   99.41%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
-UnsupportedConfig               1     1.52%
-ParseErrorOnAccept             33    50.00%
-ParseErrorOnReject             26    39.39%
-WarningCount                    6     9.09%
+UnsupportedConfig               1     1.67%
+ParseErrorOnAccept             27    45.00%
+ParseErrorOnReject             26    43.33%
+WarningCount                    6    10.00%
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -127,7 +127,7 @@ status  rule                                           strict   eval  perr faile
 [FAIL ] no-invalid-double-slash-comments                    8     15     6      1     0     0    53.3%
 [PASS ] no-invalid-position-at-import-rule                 20     20     0      0     0     0   100.0%
 [PASS ] no-invalid-position-declaration                    42     42     0      0     0     4   100.0%
-[FAIL ] no-irregular-whitespace                            65     70     0      5     0     0    92.9%
+[PASS ] no-irregular-whitespace                            70     70     0      0     0     0   100.0%
 [PASS ] no-unknown-animations                              47     47     0      0     0     0   100.0%
 [PASS ] no-unknown-custom-media                            14     14     0      0     0     0   100.0%
 [PASS ] no-unknown-custom-properties                       10     10     0      0     0     0   100.0%
@@ -239,7 +239,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] selector-nested-pattern                            40     40     0      0     0     0   100.0%
 [FAIL ] selector-no-deprecated                             30     32     0      2     0     0    93.8%
 [FAIL ] selector-no-invalid                                45     54     0      9     0     0    83.3%
-[FAIL ] selector-no-qualifying-type                       574    577     0      3     0     0    99.5%
+[FAIL ] selector-no-qualifying-type                       575    577     0      2     0     0    99.7%
 [PASS ] selector-no-unmatchable                            53     53     0      0     0     0   100.0%
 [PASS ] selector-no-vendor-prefix                          23     23     0      0     0     0   100.0%
 [FAIL ] selector-not-notation                              22     31     0      9     0     0    71.0%

@@ -224,6 +224,30 @@ fn block_end(bytes: &[u8], from: usize) -> usize {
     bytes.len()
 }
 
+/// Does PostCSS parse `input` as a declaration whose property name is empty?
+///
+/// PostCSS treats a top-level `:...` sequence with no block or semicolon as a
+/// declaration (`prop = ""`, `value = "...`), while the CSS parser requires a
+/// selector block. Rules that inspect raw text still see the original source.
+fn is_top_level_colon_declaration(input: &str) -> bool {
+    if !input.trim_start().starts_with(':') {
+        return false;
+    }
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(next) = skip_string_or_comment(bytes, i) {
+            i = next;
+            continue;
+        }
+        if matches!(bytes[i], b'{' | b'}' | b';') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Same-length rewrites for constructs PostCSS accepts but `oxc_css_parser` rejects.
 /// Spans stay valid for the original text; rules keep reading the original source.
 fn sanitize_parser_rejects(input: &str) -> Option<String> {
@@ -610,6 +634,14 @@ pub(crate) fn lint_once_with_path<'a>(
         Ok(pass) => return pass,
         Err(err) => err,
     };
+    // Retry top-level `:...` input as the empty stylesheet PostCSS's empty-name
+    // declaration represents; rules scanning raw text still read `input`.
+    if is_top_level_colon_declaration(input) {
+        let blanked = " ".repeat(input.len());
+        if let Ok(pass) = run.parse_and_lint(input, &blanked, path) {
+            return pass;
+        }
+    }
     // Retry with exotic Unicode whitespace replaced by ASCII spaces of the same byte length.
     let sanitized = replace_unicode_whitespace(input);
     if let Some(sanitized) = &sanitized
@@ -948,6 +980,21 @@ mod tests {
         assert_eq!(pass.warnings.len(), 1, "{:?}", pass.warnings);
         assert_eq!(pass.warnings[0].line, 1);
         assert_eq!(pass.warnings[0].column, 22);
+    }
+
+    #[test]
+    fn a_top_level_colon_declaration_is_not_a_fatal_error() {
+        let config =
+            r#"{"rules":{"selector-no-qualifying-type":true,"no-irregular-whitespace":true}}"#;
+        for source in [":lang(a.bar)", ":lang(\"en\u{a0}us \")"] {
+            let pass = lint(source, config);
+            assert!(
+                pass.parse_error.is_none(),
+                "{source:?}: {:?}",
+                pass.parse_error
+            );
+            assert!(pass.warnings.is_empty(), "{source:?}: {:?}", pass.warnings);
+        }
     }
 
     // ---- BOM -------------------------------------------------------------------------

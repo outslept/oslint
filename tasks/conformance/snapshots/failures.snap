@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 66 (failed: 66, panic: 0)
+# total_failures: 60 (failed: 60, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    color-no-invalid-hex[g2.accept#0]                (scss) parse error: expect token `:`, but found `#` (CssSyntaxError) | code: a { border-#$side: 0; }
@@ -11,11 +11,6 @@ ParseErrorOnAccept    color-no-invalid-hex[g2.accept#1]                (scss) pa
 ParseErrorOnReject    declaration-empty-line-before[g2.reject#3]       (less) parse error: expect token `(`, but found `{` (CssSyntaxError) | code: a{\n $var: 15px;\n @{var}: 15px;}
 ParseErrorOnAccept    keyframe-selector-notation[g0.accept#7]          (css ) parse error: keyframe block is expected (CssSyntaxError) | code: @keyframes foo { .from {} }
 ParseErrorOnAccept    no-invalid-double-slash-comments[g0.accept#3]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: /* stylelint-disable-next-line no-invalid-double-slash-comments */\n.a, // Comment 1\n/* stylelint-dis...
-ParseErrorOnAccept    no-irregular-whitespace[g0.accept#38]            (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: :lang("en us ")
-ParseErrorOnAccept    no-irregular-whitespace[g0.accept#39]            (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: :not([data-id="a b"])
-ParseErrorOnAccept    no-irregular-whitespace[g0.accept#41]            (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: :is(.class[attr=" a"])
-ParseErrorOnAccept    no-irregular-whitespace[g0.accept#42]            (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: :is(input[type="checkbox "])
-ParseErrorOnAccept    no-irregular-whitespace[g0.accept#47]            (css ) parse error: invalid An+B syntax (CssSyntaxError) | code: :nth-child(" 2n+ 1 ")
 ParseErrorOnAccept    scss/double-slash-comment-inline[g1.accept#0]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\na {} // Inline comment, outside a ruleset.\n</style>\n// Just t...
 ParseErrorOnReject    scss/double-slash-comment-inline[g1.reject#0]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\na {\n  // Non-inline comment (before a decl)\n  width: 10px;\n}\n...
 ParseErrorOnAccept    scss/double-slash-comment-inline[g4.accept#0]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: \n// Just text\n<style type="text/scss">\n// comment\n</style>\n// Just text\n
@@ -54,7 +49,6 @@ ParseErrorOnReject    selector-no-invalid[g0.reject#6]                 (css ) pa
 ParseErrorOnReject    selector-no-invalid[g0.reject#15]                (css ) parse error: expect token `)`, but found `.` (CssSyntaxError) | code: ::slotted(a .foo) {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#16]                (css ) parse error: simple selector is expected (CssSyntaxError) | code: ::slotted(> a) {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#24]                (css ) parse error: expect token `)`, but found `.` (CssSyntaxError) | code: ::slotted(a .foo) .foo {}
-ParseErrorOnAccept    selector-no-qualifying-type[g0.accept#82]        (css ) parse error: expect token `)`, but found `.` (CssSyntaxError) | code: :lang(a.bar)
 WarningCount          selector-no-qualifying-type[g0.reject#60]        (css ) config=[true]: expected 1 warning(s), got 0 | code: a.class:is(,) {}
 WarningCount          selector-no-qualifying-type[g0.reject#61]        (css ) config=[true]: expected 1 warning(s), got 0 | code: a.class:has(,) {}
 ParseErrorOnAccept    selector-not-notation[g0.accept#0]               (css ) parse error: simple selector is expected (CssSyntaxError) | code: :not() {}
