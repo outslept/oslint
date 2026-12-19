@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::env;
 
-use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use icu_properties::{CodePointMapData, props::GeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::formatters::trim_report_end;
@@ -433,7 +433,7 @@ fn is_default_ignorable(character: char) -> bool {
 fn is_non_printable_character(character: char) -> bool {
     is_default_ignorable(character)
         || matches!(
-            character.general_category(),
+            CodePointMapData::<GeneralCategory>::new().get(character),
             GeneralCategory::Control
                 | GeneralCategory::Format
                 | GeneralCategory::NonspacingMark

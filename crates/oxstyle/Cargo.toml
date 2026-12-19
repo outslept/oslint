@@ -17,7 +17,7 @@ workspace = true
 globset = { workspace = true }
 ignore = { workspace = true }
 memchr = { workspace = true }
-oxc-css-parser = { workspace = true, features = ["serialize"] }
+oxc-css-parser = { workspace = true }
 oxc-yaml-parser = { workspace = true }
 rayon = { workspace = true }
 regex = { workspace = true }
