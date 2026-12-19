@@ -546,8 +546,6 @@ mod tests {
 
     const RULE_NAME: &str = SelectorNoInvalid::NAME;
 
-    const DIR_REASON: &str = "expected \"ltr\" or \"rtl\" within \":dir()\"";
-
     #[test]
     fn default_css() {
         let pass = [
