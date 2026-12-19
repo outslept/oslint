@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 267 (failed: 267, panic: 0)
+# total_failures: 266 (failed: 266, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -235,7 +235,6 @@ ParseErrorOnReject    selector-no-invalid[g0.reject#0]                 (css ) pa
 ParseErrorOnReject    selector-no-invalid[g0.reject#1]                 (css ) parse error: simple selector is expected (CssSyntaxError) | code: , a {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#2]                 (css ) parse error: expect token `<number>`, but found `)` (CssSyntaxError) | code: :nth-child(2n+) {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#3]                 (css ) parse error: WqName is expected (CssSyntaxError) | code: [0foo] {}
-WarningCount          selector-no-invalid[g0.reject#4]                 (css ) config=true: expected 1 warning(s), got 0 | code: [foo==bar] {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#5]                 (css ) parse error: expect token `<ident>`, but found `.` (CssSyntaxError) | code: .foo..bar {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#6]                 (css ) parse error: expect token `<ident>`, but found `)` (CssSyntaxError) | code: :dir() {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#15]                (css ) parse error: expect token `)`, but found `.` (CssSyntaxError) | code: ::slotted(a .foo) {}

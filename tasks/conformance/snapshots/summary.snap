@@ -6,28 +6,28 @@
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
 rules_100_pct_strict: 167/233 (71.67%)
-strict_pass_rate:     11792/12098 (97.47%)
-lenient_pass_rate:    11831/12098 (97.79%)
-accounting_balance:   extracted=12253 = strict(11792) + perr(39) + failed(267) + panic(0) + skip_syntax(150) + skip_flag(5)
+strict_pass_rate:     11793/12098 (97.48%)
+lenient_pass_rate:    11832/12098 (97.80%)
+accounting_balance:   extracted=12253 = strict(11793) + perr(39) + failed(266) + panic(0) + skip_syntax(150) + skip_flag(5)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8689     39     129      0       4   98.10%
+css                8861     8857     8690     39     128      0       4   98.11%
 scss               2940     2940     2805      0     135      0       0   95.41%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      294      0       3      0       1   98.99%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    11792     39     267      0     155   97.47%
+total             12253    12098    11793     39     266      0     155   97.48%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
-UnsupportedConfig               1     0.37%
-ParseErrorOnAccept            160    59.93%
-ParseErrorOnReject             76    28.46%
-WarningCount                   24     8.99%
+UnsupportedConfig               1     0.38%
+ParseErrorOnAccept            160    60.15%
+ParseErrorOnReject             76    28.57%
+WarningCount                   23     8.65%
 Message                         4     1.50%
 Fix                             2     0.75%
 
@@ -240,7 +240,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] selector-max-universal                             64     64     0      0     0     0   100.0%
 [PASS ] selector-nested-pattern                            40     40     0      0     0     0   100.0%
 [FAIL ] selector-no-deprecated                             30     32     0      2     0     0    93.8%
-[FAIL ] selector-no-invalid                                44     54     0     10     0     0    81.5%
+[FAIL ] selector-no-invalid                                45     54     0      9     0     0    83.3%
 [FAIL ] selector-no-qualifying-type                       574    577     0      3     0     0    99.5%
 [PASS ] selector-no-unmatchable                            53     53     0      0     0     0   100.0%
 [PASS ] selector-no-vendor-prefix                          23     23     0      0     0     0   100.0%

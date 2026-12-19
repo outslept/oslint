@@ -5,8 +5,12 @@ use crate::{
     rules::CssRule,
     utils::AN_PLUS_B_OF_S_NOTATION_PSEUDO_CLASSES,
 };
-use oxc_css_parser::ast::{
-    ComplexSelector, ComplexSelectorChild, InterpolableIdent, SimpleSelector,
+use oxc_css_parser::{
+    Span,
+    ast::{
+        AttributeSelectorValue, ComplexSelector, ComplexSelectorChild, InterpolableIdent,
+        SimpleSelector,
+    },
 };
 use serde_json::Value;
 
@@ -60,7 +64,7 @@ crate::define_oxstyle_rule! {
     ///
     /// ### Known differences from stylelint
     ///
-    /// 1. Selectors with a syntax error (`a ) b`, `, a`, `[0foo]`, `[foo==bar]`,
+    /// 1. Selectors with a syntax error (`a ) b`, `, a`, `[0foo]`,
     ///    `.foo..bar`, `:nth-child(2n+)`) are fatal syntax errors for the parser.
     ///    The file is reported as a syntax error and the rule never sees the
     ///    selector, whereas stylelint reports it as an invalid selector.
@@ -330,7 +334,21 @@ impl CssRule for SelectorNoInvalid {
         }
 
         let mut found = Vec::new();
+        let full_selector = ctx.slice(list.span);
         for child in ctx.nodes().descendants(node.id()) {
+            if let AstKind::AttributeSelector(attr) = child.kind()
+                && let Some(AttributeSelectorValue::TokenSeq(tokens)) = &attr.value
+            {
+                let span = Span {
+                    start: tokens.span.start,
+                    end: tokens.span.end.min(tokens.span.start + 1),
+                };
+                found.push((
+                    span,
+                    rejected_message(full_selector, "identifier is expected"),
+                ));
+                continue;
+            }
             if child.parent() != Some(node.id()) {
                 continue;
             }
@@ -404,7 +422,12 @@ mod tests {
             // reject(", a {}", None, rejected_message(", a", "selector is expected"), (1, 1, 1, 2)),
             // reject(":nth-child(2n+) {}", None, rejected_message(":nth-child(2n+)", "integer is expected"), (1, 15, 1, 16)),
             // reject("[0foo] {}", None, rejected_message("[0foo]", "identifier is expected"), (1, 2, 1, 3)),
-            // reject("[foo==bar] {}", None, rejected_message("[foo==bar]", "identifier is expected"), (1, 6, 1, 7)),
+            reject(
+                "[foo==bar] {}",
+                None,
+                rejected_message("[foo==bar]", "identifier is expected"),
+                (1, 6, 1, 7),
+            ),
             // reject(".foo..bar {}", None, rejected_message(".foo..bar", "identifier is expected"), (1, 6, 1, 7)),
             // reject(
             //     ":dir() {}",
