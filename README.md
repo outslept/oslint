@@ -33,7 +33,7 @@ cargo install --path crates/oxstyle_cli --bin oxstyle
 
 This walkthrough takes one stylesheet from a lint error to a fixed file.
 
-1. Install the package and create `.stylelintrc.json` in your project:
+1. Install the package and create `.oxstylerc.json` in your project:
 
    ```sh
    npm install --save-dev oxstyle
@@ -88,19 +88,21 @@ paths and no piped input, oxstyle prints help and exits 0.
 | `--max-warnings <N>` | Exit with code 2 when the warning count exceeds `N` |
 | `--ignore-disables` and `--report-needless-disables`, `--report-invalid-scope-disables`, `--report-descriptionless-disables`, `--report-unscoped-disables` | Ignore disable comments or report suspicious ones |
 | `-o, --output-file <PATH>` | Also write the uncolored report to a file |
-| `--lsp` | Start the Stylelint-compatible language server over stdio |
+| `--lsp` | Start the oxstyle language server over stdio |
 
 Exit codes are 0 for success, 1 for a runtime failure, 2 for lint problems or an exceeded
 `--max-warnings` limit, 64 for invalid command-line usage and 78 for a configuration error.
 
 ## Configuration reference
 
-Config discovery walks up from each linted file and checks `package.json` (the `stylelint`
-field), `.stylelintrc`, `.stylelintrc.json`, `.stylelintrc.yaml`, `.stylelintrc.yml`, the same
-names under `.config/`, and `stylelint.config.*`. `--config` selects a file explicitly. JSON
-files use JSON; `.yaml`, `.yml` and extensionless `.stylelintrc` files use YAML, which also
-accepts JSON. JavaScript and TypeScript config files and `extends` targets exit 78 with an
-error instead of silently falling through to a parent config.
+Config discovery walks up from each linted file and checks `package.json` (the `oxstyle`
+field, falling back to `stylelint`), `.oxstylerc`, `.oxstylerc.json`, `.oxstylerc.yaml`,
+`.oxstylerc.yml`, the same names under `.config/`, and `oxstyle.config.*`, followed by the
+Stylelint-compatible `.stylelintrc*`, `.config/stylelintrc*` and `stylelint.config.*` names.
+`--config` selects a file explicitly. JSON files use JSON; `.yaml`, `.yml` and extensionless
+`.oxstylerc`/`.stylelintrc` files use YAML, which also accepts JSON. JavaScript and TypeScript
+config files and `extends` targets exit 78 with an error instead of silently falling through
+to a parent config.
 
 Rules, `extends`, `overrides`, `ignoreFiles`, `defaultSeverity`, `languageOptions`,
 `referenceFiles`, `$import`, `$schema`, `plugins` and Stylelint's linter options use Stylelint's
@@ -122,35 +124,46 @@ The npm package ships `configuration_schema.json` for editor completion and vali
 }
 ```
 
-Disable comments support `stylelint-disable`, `stylelint-enable`, `stylelint-disable-line` and
-`stylelint-disable-next-line`, including rule lists, `--` descriptions and the
-`report*Disables` options. `// stylelint-disable` works in SCSS and Less.
+Disable comments support `oxstyle-disable`, `oxstyle-enable`, `oxstyle-disable-line` and
+`oxstyle-disable-next-line`. Stylelint's `stylelint-disable`, `stylelint-enable`,
+`stylelint-disable-line` and `stylelint-disable-next-line` spellings are accepted for
+compatibility, including rule lists, `--` descriptions and the `report*Disables` options.
+`// oxstyle-disable` and `// stylelint-disable` work in SCSS and Less.
 
 ### Files and ignores
 
 The stylesheet extensions are `.css`, `.pcss`, `.postcss`, `.scss`, `.sass`, `.sss`,
 `.sugarss` and `.less`. `<style>` blocks in `.vue`, `.svelte`, `.astro`, `.html`, `.htm` and
 `.xhtml` files are extracted and positions map back to the file. Directory walks skip
-`node_modules` (override with `--disable-default-ignores`) and `.git`; `.stylelintignore` is
-read from the working directory, `--ignore-path` replaces it, `--ignore-pattern` adds patterns,
-`ignoreFiles` applies per config directory and `!glob` excludes matches on the command line.
+`node_modules` (override with `--disable-default-ignores`) and `.git`; `.oxstyleignore` is
+read from the working directory (falling back to `.stylelintignore`), `--ignore-path` replaces
+it, `--ignore-pattern` adds patterns, `ignoreFiles` applies per config directory and `!glob`
+excludes matches on the command line.
 Nothing matched exits 1 unless `--allow-empty-input` is set.
 
 ## Editor integration
 
-Start the Stylelint-compatible language server over stdio:
+### Visual Studio Code
+
+The extension in [`editors/vscode`](editors/vscode/README.md) turns oxstyle into a native
+VS Code linter: diagnostics, quick fixes, disable-comment actions, fix-all on save,
+formatting, disable-comment completions, workspace lint commands and problem matchers.
+Settings and commands use the `oxstyle.*` namespace. See the
+[extension README](editors/vscode/README.md) for installation, settings and development
+instructions.
+
+### Other editors
+
+Start the language server over stdio:
 
 ```sh
 oxstyle --lsp
 ```
 
-The server follows the `@stylelint/language-server` protocol surface, so existing settings
-under `stylelint.*` apply (`config`, `configFile`, `configBasedir`, `customSyntax`,
-`ignorePath`, `run`, `validate`, `snippet`, `rules.customizations`, `lintFiles.glob` and
-`codeAction.disableRuleComment.location`). It publishes diagnostics, offers quick fixes,
-disable-comment completions and fix-all code actions, supports the `stylelint.applyAutoFix`,
-`stylelint.openRuleDoc`, `stylelint.lintFiles` and `stylelint.clearAllProblems` commands, and
-handles workspace configuration and file-watch events.
+The server implements the Stylelint language-server protocol surface and publishes
+diagnostics, quick fixes, disable-comment completions and fix-all code actions. It handles
+workspace configuration and file-watch events and accepts commands for applying autofixes,
+opening rule documentation, linting workspace files and clearing problems.
 
 ## Conformance
 

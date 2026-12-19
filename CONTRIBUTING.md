@@ -80,6 +80,7 @@ Running `just` with no arguments lists the available recipes. The workspace uses
 - `crates/oxstyle_language_server` implements the LSP surface.
 - `crates/oxstyle_cli` owns argument parsing, output, exit codes and `--lsp`.
 - `napi/` contains the Node-API addon and TypeScript declarations.
+- `editors/vscode/` contains the TypeScript VS Code extension client for the language server.
 - `system-tests/` contains Node-API integration snapshots.
 - `tasks/conformance/` extracts and runs upstream rule tests; `tasks/bench-linter/` contains
   CLI benchmarks; `tasks/benchmark/` contains Criterion benchmarks.
@@ -99,6 +100,8 @@ just conformance       # run conformance suites and refresh snapshots
 just conformance-check # verify conformance snapshots with a release build
 just system-tests      # Node-API system tests (after building the Node-API package)
 just napi              # install, build and test the Node-API package
+just vscode            # install, build and test the VS Code extension
+just vscode-server     # build the release server and stage it into the extension
 just benchmark         # Criterion benchmarks
 just benchmark-system  # generated-workspace API and CLI benchmarks
 just benchmark-rule value-keyword-case lower # one rule benchmark

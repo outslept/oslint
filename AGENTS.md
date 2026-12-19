@@ -13,9 +13,11 @@ wrong even if its answer looks more sensible; match bugs users depend on.
 - **Warnings:** same text (including `(rule-name)` suffix), `line`/`column`/`endLine`/`endColumn`,
   severity and report order.
 - **Fixes:** same output as `stylelint --fix`; a rule fixable upstream must be fixable here.
-- **Disable comments:** all `stylelint-disable*` forms and report flags.
-- **Config:** discovery, `extends`, `overrides`, `ignoreFiles`, `defaultSeverity`, severity forms
-  and `.stylelintignore`.
+- **Disable comments:** `oxstyle-disable*` forms, plus Stylelint-compatible `stylelint-disable*`
+  forms, and report flags.
+- **Config:** discovery (`.oxstylerc*`/`oxstyle.config.*` with Stylelint-compatible fallback),
+  `extends`, `overrides`, `ignoreFiles`, `defaultSeverity`, severity forms and `.oxstyleignore`
+  (with `.stylelintignore` fallback).
 - **CLI:** same flags, exit codes (0 ok, 1 fatal, 2 lint problems, 64 usage, 78 config) and
   formatter names/output.
 - **Syntaxes:** CSS, SCSS, Sass, Less and Stylelint's extension-to-syntax mapping.
@@ -32,6 +34,8 @@ Never hide a known difference: fix it, or pin it in a test named
 - `crates/oxstyle_cli` - `oxstyle` binary, argument parsing, printing, exit codes, `--lsp`.
 - `napi/` - Node bindings; `system-tests/` - Node-API system tests; `tasks/` - conformance
   and benchmark tooling.
+- `editors/vscode/` - TypeScript VS Code client for the language server (settings and commands
+  under `oxstyle.*`).
 
 Core library layers (dependencies point down only; a lower layer never names a higher one):
 
