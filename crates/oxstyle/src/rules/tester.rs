@@ -439,9 +439,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Css, "css` a {} `;"),
     (Syntax::Css, "css` unknown {} `;"),
     // string-no-newline
-    (Syntax::Css, "a[href^='one\r\ntwo'] { display: block; }"),
-    (Syntax::Css, "a[href^='one\\\ntwo'] { display: block; }"),
-    (Syntax::Css, "a[href^='foo\r\nbar'] {}"),
     (
         Syntax::Css,
         "<span\n\tclass=\"\n\t\tclassName\n\t\"\n/>\n<style>\n\t.selector {\n\t\t--property: value;\n\t}\n</style>",

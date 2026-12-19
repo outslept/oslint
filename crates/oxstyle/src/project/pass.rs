@@ -267,6 +267,12 @@ fn sanitize_parser_rejects(input: &str, syntax: Syntax) -> Option<String> {
             let quote = bytes[i];
             let mut j = i + 1;
             while j < len {
+                if matches!(bytes[j], b'\r' | b'\n') {
+                    bytes[j] = b' ';
+                    changed = true;
+                    j += 1;
+                    continue;
+                }
                 if bytes[j] == b'\\' {
                     if j + 1 < len && matches!(bytes[j + 1], b'\r' | b'\n') {
                         bytes[j] = b' ';
@@ -1483,12 +1489,12 @@ mod tests {
     }
 
     #[test]
-    fn a_fatal_syntax_error_still_runs_text_scanning_rules_differs_from_stylelint() {
-        // Stylelint reports only the `CssSyntaxError` here (D10). The parser also rejects
-        // inputs PostCSS accepts, so the rules run on the raw text instead of going silent.
+    fn a_string_with_a_raw_newline_reports_without_a_fatal_error() {
+        // PostCSS accepts a newline inside a string; the rule reports it and no
+        // `CssSyntaxError` is produced.
         let config = r#"{"rules":{"string-no-newline":true}}"#;
         let pass = lint("a[href^='one\ntwo'] { display: block; }", config);
-        assert!(pass.parse_error.is_some());
+        assert!(pass.parse_error.is_none(), "{:?}", pass.parse_error);
         assert_eq!(pass.warnings.len(), 1, "{:?}", pass.warnings);
         assert_eq!(pass.warnings[0].rule, "string-no-newline");
     }
