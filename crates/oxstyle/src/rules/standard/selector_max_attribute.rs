@@ -358,4 +358,11 @@ mod tests {
         .with_custom_syntax("postcss-less")
         .test();
     }
+
+    #[test]
+    fn empty_pseudo_class_argument_hides_selector_differs_from_stylelint() {
+        // The parser keeps `a:is(), [foo]` as an unknown rule, so this AST-based
+        // rule does not inspect it; Stylelint reports the attribute selector (D16).
+        Tester::new(RULE_NAME, json!(0), ["a:is(), [foo] {}"], []).test();
+    }
 }

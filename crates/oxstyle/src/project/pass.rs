@@ -1491,6 +1491,17 @@ mod tests {
     }
 
     #[test]
+    fn a_fatal_syntax_error_still_runs_text_scanning_rules_differs_from_stylelint() {
+        // Stylelint reports only the `CssSyntaxError` here (D10); the fallback also
+        // runs raw-text rules over the original source.
+        let config = r#"{"rules":{"string-no-newline":true}}"#;
+        let pass = lint("}\na { content: 'one\ntwo'; }", config);
+        assert!(pass.parse_error.is_some());
+        assert_eq!(pass.warnings.len(), 1, "{:?}", pass.warnings);
+        assert_eq!(pass.warnings[0].rule, "string-no-newline");
+    }
+
+    #[test]
     fn a_string_with_a_raw_newline_reports_without_a_fatal_error() {
         // PostCSS accepts a newline inside a string; the rule reports it and no
         // `CssSyntaxError` is produced.
