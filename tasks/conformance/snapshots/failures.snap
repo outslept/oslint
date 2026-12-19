@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 269 (failed: 269, panic: 0)
+# total_failures: 267 (failed: 267, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -229,8 +229,6 @@ ParseErrorOnAccept    selector-attribute-quotes[g2.accept#2]           (scss) pa
 ParseErrorOnAccept    selector-max-attribute[g2.accept#0]              (scss) parse error: expect one of `<ident>` or `#{`, but found `[` (CssSyntaxError) | code: .[#{$interpolation}] {}
 ParseErrorOnAccept    selector-max-specificity[g0.accept#12]           (css ) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: .foo() {\n&.bar {}}
 ParseErrorOnAccept    selector-max-specificity[g0.accept#13]           (css ) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: .foo(@a, @b) {\n&.bar {}}
-WarningCount          selector-no-deprecated[g0.reject#11]             (css ) config=[true]: expected 2 warning(s), got 1 | code: :contains(popup) {}
-Message               selector-no-deprecated[g0.reject#12]             (css ) expected "Deprecated selector \":fullscreen-ancestor\" (selector-no-deprecated)", got "Deprecated selector \"shadow\" (selector-no-deprecated)" | code: shadow:fullscreen-ancestor {}
 WarningCount          selector-no-deprecated[g0.reject#16]             (css ) config=[true]: expected 1 warning(s), got 0 | code: :is(), :matches() {}
 ParseErrorOnReject    selector-no-deprecated[g0.reject#17]             (css ) parse error: simple selector is expected (CssSyntaxError) | code: :-webkit-any() {}\n:-moz-any() {}
 ParseErrorOnReject    selector-no-invalid[g0.reject#0]                 (css ) parse error: expect token `{`, but found `)` (CssSyntaxError) | code: a ) b {}

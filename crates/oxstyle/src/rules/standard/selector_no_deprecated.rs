@@ -10,7 +10,14 @@ use crate::{
         parse_option_matchers,
     },
 };
-use oxc_css_parser::{Span, ast::InterpolableIdent};
+use oxc_css_parser::{
+    Allocator, ParserBuilder, Span,
+    ast::{
+        ComplexSelector, ComplexSelectorChild, CompoundSelector, InterpolableIdent,
+        PseudoClassSelector, PseudoClassSelectorArgKind, PseudoElementSelector,
+        PseudoElementSelectorArgKind, SelectorList, SimpleSelector, TypeSelector,
+    },
+};
 use serde_json::Value;
 
 crate::define_oxstyle_rule! {
@@ -54,9 +61,7 @@ crate::define_oxstyle_rule! {
     ///
     /// ### Known differences from stylelint
     ///
-    /// Only selectors the parser exposes as selector nodes are checked.
-    /// Arguments of non-selector functional pseudo-classes (`:contains(popup)`)
-    /// and preludes the parser could not read as a selector are not inspected.
+    /// Preludes the parser could not read as a selector are not inspected.
     "selector-no-deprecated", restriction, fix = conditional,
     short_description = "Disallow deprecated selectors.";
     #[derive(Debug, Clone)]
@@ -95,7 +100,6 @@ fn element_remap(name: &str) -> Option<&'static str> {
 impl SelectorNoDeprecated {
     fn check_pseudo<'a>(
         &self,
-        node: &AstNode<'a>,
         pseudo_span: Span,
         name: &InterpolableIdent<'a>,
         is_element: bool,
@@ -120,10 +124,7 @@ impl SelectorNoDeprecated {
                 ":",
             )
         };
-        if !deprecated
-            || options_matches(&self.ignore, text)
-            || standard_selector_rule(ctx, node).is_none()
-        {
+        if !deprecated || options_matches(&self.ignore, text) {
             return;
         }
         // The reported range is the colon(s) and the name; arguments are excluded.
@@ -142,29 +143,116 @@ impl SelectorNoDeprecated {
         }
     }
 
-    fn check_type<'a>(
-        &self,
-        node: &AstNode<'a>,
-        name: &InterpolableIdent<'a>,
-        ctx: &mut LintContext<'a>,
-    ) {
-        let InterpolableIdent::Literal(ident) = name else {
-            return;
-        };
-        let text: &str = ident.name;
+    fn check_type_name(&self, text: &str, span: Span, ctx: &mut LintContext<'_>) {
         let deprecated = in_set_ignore_case(DEPRECATED_HTML_TYPE_SELECTORS, text)
             || DEPRECATED_SVG_TYPE_SELECTORS.contains(&text);
-        if !deprecated
-            || options_matches(&self.ignore, text)
-            || standard_selector_rule(ctx, node).is_none()
-        {
+        if !deprecated || options_matches(&self.ignore, text) {
             return;
         }
-        ctx.report(
-            Self::NAME,
-            ident.span,
-            rejected_message(ident.span.slice(ctx.source)),
-        );
+        ctx.report(Self::NAME, span, rejected_message(ctx.slice(span)));
+    }
+}
+
+fn collect_fragment_tags(raw: &str, offset: u32, out: &mut Vec<(Span, String)>) {
+    let allocator = Allocator::default();
+    let mut parser = ParserBuilder::new(&allocator, raw).build();
+    let Ok(list) = parser.parse::<SelectorList>() else {
+        return;
+    };
+    collect_list_tags(&list, offset, out);
+}
+
+fn collect_list_tags(list: &SelectorList<'_>, offset: u32, out: &mut Vec<(Span, String)>) {
+    for selector in list.selectors {
+        collect_complex_tags(selector, offset, out);
+    }
+}
+
+fn collect_complex_tags(
+    selector: &ComplexSelector<'_>,
+    offset: u32,
+    out: &mut Vec<(Span, String)>,
+) {
+    for child in selector.children {
+        if let ComplexSelectorChild::CompoundSelector(compound) = child {
+            collect_compound_tags(compound, offset, out);
+        }
+    }
+}
+
+fn collect_compound_tags(
+    compound: &CompoundSelector<'_>,
+    offset: u32,
+    out: &mut Vec<(Span, String)>,
+) {
+    for selector in compound.children {
+        match selector {
+            SimpleSelector::Type(TypeSelector::TagName(tag)) => {
+                if let InterpolableIdent::Literal(ident) = &tag.name.name {
+                    let span = Span {
+                        start: offset + ident.span.start,
+                        end: offset + ident.span.end,
+                    };
+                    out.push((span, ident.name.to_string()));
+                }
+            }
+            SimpleSelector::PseudoClass(pseudo) => {
+                collect_pseudo_arg_tags(pseudo, offset, out);
+            }
+            SimpleSelector::PseudoElement(pseudo) => {
+                collect_element_arg_tags(pseudo, offset, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_pseudo_arg_tags(
+    pseudo: &PseudoClassSelector<'_>,
+    offset: u32,
+    out: &mut Vec<(Span, String)>,
+) {
+    let Some(arg) = &pseudo.arg else {
+        return;
+    };
+    match &arg.kind {
+        PseudoClassSelectorArgKind::SelectorList(list) => {
+            for selector in list.selectors {
+                collect_complex_tags(selector, offset, out);
+            }
+        }
+        PseudoClassSelectorArgKind::RelativeSelectorList(list) => {
+            for relative in list.selectors {
+                collect_complex_tags(&relative.complex_selector, offset, out);
+            }
+        }
+        PseudoClassSelectorArgKind::CompoundSelectorList(list) => {
+            for compound in list.selectors {
+                collect_compound_tags(compound, offset, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_element_arg_tags(
+    pseudo: &PseudoElementSelector<'_>,
+    offset: u32,
+    out: &mut Vec<(Span, String)>,
+) {
+    let Some(arg) = &pseudo.arg else {
+        return;
+    };
+    match &arg.kind {
+        PseudoElementSelectorArgKind::CompoundSelector(compound) => {
+            collect_compound_tags(compound, offset, out);
+        }
+        PseudoElementSelectorArgKind::CompoundSelectorList(list) => {
+            for compound in list.selectors {
+                collect_compound_tags(compound, offset, out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -176,25 +264,56 @@ impl CssRule for SelectorNoDeprecated {
     }
 
     fn run<'a>(&self, node: &AstNode<'a>, ctx: &mut LintContext<'a>) {
-        match node.kind() {
-            AstKind::PseudoClassSelector(pseudo) => {
-                self.check_pseudo(node, pseudo.span, &pseudo.name, false, ctx);
+        let AstKind::SelectorList(list) = node.kind() else {
+            return;
+        };
+        let Some(own) = standard_selector_rule(ctx, node) else {
+            return;
+        };
+        if list.span != own.span {
+            return;
+        }
+        let mut fragment_tags: Vec<(Span, String)> = Vec::new();
+        for descendant in ctx.nodes().descendants(node.id()) {
+            match descendant.kind() {
+                AstKind::PseudoClassSelector(pseudo) => {
+                    self.check_pseudo(pseudo.span, &pseudo.name, false, ctx);
+                    if let Some(arg) = &pseudo.arg
+                        && let PseudoClassSelectorArgKind::TokenSeq(tokens) = &arg.kind
+                    {
+                        let raw = ctx.slice(tokens.span);
+                        collect_fragment_tags(raw, tokens.span.start, &mut fragment_tags);
+                    }
+                }
+                AstKind::PseudoElementSelector(pseudo) => {
+                    self.check_pseudo(pseudo.span, &pseudo.name, true, ctx);
+                    if let Some(arg) = &pseudo.arg
+                        && let PseudoElementSelectorArgKind::TokenSeq(tokens) = &arg.kind
+                    {
+                        let raw = ctx.slice(tokens.span);
+                        collect_fragment_tags(raw, tokens.span.start, &mut fragment_tags);
+                    }
+                }
+                _ => {}
             }
-            AstKind::PseudoElementSelector(pseudo) => {
-                self.check_pseudo(node, pseudo.span, &pseudo.name, true, ctx);
+        }
+        let mut tags: Vec<(Span, String)> = Vec::new();
+        for descendant in ctx.nodes().descendants(node.id()) {
+            if let AstKind::TagNameSelector(tag) = descendant.kind()
+                && let InterpolableIdent::Literal(ident) = &tag.name.name
+            {
+                tags.push((ident.span, ident.name.to_string()));
             }
-            AstKind::TagNameSelector(tag) => {
-                self.check_type(node, &tag.name.name, ctx);
-            }
-            _ => {}
+        }
+        tags.append(&mut fragment_tags);
+        tags.sort_by_key(|(span, _)| span.start);
+        for (span, text) in tags {
+            self.check_type_name(&text, span, ctx);
         }
     }
 }
 
-crate::impl_rule_runner!(
-    SelectorNoDeprecated,
-    run = [PseudoClassSelector, PseudoElementSelector, TagNameSelector]
-);
+crate::impl_rule_runner!(SelectorNoDeprecated, run = [SelectorList]);
 
 #[cfg(test)]
 mod tests {
@@ -259,21 +378,20 @@ mod tests {
             reject("popup {}", None, rejected("popup"), (1, 1, 1, 6)),
             reject("POPUP {}", None, rejected("POPUP"), (1, 1, 1, 6)),
             reject("abbr, popup {}", None, rejected("popup"), (1, 7, 1, 12)),
-            // stylelint also reports `popup` here; the parser keeps the
-            // argument of `:contains()` as raw tokens, so only the pseudo-class
-            // is visible.
-            reject(
+            reject_warnings(
                 ":contains(popup) {}",
                 None,
-                rejected(":contains"),
-                (1, 1, 1, 10),
+                vec![
+                    (rejected(":contains"), (1, 1, 1, 10)),
+                    (rejected("popup"), (1, 11, 1, 16)),
+                ],
             ),
             reject_warnings(
                 "shadow:fullscreen-ancestor {}",
                 None,
                 vec![
-                    (rejected("shadow"), (1, 1, 1, 7)),
                     (rejected(":fullscreen-ancestor"), (1, 7, 1, 27)),
+                    (rejected("shadow"), (1, 1, 1, 7)),
                 ],
             ),
             reject(
