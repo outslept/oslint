@@ -400,6 +400,17 @@ fn patch_parse_error(source: &str, error: &ParseError) -> Option<String> {
                 return String::from_utf8(out).ok();
             }
         }
+        ErrorKind::ExpectSimpleSelector if start < bytes.len() && bytes[start] == b'{' => {
+            // Trailing comma before `{`: PostCSS drops the empty selector slot.
+            let mut comma = start;
+            while comma > 0 && bytes[comma - 1].is_ascii_whitespace() {
+                comma -= 1;
+            }
+            if comma > 0 && bytes[comma - 1] == b',' {
+                out[comma - 1] = b' ';
+                return String::from_utf8(out).ok();
+            }
+        }
         ErrorKind::ExpectOneOf(_, actual) if matches!(*actual, "$var" | "%") && start < end => {
             if matches!(bytes[start], b'$' | b'%') {
                 out[start] = b'x';
@@ -926,6 +937,17 @@ mod tests {
             "{:?}",
             pass.warnings
         );
+    }
+
+    #[test]
+    fn a_trailing_comma_in_a_selector_list_is_tolerated_like_postcss() {
+        let config = r#"{"rules":{"no-descending-specificity":true}}"#;
+        let source = "b a, { color: red; } a, { color: red; }";
+        let pass = lint(source, config);
+        assert!(pass.parse_error.is_none(), "{:?}", pass.parse_error);
+        assert_eq!(pass.warnings.len(), 1, "{:?}", pass.warnings);
+        assert_eq!(pass.warnings[0].line, 1);
+        assert_eq!(pass.warnings[0].column, 22);
     }
 
     // ---- BOM -------------------------------------------------------------------------
