@@ -5,30 +5,29 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 167/233 (71.67%)
-strict_pass_rate:     11814/12098 (97.65%)
-lenient_pass_rate:    11853/12098 (97.97%)
-accounting_balance:   extracted=12253 = strict(11814) + perr(39) + failed(245) + panic(0) + skip_syntax(150) + skip_flag(5)
+rules_100_pct_strict: 176/233 (75.54%)
+strict_pass_rate:     11898/12098 (98.35%)
+lenient_pass_rate:    11928/12098 (98.59%)
+accounting_balance:   extracted=12253 = strict(11898) + perr(30) + failed(170) + panic(0) + skip_syntax(150) + skip_flag(5)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8711     39     107      0       4   98.35%
-scss               2940     2940     2805      0     135      0       0   95.41%
+css                8861     8857     8742     30      85      0       4   98.70%
+scss               2940     2940     2858      0      82      0       0   97.21%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      294      0       3      0       1   98.99%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    11814     39     245      0     155   97.65%
+total             12253    12098    11898     30     170      0     155   98.35%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
-UnsupportedConfig               1     0.41%
-ParseErrorOnAccept            160    65.31%
-ParseErrorOnReject             76    31.02%
-WarningCount                    6     2.45%
-Fix                             2     0.82%
+UnsupportedConfig               1     0.59%
+ParseErrorOnAccept            108    63.53%
+ParseErrorOnReject             55    32.35%
+WarningCount                    6     3.53%
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -40,7 +39,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] at-rule-descriptor-no-unknown                      22     22     0      0     0     1   100.0%
 [PASS ] at-rule-descriptor-value-no-unknown                19     19     0      0     0     1   100.0%
 [PASS ] at-rule-disallowed-list                            15     15     0      0     0     0   100.0%
-[FAIL ] at-rule-empty-line-before                         357    360     0      3     0     0    99.2%
+[PASS ] at-rule-empty-line-before                         360    360     0      0     0     0   100.0%
 [PASS ] at-rule-no-deprecated                              14     14     0      0     0     0   100.0%
 [FAIL ] at-rule-no-unknown                                 44     46     0      2     0     0    95.7%
 [PASS ] at-rule-no-vendor-prefix                           12     12     0      0     0     0   100.0%
@@ -64,7 +63,7 @@ status  rule                                           strict   eval  perr faile
 [FAIL ] custom-media-pattern                               14     18     2      2     0     0    77.8%
 [PASS ] custom-property-empty-line-before                 115    115     0      0     0     1   100.0%
 [PERR ] custom-property-no-missing-var-function            49     50     1      0     0     0    98.0%
-[FAIL ] custom-property-pattern                            26     30     3      1     0     0    86.7%
+[FAIL ] custom-property-pattern                            28     30     1      1     0     0    93.3%
 [PASS ] declaration-block-no-duplicate-custom-properties     19     19     0      0     0    13   100.0%
 [PASS ] declaration-block-no-duplicate-properties         114    114     0      0     0    10   100.0%
 [PASS ] declaration-block-no-redundant-longhand-properties     98     98     0      0     0     9   100.0%
@@ -78,7 +77,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] declaration-property-value-allowed-list            12     12     0      0     0     0   100.0%
 [PASS ] declaration-property-value-disallowed-list         31     31     0      0     0     0   100.0%
 [PASS ] declaration-property-value-keyword-no-deprecated     22     22     0      0     0     0   100.0%
-[FAIL ] declaration-property-value-no-unknown             180    183     1      2     0     0    98.4%
+[FAIL ] declaration-property-value-no-unknown             181    183     1      1     0     0    98.9%
 [PASS ] display-notation                                   26     26     0      0     0     0   100.0%
 [PASS ] font-family-name-quotes                           152    152     0      0     0     0   100.0%
 [PASS ] font-family-no-duplicate-names                     20     20     0      0     0     0   100.0%
@@ -101,7 +100,7 @@ status  rule                                           strict   eval  perr faile
 [FAIL ] keyframe-selector-notation                         62     63     0      1     0     0    98.4%
 [PASS ] keyframes-name-pattern                             11     11     0      0     0     0   100.0%
 [PASS ] layer-name-pattern                                 19     19     0      0     0     0   100.0%
-[FAIL ] length-zero-no-unit                               115    124     0      9     0     0    92.7%
+[FAIL ] length-zero-no-unit                               121    124     0      3     0     0    97.6%
 [PASS ] less__color-hex-case                                8      8     0      0     0     0   100.0%
 [PASS ] less__color-no-hex                                  9      9     0      0     0     0   100.0%
 [FAIL ] less__container-name-pattern                       18     19     0      1     0     0    94.7%
@@ -148,15 +147,15 @@ status  rule                                           strict   eval  perr faile
 [PASS ] rule-nesting-at-rule-required-list                  9      9     0      0     0     0   100.0%
 [PASS ] rule-selector-property-disallowed-list             25     25     0      0     0     0   100.0%
 [PASS ] scss__at-each-key-value-single-line                22     22     0      0     0     0   100.0%
-[FAIL ] scss__at-else-closing-brace-newline-after          12     20     0      8     0     0    60.0%
-[FAIL ] scss__at-else-closing-brace-space-after             5     23     0     18     0     0    21.7%
-[FAIL ] scss__at-else-empty-line-before                     3      4     0      1     0     0    75.0%
-[FAIL ] scss__at-else-if-parentheses-space-before           2     23     0     21     0     0     8.7%
+[PASS ] scss__at-else-closing-brace-newline-after          20     20     0      0     0     0   100.0%
+[PASS ] scss__at-else-closing-brace-space-after            23     23     0      0     0     0   100.0%
+[PASS ] scss__at-else-empty-line-before                     4      4     0      0     0     0   100.0%
+[PASS ] scss__at-else-if-parentheses-space-before          23     23     0      0     0     0   100.0%
 [PASS ] scss__at-extend-no-missing-placeholder              7      7     0      0     0     0   100.0%
 [PASS ] scss__at-function-named-arguments                 111    111     0      0     0     0   100.0%
 [PASS ] scss__at-function-parentheses-space-before         20     20     0      0     0     0   100.0%
 [FAIL ] scss__at-function-pattern                          30     32     0      2     0     0    93.8%
-[FAIL ] scss__at-if-closing-brace-newline-after            20     24     0      4     0     0    83.3%
+[PASS ] scss__at-if-closing-brace-newline-after            24     24     0      0     0     0   100.0%
 [PASS ] scss__at-if-closing-brace-space-after              22     22     0      0     0     0   100.0%
 [PASS ] scss__at-if-no-null                                14     14     0      0     0     0   100.0%
 [FAIL ] scss__at-import-partial-extension-allowed-list     32     34     0      2     0     0    94.1%
@@ -168,7 +167,7 @@ status  rule                                           strict   eval  perr faile
 [FAIL ] scss__at-mixin-pattern                             32     33     0      1     0     0    97.0%
 [PASS ] scss__at-root-no-redundant                         21     21     0      0     0     0   100.0%
 [PASS ] scss__at-rule-conditional-no-parentheses           20     20     0      0     0     0   100.0%
-[FAIL ] scss__at-rule-no-unknown                           43     44     0      1     0     0    97.7%
+[PASS ] scss__at-rule-no-unknown                           44     44     0      0     0     0   100.0%
 [PASS ] scss__at-use-no-redundant-alias                    20     20     0      0     0     0   100.0%
 [PASS ] scss__at-use-no-unnamespaced                        7      7     0      0     0     0   100.0%
 [PASS ] scss__block-no-redundant-nesting                   12     12     0      0     0     0   100.0%
@@ -176,7 +175,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] scss__comment-no-loud                               8      8     0      0     0     0   100.0%
 [PASS ] scss__declaration-nested-properties                52     52     0      0     0     0   100.0%
 [PASS ] scss__declaration-nested-properties-no-divided-groups     24     24     0      0     0     0   100.0%
-[FAIL ] scss__declaration-property-value-no-unknown       192    193     0      1     0     0    99.5%
+[PASS ] scss__declaration-property-value-no-unknown       193    193     0      0     0     0   100.0%
 [PASS ] scss__dimension-no-non-numeric-values              77     77     0      0     0     0   100.0%
 [PASS ] scss__dollar-variable-colon-newline-after          56     56     0      0     0     0   100.0%
 [FAIL ] scss__dollar-variable-colon-space-after            53     55     0      2     0     0    96.4%
@@ -255,7 +254,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] selector-type-no-unknown                           93     93     0      0     0     2   100.0%
 [PASS ] shorthand-property-no-redundant-values            104    104     0      0     0     0   100.0%
 [FAIL ] string-no-newline                                  11     21     5      5     0     3    52.4%
-[FAIL ] syntax-string-no-invalid                            1     19     7     11     0     0     5.3%
+[PASS ] syntax-string-no-invalid                           19     19     0      0     0     0   100.0%
 [PASS ] time-min-milliseconds                             104    104     0      0     0     0   100.0%
 [PASS ] unit-allowed-list                                  72     72     0      0     0     0   100.0%
 [PERR ] unit-disallowed-list                              109    110     1      0     0     0    99.1%

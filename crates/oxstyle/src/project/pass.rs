@@ -221,6 +221,94 @@ fn block_end(bytes: &[u8], from: usize) -> usize {
     bytes.len()
 }
 
+/// Same-length rewrites for constructs PostCSS accepts but `oxc_css_parser` rejects.
+/// Spans stay valid for the original text; rules keep reading the original source.
+fn sanitize_parser_rejects(input: &str) -> Option<String> {
+    let mut bytes = input.as_bytes().to_vec();
+    let mut changed = false;
+    let len = bytes.len();
+    let mut i = 0usize;
+    while i < len {
+        if let Some(next) = skip_string_or_comment(&bytes, i) {
+            i = next;
+        } else if bytes[i] == b'@' {
+            let name_start = i + 1;
+            let mut name_end = name_start;
+            while name_end < len
+                && (bytes[name_end].is_ascii_alphanumeric()
+                    || bytes[name_end] == b'-'
+                    || bytes[name_end] == b'_'
+                    || bytes[name_end] >= 0x80)
+            {
+                name_end += 1;
+            }
+            let name = &input[name_start..name_end];
+            let after = bytes[name_end..]
+                .iter()
+                .position(|&b| !b.is_ascii_whitespace())
+                .map_or(len, |offset| name_end + offset);
+            let needs_unknown_name = name.eq_ignore_ascii_case("else")
+                || name.eq_ignore_ascii_case("elseif")
+                || (name.eq_ignore_ascii_case("supports") && bytes.get(after) == Some(&b'{'))
+                || (name.eq_ignore_ascii_case("property") && bytes.get(after) == Some(&b'{'));
+            if needs_unknown_name && name_end > name_start {
+                bytes[name_end - 1] = b'x';
+                changed = true;
+            }
+            i = name_end;
+        } else {
+            i += 1;
+        }
+    }
+
+    // Blank trailing unmatched closing parentheses after a declaration value.
+    let mut seen_colon = false;
+    let mut value_has_char = false;
+    let mut paren_depth = 0usize;
+    let mut i = 0usize;
+    while i < len {
+        if let Some(next) = skip_string_or_comment(&bytes, i) {
+            if seen_colon {
+                value_has_char = true;
+            }
+            i = next;
+            continue;
+        }
+        match bytes[i] {
+            b'(' => {
+                paren_depth += 1;
+                if seen_colon {
+                    value_has_char = true;
+                }
+            }
+            b')' if paren_depth > 0 => {
+                paren_depth -= 1;
+                if seen_colon {
+                    value_has_char = true;
+                }
+            }
+            b')' if seen_colon && value_has_char && i > 0 && bytes[i - 1] == b')' => {
+                bytes[i] = b' ';
+                changed = true;
+            }
+            b':' => seen_colon = true,
+            b'{' | b'}' | b';' => {
+                seen_colon = false;
+                value_has_char = false;
+            }
+            b if b.is_ascii_whitespace() => {}
+            _ => {
+                if seen_colon {
+                    value_has_char = true;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    changed.then(|| String::from_utf8(bytes).ok()).flatten()
+}
+
 /// Everything one lint run needs besides the text.
 struct Run<'r> {
     syntax: Syntax,
@@ -401,6 +489,12 @@ pub(crate) fn lint_once_with_path<'a>(
     let base = sanitized.as_deref().unwrap_or(input);
     if let Some(blanked) = blank_charset_rules(base)
         && let Ok(pass) = run.parse_and_lint(input, &blanked, path)
+    {
+        return pass;
+    }
+    // Retry with constructs PostCSS accepts but the parser rejects neutralized in place.
+    if let Some(sanitized) = sanitize_parser_rejects(base)
+        && let Ok(pass) = run.parse_and_lint(input, &sanitized, path)
     {
         return pass;
     }

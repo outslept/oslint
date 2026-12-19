@@ -198,7 +198,9 @@ crate::impl_rule_runner!(SyntaxStringNoInvalid, both = [AtRule]);
 
 impl SyntaxStringNoInvalid {
     fn check_at_rule<'a>(&self, at_rule: &'a AtRule<'a>, ctx: &mut LintContext<'a>) {
-        if at_rule.name.name.eq_ignore_ascii_case("property")
+        if ctx
+            .slice(at_rule.name.span)
+            .eq_ignore_ascii_case("property")
             && let Some(block) = &at_rule.block
         {
             self.check_block(block, 0, ctx);

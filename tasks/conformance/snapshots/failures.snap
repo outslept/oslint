@@ -3,12 +3,9 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 245 (failed: 245, panic: 0)
+# total_failures: 170 (failed: 170, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
-ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
-ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#1]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n\n  @media {}\n}
-Fix                   at-rule-empty-line-before[g5.reject#0]           (css ) expected fixed="@supports {\\n  @media {}\\n\\n  @media{}\\n}", got "@supports {\\n  @media {}\\n  @media{}\\n}" | code: @supports {\n  @media {}\n  @media{}\n}
 ParseErrorOnAccept    at-rule-no-unknown[g0.accept#4]                  (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: @container (min-width: 700px)
 ParseErrorOnAccept    at-rule-no-unknown[g0.accept#5]                  (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: @CONTAINER (min-width: 500px)
 ParseErrorOnAccept    at-rule-prelude-no-invalid[g0.accept#5]          (css ) parse error: expect token `{`, but found `,` (CssSyntaxError) | code: @property --foo, --bar {}
@@ -23,7 +20,6 @@ ParseErrorOnAccept    custom-media-pattern[g2.accept#1]                (css ) pa
 ParseErrorOnAccept    custom-property-pattern[g4.accept#1]             (css ) parse error: expect token `{`, but found `,` (CssSyntaxError) | code: @property --foo, --bar {}
 ParseErrorOnReject    declaration-empty-line-before[g2.reject#3]       (less) parse error: expect token `(`, but found `{` (CssSyntaxError) | code: a{\n $var: 15px;\n @{var}: 15px;}
 ParseErrorOnAccept    declaration-property-value-no-unknown[g0.accept#39] (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { color: ); }
-ParseErrorOnAccept    declaration-property-value-no-unknown[g0.accept#94] (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<color>"; }
 ParseErrorOnAccept    function-url-quotes[g0.accept#33]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable + 'foo.css');
 ParseErrorOnAccept    function-url-quotes[g0.accept#34]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable + "foo.css");
 ParseErrorOnAccept    function-url-quotes[g0.accept#35]                (css ) parse error: expect token `)`, but found `+` (CssSyntaxError) | code: @import url('foo.css' + $variable);
@@ -38,15 +34,9 @@ ParseErrorOnAccept    function-url-quotes[g1.accept#23]                (css ) pa
 ParseErrorOnAccept    function-url-quotes[g1.accept#24]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable-one + "foo.css" + $variable-two);
 ParseErrorOnAccept    function-url-quotes[g6.accept#2]                 (scss) parse error: expect token `$var`, but found `)` (CssSyntaxError) | code: @forward "module" with (\n\t// foo\n)
 ParseErrorOnAccept    keyframe-selector-notation[g0.accept#7]          (css ) parse error: keyframe block is expected (CssSyntaxError) | code: @keyframes foo { .from {} }
-ParseErrorOnAccept    length-zero-no-unit[g0.accept#4]                 (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { padding: calc(1in + 0in * 2)) 0 calc(0px) 0 }
-ParseErrorOnAccept    length-zero-no-unit[g0.accept#8]                 (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: max(100vw, 0rem)); }
-ParseErrorOnAccept    length-zero-no-unit[g0.accept#9]                 (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: calc(max(100vw, 0rem))); }
-ParseErrorOnAccept    length-zero-no-unit[g0.accept#10]                (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: min(100vw, 0rem)); }
-ParseErrorOnAccept    length-zero-no-unit[g0.accept#11]                (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: calc(min(100vw, 0rem))); }
 ParseErrorOnAccept    length-zero-no-unit[g0.accept#12]                (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: clamp(50rem, 50vw, 0rem))); }
 ParseErrorOnAccept    length-zero-no-unit[g0.accept#13]                (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: calc(clamp(50rem, 50vw, 0rem)))); }
 ParseErrorOnAccept    length-zero-no-unit[g0.accept#29]                (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: @media (min-width: 0)
-Fix                   length-zero-no-unit[g0.reject#12]                (css ) expected fixed="a { padding: calc(1in + 0in * 2)) 0 calc(0px) 0; }", got "a { padding: calc(1in + 0in * 2)) 0in calc(0px) 0px; }" | code: a { padding: calc(1in + 0in * 2)) 0in calc(0px) 0px; }
 ParseErrorOnAccept    less/container-name-pattern[g0.accept#7]         (less) parse error: expect token `{`, but found `<ident>` (CssSyntaxError) | code: @container foo-test and (width > 500px) {}
 ParseErrorOnAccept    no-descending-specificity[g0.accept#18]          (css ) parse error: simple selector is expected (CssSyntaxError) | code: .selector, { color: red; }
 ParseErrorOnReject    no-descending-specificity[g0.reject#1]           (css ) parse error: simple selector is expected (CssSyntaxError) | code: b a, { color: red; } a, { color: red; }
@@ -58,67 +48,13 @@ ParseErrorOnAccept    no-irregular-whitespace[g0.accept#41]            (css ) pa
 ParseErrorOnAccept    no-irregular-whitespace[g0.accept#42]            (css ) parse error: expect token `{`, but found `<eof>` (CssSyntaxError) | code: :is(input[type="checkbox "])
 ParseErrorOnAccept    no-irregular-whitespace[g0.accept#47]            (css ) parse error: invalid An+B syntax (CssSyntaxError) | code: :nth-child(" 2n+ 1 ")
 ParseErrorOnAccept    no-unknown-custom-properties[g0.accept#5]        (css ) parse error: expect token `{`, but found `,` (CssSyntaxError) | code: @property --foo, --bar { syntax: "<color>"; inherits: false; initial-value: #f00; }\na { color: var(-...
-ParseErrorOnAccept    scss/at-else-closing-brace-newline-after[g0.accept#2] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else if {\n\n      } @else {}\n\n      width: 10px;\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-newline-after[g0.accept#3] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else if { } @else { }\n\n      width: 10px;\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-newline-after[g0.reject#1] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else if { }\n      @else { }\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-newline-after[g0.reject#2] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else { }\n\n      @else { }\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-newline-after[g1.accept#2] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else if {\n\n      } @else {}\n\n      width: 10px;\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-newline-after[g1.accept#3] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else if { } @else { }\n\n      width: 10px;\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-newline-after[g1.reject#1] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else if { }\n      @else { }\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-newline-after[g1.reject#2] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else { }\n\n      @else { }\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g0.accept#5] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else ($x ==2) {}@include x;\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g0.accept#6] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: @if ($x == 1) {} @else ($x ==2) {}
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g0.accept#7] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else ($x ==2) {\n\n      } @include x;\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-space-after[g0.reject#0] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else ($x ==2) {\n\n      }@else {}\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-space-after[g0.reject#1] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else ($x ==2) {\n\n      }\n      @else { }\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-space-after[g0.reject#2] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else ($x ==2) {\n\n      }\n      @else { }\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-space-after[g0.reject#3] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @else ($x ==2) {\n\n      }  @else { }\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g1.accept#0] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {} @else ($x ==2) {}\n      width: 10px;\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g1.accept#1] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {} @else ($x ==2) {}width: 10px;\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g1.accept#2] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {} @else ($x ==2) {} width: 10px;\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g1.accept#3] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {} @else ($x ==2) {\n\n      }@else {}\n\n      width: 10px;\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g1.accept#4] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) { }    @else ($x ==2) {}@else { }\n\n      width: 10px;\n    }
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g1.accept#5] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: @if ($x == 1) {} @else ($x ==2) {}
-ParseErrorOnAccept    scss/at-else-closing-brace-space-after[g1.accept#6] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else ($x ==2) {} @include x;\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-space-after[g1.reject#0] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {} @else ($x ==2) {\n\n      } @else {}\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-space-after[g1.reject#1] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {} @else ($x ==2) {\n\n      }\n      @else { }\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-space-after[g1.reject#2] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {} @else ($x ==2) {\n\n      }\n      @else { }\n    }
-ParseErrorOnReject    scss/at-else-closing-brace-space-after[g1.reject#3] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @else ($x ==2) {}  @else { }\n    }
-ParseErrorOnAccept    scss/at-else-empty-line-before[g0.accept#1]      (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: a {\n     @if ($x == 1) {\n        // ...\n      }\n      @else ($x == 2) {\n        // ...\n      }\n    }
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g0.accept#0] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if ($bar) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g0.accept#1] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if $bar {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g0.accept#2] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if ($bar == 0 or ($bar > 5 and $bar < 10)) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g0.accept#3] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if ($bar == 0 or($bar > 5 and $bar < 10)) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g0.accept#4] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if $bar == 0 or ($bar > 5 and $bar < 10) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g0.accept#5] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if $bar == 0 or($bar > 5 and $bar < 10) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g0.reject#0] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else\n      if\n      ($foo) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g0.reject#1] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if($foo) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g0.reject#2] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if  ($foo) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g0.reject#3] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if($bar == 0 or ($bar > 5 and $bar < 10)) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g1.accept#0] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if($bar) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g1.accept#1] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if $bar {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g1.accept#2] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if($bar == 0 or ($bar > 5 and $bar < 10)) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g1.accept#3] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if($bar == 0 or($bar > 5 and $bar < 10)) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g1.accept#4] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if $bar == 0 or ($bar > 5 and $bar < 10) {\n      }\n    
-ParseErrorOnAccept    scss/at-else-if-parentheses-space-before[g1.accept#5] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if $bar == 0 or($bar > 5 and $bar < 10) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g1.reject#0] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else\n      if\n      ($foo) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g1.reject#1] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if ($foo) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g1.reject#2] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if ($bar == 0 or ($bar > 5 and $bar < 10)) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g1.reject#3] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if  ($foo) {\n      }\n    
-ParseErrorOnReject    scss/at-else-if-parentheses-space-before[g1.reject#4] (scss) parse error: Sass `@else` at-rule is disallowed here (CssSyntaxError) | code: \n      @else if  ($bar == 0 or ($bar > 5 and $bar < 10)) {\n      }\n    
 ParseErrorOnReject    scss/at-function-pattern[g2.reject#3]            (scss) parse error: expect token `<ident>`, but found `<number>` (CssSyntaxError) | code: \n        @function 1\n        foo\n        ($p) {\n        }\n      
 ParseErrorOnAccept    scss/at-function-pattern[g4.accept#1]            (scss) parse error: expect token `(`, but found `{` (CssSyntaxError) | code: @function Foo-barBaz {}
-ParseErrorOnAccept    scss/at-if-closing-brace-newline-after[g0.accept#3] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @elseif {\n\n      } @else {}\n\n      width: 10px;\n    }
-ParseErrorOnAccept    scss/at-if-closing-brace-newline-after[g0.accept#5] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @elseif { } @else { }\n\n      width: 10px;\n    }
-ParseErrorOnAccept    scss/at-if-closing-brace-newline-after[g1.accept#3] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) {\n\n      } @elseif {\n\n      } @else {}\n\n      width: 10px;\n    }
-ParseErrorOnAccept    scss/at-if-closing-brace-newline-after[g1.accept#5] (scss) parse error: component value is expected (CssSyntaxError) | code: a {\n      @if ($x == 1) { } @elseif { } @else { }\n\n      width: 10px;\n    }
 ParseErrorOnAccept    scss/at-import-partial-extension-allowed-list[g1.accept#9] (scss) parse error: expect token `<string>`, but found `<ident>` (CssSyntaxError) | code: \n      @import _file.scss tv, screen;\n    
 ParseErrorOnAccept    scss/at-import-partial-extension-allowed-list[g1.accept#10] (scss) parse error: expect token `<string>`, but found `<ident>` (CssSyntaxError) | code: \n      @import _file.scss tv,screen;\n    
 ParseErrorOnAccept    scss/at-import-partial-extension-disallowed-list[g0.accept#13] (scss) parse error: expect token `<string>`, but found `<ident>` (CssSyntaxError) | code: \n      @import _file.scss tv, screen;\n    
 ParseErrorOnAccept    scss/at-import-partial-extension-disallowed-list[g0.accept#14] (scss) parse error: expect token `<string>`, but found `<ident>` (CssSyntaxError) | code: \n      @import _file.scss tv,screen;\n    
 ParseErrorOnReject    scss/at-mixin-pattern[g2.reject#3]               (scss) parse error: expect token `<ident>`, but found `<number>` (CssSyntaxError) | code: \n        @mixin 1\n        foo\n        ($p) {\n        }\n      
-ParseErrorOnAccept    scss/at-rule-no-unknown[g0.accept#29]            (scss) parse error: component value is expected (CssSyntaxError) | code: @if ($i) {} @else if {} @else {}
-ParseErrorOnAccept    scss/declaration-property-value-no-unknown[g0.accept#79] (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<color>"; }
 ParseErrorOnAccept    scss/dollar-variable-colon-space-after[g0.accept#8] (scss) parse error: expect token `<ident>`, but found `(` (CssSyntaxError) | code: @function ($a:10) {}
 ParseErrorOnAccept    scss/dollar-variable-colon-space-after[g3.accept#8] (scss) parse error: expect token `<ident>`, but found `(` (CssSyntaxError) | code: @function ($a:10) {}
 ParseErrorOnAccept    scss/dollar-variable-colon-space-before[g0.accept#6] (scss) parse error: expect token `<ident>`, but found `(` (CssSyntaxError) | code: @function ($a:10) {}
@@ -239,14 +175,3 @@ UnsupportedConfig     string-no-newline[g1.accept#0]                   (scss) un
 ParseErrorOnAccept    string-no-newline[g3.accept#0]                   (css ) parse error: expect token `<ident>`, but found `<bad string>` (CssSyntaxError) | code: @import 'foo\n.css';
 ParseErrorOnAccept    string-no-newline[g3.accept#1]                   (css ) parse error: expect token `<ident>`, but found `<bad string>` (CssSyntaxError) | code: @import 'foo\r\n.css';
 ParseErrorOnAccept    string-no-newline[g3.accept#2]                   (css ) parse error: expect token `<ident>`, but found `<bad string>` (CssSyntaxError) | code: @import 'foo\n.css';
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#0]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property {}
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#2]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<color>"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#3]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<length> | <percentage>"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#4]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<color>+"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#5]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<length>#"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#6]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<length> | <color># | <percentage>"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#7]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "small | medium | large"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#8]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<length> | auto"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#9]            (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "foo | <color>"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#10]           (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<length> | <color>#"; }
-ParseErrorOnAccept    syntax-string-no-invalid[g0.accept#11]           (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "*"; }

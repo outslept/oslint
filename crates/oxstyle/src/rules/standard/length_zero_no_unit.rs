@@ -891,15 +891,14 @@ mod tests {
     }
 
     #[test]
-    fn a_stray_closing_paren_skips_the_autofix_differs_from_stylelint() {
+    fn a_stray_closing_paren_is_fixed() {
         // Stylelint (postcss) accepts the stray `)` and fixes both zeros to
-        // `a { padding: calc(1in + 0in * 2)) 0 calc(0px) 0; }`. The parser rejects the
-        // input (`KNOWN_PARSE_FAILURES`), so the warnings come from the raw-text fallback
-        // and the autofix is skipped (D10). Edit info follows Stylelint: only the first
-        // warning keeps it, because both fixes name the same declaration as their node.
+        // `a { padding: calc(1in + 0in * 2)) 0 calc(0px) 0; }`. The parser retry blanks
+        // the extra `)` while rules read the original text. Only the first warning keeps
+        // edit info, because both fixes name the same declaration as their node.
         let fail = [reject_warnings(
             "a { padding: calc(1in + 0in * 2)) 0in calc(0px) 0px; }",
-            None,
+            Some("a { padding: calc(1in + 0in * 2)) 0 calc(0px) 0; }"),
             vec![
                 (REJECTED_MESSAGE.to_string(), (1, 36, 1, 38)),
                 (REJECTED_MESSAGE.to_string(), (1, 50, 1, 52)),

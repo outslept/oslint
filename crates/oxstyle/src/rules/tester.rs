@@ -396,12 +396,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Scss, "a { #{$p}: green !imprtant; }"),
     // `!important` is expected
     (Syntax::Scss, "a { color: #{$green} !imprtant; }"),
-    // expect token `'('`, but found `{`
-    (Syntax::Css, "@supports {\n  @media {}\n}"),
-    // expect token `'('`, but found `{`
-    (Syntax::Css, "@supports {\n\n  @media {}\n}"),
-    // expect token `'('`, but found `{`
-    (Syntax::Css, "@supports {\n  @media {}\n  @media{}\n}"),
     // expect token `{`, but found `,`
     (Syntax::Css, "@property --foo, --bar {}"),
     // expect token `;`, but found `<string>`
@@ -437,16 +431,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Css, "@custom-media --Ape-AgeLess"),
     // expect token `{`, but found `,`
     (Syntax::Css, "@property --foo, --Bar {}"),
-    // expect token `;`, but found `)`
-    (
-        Syntax::Css,
-        ":root { --foo-color: #f00; } a { color: VAR(--boo-color)); }",
-    ),
-    // expect token `;`, but found `)`
-    (
-        Syntax::Css,
-        ":root { --foo-color: #f00; } a { color: var(--boo-color), var(--boo-sub-color)); }",
-    ),
     // expect token `{`, but found `,`
     (Syntax::Css, "@property --foo, --bar {} a { color: --bar; }"),
     // expect token `<ident>`, but found `<at-keyword>`
@@ -488,26 +472,12 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Scss, "a { transform: ${scale}(1); }"),
     (Syntax::Scss, "a { transform: ${fn}(1); }"),
     (Syntax::Scss, "@forward \"module\" with (\n\t// foo\n)"),
-    (
-        Syntax::Css,
-        "a { padding: calc(1in + 0in * 2)) 0 calc(0px) 0 }",
-    ),
-    (Syntax::Css, "a { right: max(100vw, 0rem)); }"),
-    (Syntax::Css, "a { right: calc(max(100vw, 0rem))); }"),
-    (Syntax::Css, "a { right: min(100vw, 0rem)); }"),
-    (Syntax::Css, "a { right: calc(min(100vw, 0rem))); }"),
     (Syntax::Css, "a { right: clamp(50rem, 50vw, 0rem))); }"),
     (
         Syntax::Css,
         "a { right: calc(clamp(50rem, 50vw, 0rem)))); }",
     ),
     (Syntax::Css, "@media (min-width: 0)"),
-    (
-        Syntax::Css,
-        "a { padding: calc(1in + 0in * 2)) 0in calc(0px) 0px; }",
-    ),
-    (Syntax::Css, "a { color: ); }"),
-    (Syntax::Css, "@property { syntax: \"<color>\"; }"),
     (
         Syntax::Css,
         "@property --foo, --bar { syntax: \"<color>\"; }\na { --bar: 1px; }",
@@ -626,6 +596,7 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     (Syntax::Css, "::slotted(a .foo) {}"),
     (Syntax::Css, "::slotted(> a) {}"),
     (Syntax::Css, "::slotted(a .foo) .foo {}"),
+    (Syntax::Css, "a { color: ); }"),
     // string-no-newline (CRLF variant on Windows)
     (Syntax::Css, "a[href^='one\\\r\ntwo'] { display: block; }"),
 ];

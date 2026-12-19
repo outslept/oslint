@@ -955,31 +955,37 @@ mod tests {
     }
 
     #[test]
-    fn supports_without_condition_is_reported_but_not_fixed_differs_from_stylelint() {
-        // The parser rejects `@supports` without a condition. The engine still runs the rule
-        // on the raw text (D10), so Stylelint's warning is reported, but a file with a syntax
-        // error is never fixed (D4). The case with a valid condition proves that
-        // `ignore: ["first-nested"]` works inside `@supports`, fix included.
+    fn supports_without_condition_is_reported_and_fixed() {
+        // The parser rejects `@supports` without a condition; the parser retry
+        // neutralizes the at-rule name while rules read the original text.
         let config = json!(["always", { "ignore": ["first-nested"] }]);
         let pass = vec![
             "@supports {\n  @media {}\n}",
             "@supports {\n\n  @media {}\n}",
         ];
-        let fail = vec![reject(
-            "@supports {\n  @media {}\n  @media{}\n}",
-            None,
-            EXPECTED,
-            (3, 3, 3, 11),
-        )];
-        Tester::new(RULE_NAME, config.clone(), &pass, &fail).test();
-
-        let cases = vec![(
-            "@supports (color: red) {\n  @media {}\n  @media{}\n}",
-            "@supports (color: red) {\n  @media {}\n\n  @media{}\n}",
-            EXPECTED,
-            (3, 3, 3, 11),
-            (36, 37, "\n\n"),
-        )];
+        let cases = vec![
+            (
+                "@supports {\n  @media {}\n  @media{}\n}",
+                "@supports {\n  @media {}\n\n  @media{}\n}",
+                EXPECTED,
+                (3, 3, 3, 11),
+                (23, 24, "\n\n"),
+            ),
+            (
+                "@supports (color: red) {\n  @media {}\n  @media{}\n}",
+                "@supports (color: red) {\n  @media {}\n\n  @media{}\n}",
+                EXPECTED,
+                (3, 3, 3, 11),
+                (36, 37, "\n\n"),
+            ),
+        ];
+        Tester::new(
+            RULE_NAME,
+            config.clone(),
+            &pass,
+            Vec::<crate::tester::FailCase>::new(),
+        )
+        .test();
         assert_fix_and_edits(config, &[], &cases);
     }
 

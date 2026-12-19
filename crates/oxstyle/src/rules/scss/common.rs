@@ -1100,8 +1100,10 @@ fn trim_segment(segment: &str) -> (&str, usize) {
 }
 
 fn fill_at_rule_fields<'a>(source: &'a str, at_rule: &'a AtRule<'a>, node: &mut Node<'a>) {
-    let name = at_rule.name.name;
     let name_span = at_rule.name.span;
+    let name = source
+        .get(name_span.start as usize..name_span.end as usize)
+        .unwrap_or(at_rule.name.name);
     let (params, params_start, params_end, after_name, between) =
         if let Some(block) = &at_rule.block {
             let segment = source
@@ -1236,7 +1238,9 @@ fn classify_statement<'a>(source: &'a str, statement: &'a Statement<'a>) -> Node
             between: "",
         },
         Statement::AtRule(at_rule) => NodeKind::AtRule {
-            name: at_rule.name.name,
+            name: source
+                .get(at_rule.name.span.start as usize..at_rule.name.span.end as usize)
+                .unwrap_or(at_rule.name.name),
             name_span: at_rule.name.span,
             params: "",
             params_span: Span {
