@@ -6,31 +6,31 @@
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
 rules_100_pct_strict: 166/233 (71.24%)
-strict_pass_rate:     11783/12098 (97.40%)
-lenient_pass_rate:    11822/12098 (97.72%)
-accounting_balance:   extracted=12253 = strict(11783) + perr(39) + failed(276) + panic(0) + skip_syntax(150) + skip_flag(5)
+strict_pass_rate:     11787/12098 (97.43%)
+lenient_pass_rate:    11826/12098 (97.75%)
+accounting_balance:   extracted=12253 = strict(11787) + perr(39) + failed(272) + panic(0) + skip_syntax(150) + skip_flag(5)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8680     39     138      0       4   98.00%
+css                8861     8857     8684     39     134      0       4   98.05%
 scss               2940     2940     2805      0     135      0       0   95.41%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      294      0       3      0       1   98.99%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    11783     39     276      0     155   97.40%
+total             12253    12098    11787     39     272      0     155   97.43%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
-UnsupportedConfig               1     0.36%
-ParseErrorOnAccept            160    57.97%
-ParseErrorOnReject             76    27.54%
-UnexpectedWarning               4     1.45%
-WarningCount                   27     9.78%
-Message                         6     2.17%
-Fix                             2     0.72%
+UnsupportedConfig               1     0.37%
+ParseErrorOnAccept            160    58.82%
+ParseErrorOnReject             76    27.94%
+UnexpectedWarning               1     0.37%
+WarningCount                   26     9.56%
+Message                         6     2.21%
+Fix                             2     0.74%
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -178,7 +178,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] scss__comment-no-loud                               8      8     0      0     0     0   100.0%
 [PASS ] scss__declaration-nested-properties                52     52     0      0     0     0   100.0%
 [PASS ] scss__declaration-nested-properties-no-divided-groups     24     24     0      0     0     0   100.0%
-[FAIL ] scss__declaration-property-value-no-unknown       165    193     0     28     0     0    85.5%
+[FAIL ] scss__declaration-property-value-no-unknown       169    193     0     24     0     0    87.6%
 [PASS ] scss__dimension-no-non-numeric-values              77     77     0      0     0     0   100.0%
 [PASS ] scss__dollar-variable-colon-newline-after          56     56     0      0     0     0   100.0%
 [FAIL ] scss__dollar-variable-colon-space-after            53     55     0      2     0     0    96.4%

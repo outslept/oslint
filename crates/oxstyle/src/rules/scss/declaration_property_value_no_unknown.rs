@@ -69,7 +69,7 @@ impl CssRule for ScssDeclarationPropertyValueNoUnknown {
             let AstKind::Declaration(decl) = node.kind() else {
                 continue;
             };
-            if hidden_declaration(node) {
+            if hidden_declaration(node) && !inside_sass_nesting_declaration(node, ctx) {
                 continue;
             }
             self.check_node(node, decl, &mut state, ctx);
@@ -106,27 +106,86 @@ impl ScssDeclarationPropertyValueNoUnknown {
         {
             return;
         }
-        let mut parents = Vec::new();
-        for ancestor in ctx.nodes().ancestors(node.id()) {
-            if let AstKind::Declaration(parent_decl) = ancestor.kind() {
-                let parent_prop = ctx.slice(ident_span(&parent_decl.name)).trim();
-                if parent_prop.starts_with("--") {
-                    return;
-                }
-                if !parent_prop.is_empty() {
-                    parents.push(parent_prop.to_string());
-                }
-            }
-        }
-        if parents.is_empty() {
-            self.inner.check_declaration_for(node, decl, state, ctx);
-        } else {
-            parents.reverse();
-            let compound = format!("{}-{prop}", parents.join("-"));
+        let compound = nested_property_name(node, prop, ctx);
+        if let Some(compound) = compound {
             self.inner
                 .check_declaration_for_prop(node, decl, &compound, state, ctx);
+        } else {
+            self.inner.check_declaration_for(node, decl, state, ctx);
         }
     }
+}
+
+/// Returns the compound property name when `node` sits inside a nested property,
+/// mirroring Stylelint's `isNestedProperty(parent.selector) || parent.type === "decl"`.
+fn nested_property_name(node: &AstNode<'_>, prop: &str, ctx: &LintContext<'_>) -> Option<String> {
+    let selector_part = |text: &str| {
+        let mut parts = text.split(' ');
+        let has_nested = parts.clone().any(|part| part.ends_with(':'));
+        has_nested
+            .then(|| parts.find(|part| part.ends_with(':')))
+            .flatten()
+            .map(str::to_string)
+    };
+    let parent_candidate = |kind: AstKind<'_>| -> Option<String> {
+        match kind {
+            AstKind::QualifiedRule(rule) => selector_part(ctx.slice(rule.selector.span).trim()),
+            AstKind::UnknownQualifiedRule(rule) => {
+                selector_part(ctx.slice(rule.prelude.span).trim())
+            }
+            AstKind::Declaration(parent_decl) => {
+                let name = ctx.slice(ident_span(&parent_decl.name)).trim();
+                (!name.is_empty()).then(|| name.to_string())
+            }
+            _ => None,
+        }
+    };
+
+    let mut ancestors = ctx
+        .nodes()
+        .ancestors(node.id())
+        .map(AstNode::kind)
+        .filter(|kind| {
+            !matches!(
+                kind,
+                AstKind::SimpleBlock(_) | AstKind::SassNestingDeclaration(_)
+            )
+        });
+    let first = ancestors.next()?;
+    let is_nested_parent = match first {
+        AstKind::QualifiedRule(rule) => {
+            selector_part(ctx.slice(rule.selector.span).trim()).is_some()
+        }
+        AstKind::UnknownQualifiedRule(rule) => {
+            selector_part(ctx.slice(rule.prelude.span).trim()).is_some()
+        }
+        AstKind::Declaration(_) => true,
+        _ => false,
+    };
+    if !is_nested_parent {
+        return None;
+    }
+
+    let mut compound = prop.to_string();
+    let mut current = parent_candidate(first);
+    while let Some(selector) = current {
+        if selector.starts_with("--") {
+            break;
+        }
+        let prefix = selector.replacen(':', "", 1);
+        compound = format!("{prefix}-{compound}");
+        current = ancestors.next().and_then(parent_candidate);
+    }
+    Some(compound)
+}
+
+/// Declarations inside a Sass nested property block (`font: { size: 10px }`) are
+/// descendants of the parent declaration's value, where the dispatcher normally
+/// hides declaration nodes. Stylelint's `walkDecls` still visits them.
+fn inside_sass_nesting_declaration(node: &AstNode<'_>, ctx: &LintContext<'_>) -> bool {
+    ctx.nodes()
+        .ancestors(node.id())
+        .any(|ancestor| matches!(ancestor.kind(), AstKind::SassNestingDeclaration(_)))
 }
 
 fn contains_dollar_variable(value: &str) -> bool {

@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 276 (failed: 276, panic: 0)
+# total_failures: 272 (failed: 272, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -119,11 +119,7 @@ ParseErrorOnAccept    scss/at-import-partial-extension-disallowed-list[g0.accept
 ParseErrorOnReject    scss/at-mixin-pattern[g2.reject#3]               (scss) parse error: expect token `<ident>`, but found `<number>` (CssSyntaxError) | code: \n        @mixin 1\n        foo\n        ($p) {\n        }\n      
 ParseErrorOnAccept    scss/at-rule-no-unknown[g0.accept#29]            (scss) parse error: component value is expected (CssSyntaxError) | code: @if ($i) {} @else if {} @else {}
 ParseErrorOnAccept    scss/declaration-property-value-no-unknown[g0.accept#79] (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<color>"; }
-UnexpectedWarning     scss/declaration-property-value-no-unknown[g0.accept#104] (css ) config=true -> unexpected "Unknown value \"1px 1px 1px 7px\" for property \"width\" (scss/declaration-property-value-no-unknown)" | code: \n    div {\n      border: solid #000 {\n        width: 1px 1px 1px 7px;\n      }\n    }\n    
-UnexpectedWarning     scss/declaration-property-value-no-unknown[g0.accept#109] (css ) config=true -> unexpected "Unknown value \"1px 1px 1px 7px\" for property \"width\" (scss/declaration-property-value-no-unknown)" | code: \n        border: solid #000 {\n          width: 1px 1px 1px 7px;\n        }\n      
-UnexpectedWarning     scss/declaration-property-value-no-unknown[g0.accept#112] (css ) config=true -> unexpected "Unknown value \"1px 1px 1px 7px\" for property \"width\" (scss/declaration-property-value-no-unknown)" | code: \n        border: solid #000 {\n          width: 1px 1px 1px 7px;\n        }\n      
 WarningCount          scss/declaration-property-value-no-unknown[g0.reject#19] (css ) config=true: expected 1 warning(s), got 0 | code: a { filter: alpha(opacity=30); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#20] (css ) config=true: expected 1 warning(s), got 0 | code: \n        a {\n          color: red;\n          font: {\n            size: red;\n          }\n        }\n  ...
 Message               scss/declaration-property-value-no-unknown[g0.reject#33] (css ) expected "Invalid math expression \"2\" for property \"height\" (scss/declaration-property-value-no-unknown)", got "Unknown value \"calc(2)\" for property \"height\" (scss/declaration-property-value-no-unknown)" | code: a { height: calc(2); }
 Message               scss/declaration-property-value-no-unknown[g0.reject#34] (css ) expected "Invalid math expression \"2 + 2\" for property \"height\" (scss/declaration-property-value-no-unknown)", got "Unknown value \"calc(2 + 2)\" for property \"height\" (scss/declaration-property-value-no-unknown)" | code: a { height: calc(2 + 2); }
 Message               scss/declaration-property-value-no-unknown[g0.reject#35] (css ) expected "Invalid math expression \"2 * 2\" for property \"height\" (scss/declaration-property-value-no-unknown)", got "Unknown value \"calc(2 * 2)\" for property \"height\" (scss/declaration-property-value-no-unknown)" | code: a { height: calc(2 * 2); }
