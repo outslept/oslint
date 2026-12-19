@@ -2,7 +2,7 @@
   "name": "oxstyle-vscode",
   "displayName": "oxstyle",
   "description": "CSS, SCSS, Sass and Less linter for Visual Studio Code, compatible with Stylelint configuration",
-  "version": "0.0.3",
+  "version": "0.1.0",
   "license": "MIT",
   "publisher": "oxstyle",
   "repository": {
