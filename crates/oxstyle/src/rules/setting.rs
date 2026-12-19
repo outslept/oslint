@@ -128,7 +128,7 @@ impl CommonOptions {
 
 #[derive(Debug, Clone)]
 pub struct RuleSetting {
-    pub primary: Value,
+    pub primary: Option<Value>,
     pub secondary: Option<Map<String, Value>>,
     /// The `severity` secondary option. `None` means the `defaultSeverity` of the
     /// configuration that applies to the file, or `error` when it has none.
@@ -150,7 +150,7 @@ impl RuleSetting {
             .map(|secondary| CommonOptions::parse(secondary, "", &mut Vec::new()))
             .unwrap_or_default();
         Self {
-            primary,
+            primary: Some(primary),
             secondary,
             severity,
             meta,
@@ -172,13 +172,6 @@ pub fn parse_rule_setting(
 ) -> Option<RuleSetting> {
     let path = || format!("rules.{name}");
     let Normalized { primary, secondary } = normalize(value, primary_kind(name))?;
-    let Some(primary) = primary else {
-        issues.push(Issue::error(
-            path(),
-            "the rule has no primary option; use null to turn the rule off",
-        ));
-        return None;
-    };
     let secondary = match secondary {
         None => None,
         Some(Value::Object(map)) => Some(map),
@@ -207,6 +200,20 @@ pub fn parse_rule_setting(
         }
         None => CommonOptions::default(),
     };
+
+    if primary.is_none() {
+        // A rule with no primary option can still run when its constructor accepts
+        // an absent primary (for example `string-no-newline`); rules that require a
+        // primary option keep reporting the configuration error (D17).
+        let probe_secondary = secondary.clone().map(Value::Object);
+        if super::RuleEnum::from_rule_name(name, None, probe_secondary.as_ref()).is_none() {
+            issues.push(Issue::error(
+                path(),
+                "the rule has no primary option; use null to turn the rule off",
+            ));
+            return None;
+        }
+    }
 
     Some(RuleSetting {
         primary,
@@ -275,15 +282,18 @@ mod tests {
     fn primary_of(name: &str, value: Value) -> Value {
         let (setting, issues) = parse(name, value);
         assert!(issues.is_empty(), "{issues:?}");
-        setting.expect("the rule is enabled").primary
+        setting
+            .expect("the rule is enabled")
+            .primary
+            .expect("primary option")
     }
 
     #[test]
     fn one_element_array_is_a_list_only_for_list_rules() {
         let (list, _) = parse("function-allowed-list", json!(["rgb"]));
-        assert_eq!(list.unwrap().primary, json!(["rgb"]));
+        assert_eq!(list.unwrap().primary, Some(json!(["rgb"])));
         let (plain, _) = parse("color-hex-length", json!(["short"]));
-        assert_eq!(plain.unwrap().primary, json!("short"));
+        assert_eq!(plain.unwrap().primary, Some(json!("short")));
     }
 
     #[test]
@@ -294,7 +304,7 @@ mod tests {
         );
         let setting = setting.unwrap();
         assert!(issues.is_empty());
-        assert_eq!(setting.primary, json!(["px", "em"]));
+        assert_eq!(setting.primary, Some(json!(["px", "em"])));
         assert_eq!(setting.severity, Some(Severity::Warning));
     }
 
@@ -326,7 +336,7 @@ mod tests {
             let (setting, issues) = parse("block-no-empty", value.clone());
             let setting = setting.expect("enabled");
             assert!(issues.is_empty(), "{value}: {issues:?}");
-            assert_eq!(setting.primary, primary, "{value}");
+            assert_eq!(setting.primary, Some(primary), "{value}");
             assert_eq!(setting.severity, Some(Severity::Warning), "{value}");
         }
     }
@@ -357,7 +367,7 @@ mod tests {
             let (setting, issues) = parse(name, value.clone());
             let setting = setting.expect("enabled");
             assert!(issues.is_empty(), "{value}: {issues:?}");
-            assert_eq!(setting.primary, primary, "{value}");
+            assert_eq!(setting.primary, Some(primary), "{value}");
             assert_eq!(setting.severity, Some(Severity::Warning), "{value}");
         }
     }
@@ -375,13 +385,13 @@ mod tests {
     fn the_string_off_is_a_primary_option_not_a_switch() {
         let (setting, issues) = parse("block-no-empty", json!("off"));
         assert!(issues.is_empty(), "{issues:?}");
-        assert_eq!(setting.unwrap().primary, json!("off"));
+        assert_eq!(setting.unwrap().primary, Some(json!("off")));
     }
 
     #[test]
     fn empty_array_is_the_list_for_list_rules() {
         let (list, issues) = parse("unit-disallowed-list", json!([]));
-        assert_eq!(list.unwrap().primary, json!([]));
+        assert_eq!(list.unwrap().primary, Some(json!([])));
         assert!(issues.is_empty());
     }
 
@@ -392,6 +402,14 @@ mod tests {
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert!(issues[0].is_error());
         assert_eq!(issues[0].path, "rules.block-no-empty");
+    }
+
+    #[test]
+    fn empty_array_runs_a_rule_that_accepts_no_primary() {
+        let (setting, issues) = parse("string-no-newline", json!([]));
+        let setting = setting.expect("the rule is enabled");
+        assert_eq!(setting.primary, None);
+        assert!(issues.is_empty(), "{issues:?}");
     }
 
     #[test]
@@ -407,7 +425,7 @@ mod tests {
         let (setting, issues) = parse("block-no-empty", json!(["a", {"severity": "warning"}, "c"]));
         let setting = setting.unwrap();
         assert!(issues.is_empty(), "{issues:?}");
-        assert_eq!(setting.primary, json!("a"));
+        assert_eq!(setting.primary, Some(json!("a")));
         assert_eq!(setting.severity, Some(Severity::Warning));
     }
 

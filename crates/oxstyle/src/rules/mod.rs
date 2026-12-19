@@ -47,7 +47,7 @@ pub(crate) fn build_rule_set(settings: &RuleSettings) -> RuleSet {
         }
         let secondary = setting.secondary.clone().map(serde_json::Value::Object);
         if let Some(rule) =
-            RuleEnum::from_rule_name(name, Some(&setting.primary), secondary.as_ref())
+            RuleEnum::from_rule_name(name, setting.primary.as_ref(), secondary.as_ref())
         {
             active.push(ActiveRule::new(
                 rule,

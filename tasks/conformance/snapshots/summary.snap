@@ -5,26 +5,24 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 232/233 (99.57%)
-strict_pass_rate:     12083/12084 (99.99%)
-lenient_pass_rate:    12083/12084 (99.99%)
-accounting_balance:   extracted=12253 = strict(12083) + perr(0) + failed(1) + panic(0) + skip_syntax(150) + skip_flag(19)
+rules_100_pct_strict: 233/233 (100.00%)
+strict_pass_rate:     12084/12084 (100.00%)
+lenient_pass_rate:    12084/12084 (100.00%)
+accounting_balance:   extracted=12253 = strict(12084) + perr(0) + failed(0) + panic(0) + skip_syntax(150) + skip_flag(19)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
 css                8861     8843     8843      0       0      0      18  100.00%
-scss               2940     2940     2939      0       1      0       0   99.97%
+scss               2940     2940     2940      0       0      0       0  100.00%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      297      0       0      0       1  100.00%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12084    12083      0       1      0     169   99.99%
+total             12253    12084    12084      0       0      0     169  100.00%
 
 # failures by category
-category                    count    share%
--------------------------------------------
-UnsupportedConfig               1   100.00%
+none
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -250,7 +248,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] selector-type-case                                 78     78     0      0     0     0   100.0%
 [PASS ] selector-type-no-unknown                           93     93     0      0     0     2   100.0%
 [PASS ] shorthand-property-no-redundant-values            104    104     0      0     0     0   100.0%
-[FAIL ] string-no-newline                                  20     21     0      1     0     3    95.2%
+[PASS ] string-no-newline                                  21     21     0      0     0     3   100.0%
 [PASS ] syntax-string-no-invalid                           19     19     0      0     0     0   100.0%
 [PASS ] time-min-milliseconds                             104    104     0      0     0     0   100.0%
 [PASS ] unit-allowed-list                                  72     72     0      0     0     0   100.0%

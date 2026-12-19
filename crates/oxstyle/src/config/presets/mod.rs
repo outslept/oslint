@@ -254,8 +254,8 @@ mod tests {
             rules.insert(name.to_owned(), setting);
         }
         apply(Preset::Standard, &mut rules, &mut issues);
-        assert_eq!(rules["number-max-precision"].primary, json!(4));
-        assert_eq!(rules["max-nesting-depth"].primary, json!(3));
+        assert_eq!(rules["number-max-precision"].primary, Some(json!(4)));
+        assert_eq!(rules["max-nesting-depth"].primary, Some(json!(3)));
     }
 
     #[test]

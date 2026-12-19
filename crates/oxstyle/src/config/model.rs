@@ -402,11 +402,12 @@ fn rule_value_from_fragment(fragment: &ConfigFragment, name: &str) -> Value {
         return json!([]);
     }
     match fragment.rules.get(name) {
-        Some(Some(setting)) => match &setting.secondary {
-            Some(secondary) => {
-                json!([setting.primary.clone(), Value::Object(secondary.clone())])
+        Some(Some(setting)) => match (&setting.primary, &setting.secondary) {
+            (Some(primary), Some(secondary)) => {
+                json!([primary.clone(), Value::Object(secondary.clone())])
             }
-            None => json!([setting.primary.clone()]),
+            (Some(primary), None) => json!([primary.clone()]),
+            (None, _) => json!([]),
         },
         Some(None) => Value::Null,
         None => json!([]),

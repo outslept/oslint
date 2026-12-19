@@ -476,10 +476,10 @@ mod tests {
                 .primary
                 .clone()
         };
-        assert_eq!(depth("a.css"), json!(5));
-        assert_eq!(depth("a.scss"), json!(3));
-        assert_eq!(depth("legacy/a.css"), json!(1));
-        assert_eq!(depth("legacy/a.scss"), json!(1));
+        assert_eq!(depth("a.css").unwrap(), json!(5));
+        assert_eq!(depth("a.scss").unwrap(), json!(3));
+        assert_eq!(depth("legacy/a.css").unwrap(), json!(1));
+        assert_eq!(depth("legacy/a.scss").unwrap(), json!(1));
     }
 
     #[test]

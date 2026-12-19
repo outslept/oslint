@@ -328,21 +328,23 @@ pub(crate) fn validate_setting(name: &str, setting: Option<&RuleSetting>, issues
         .map(|index| &SPECS[index]);
 
     // `false` is reported once, with the dedicated text, instead of as a shape mismatch.
-    if setting.primary == Value::Bool(false) {
-        issues.push(Issue::error(
-            format!("rules.{name}"),
-            false_primary_message(name),
-        ));
-    } else if let Some(spec) = spec
-        && !spec.primary.accepts(&setting.primary)
-    {
-        let message = if name.starts_with("order/") {
-            let pretty = serde_json::to_string(&setting.primary).unwrap_or_default();
-            format!("Invalid option \"{pretty}\" for rule \"{name}\"")
-        } else {
-            format!("Invalid primary option for rule {name}")
-        };
-        issues.push(Issue::error(format!("rules.{name}"), message));
+    if let Some(primary) = &setting.primary {
+        if *primary == Value::Bool(false) {
+            issues.push(Issue::error(
+                format!("rules.{name}"),
+                false_primary_message(name),
+            ));
+        } else if let Some(spec) = spec
+            && !spec.primary.accepts(primary)
+        {
+            let message = if name.starts_with("order/") {
+                let pretty = serde_json::to_string(primary).unwrap_or_default();
+                format!("Invalid option \"{pretty}\" for rule \"{name}\"")
+            } else {
+                format!("Invalid primary option for rule {name}")
+            };
+            issues.push(Issue::error(format!("rules.{name}"), message));
+        }
     }
 
     let Some(secondary) = &setting.secondary else {

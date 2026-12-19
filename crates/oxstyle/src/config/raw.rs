@@ -1208,7 +1208,7 @@ mod tests {
             "extends": "oxstyle:standard",
             "rules": { "number-max-precision": 2 }
         }));
-        assert_eq!(config.rules["number-max-precision"].primary, json!(2));
+        assert_eq!(config.rules["number-max-precision"].primary, Some(json!(2)));
     }
 
     // ---- overrides --------------------------------------------------------------------

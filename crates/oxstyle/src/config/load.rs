@@ -1034,7 +1034,7 @@ mod tests {
         assert_eq!(config.ignore_files, ["a/**", "b/**", "c/**"]);
         assert!(config.rules.contains_key("block-no-empty"));
         assert!(config.rules.contains_key("length-zero-no-unit"));
-        assert_eq!(config.rules["number-max-precision"].primary, json!(3));
+        assert_eq!(config.rules["number-max-precision"].primary, Some(json!(3)));
     }
 
     #[test]
@@ -1422,11 +1422,11 @@ mod tests {
         assert!(config.rules.contains_key("length-zero-no-unit"));
         assert_eq!(
             config.rules["number-max-precision"].primary,
-            serde_json::json!(4)
+            Some(serde_json::json!(4))
         );
         assert_eq!(
             config.rules["color-named"].primary,
-            serde_json::json!("never")
+            Some(serde_json::json!("never"))
         );
     }
 
