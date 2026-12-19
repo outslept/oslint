@@ -242,7 +242,8 @@ impl LightnessNotation {
                     {
                         let pct = if is_ok { num * 100.0 } else { num };
                         let expected = format!("{}%", format_clean_float(pct));
-                        let fix = build_lightness_fix(first.span, first.raw, &expected);
+                        let fix = build_lightness_fix(first.span, first.raw, &expected)
+                            .with_node(decl.span);
                         ctx.report_with_fix(
                             Self::NAME,
                             first.span,
@@ -257,7 +258,8 @@ impl LightnessNotation {
                         if let Ok(pct) = num_part.parse::<f64>() {
                             let num = if is_ok { pct / 100.0 } else { pct };
                             let expected = format_clean_float(num);
-                            let fix = build_lightness_fix(first.span, first.raw, &expected);
+                            let fix = build_lightness_fix(first.span, first.raw, &expected)
+                                .with_node(decl.span);
                             ctx.report_with_fix(
                                 Self::NAME,
                                 first.span,
