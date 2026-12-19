@@ -247,21 +247,18 @@ const EMPTY_VALUE_TOKEN: ValueToken<'static> = ValueToken {
     span: Span { start: 0, end: 0 },
 };
 
-/// Whether a number followed by this byte starts a CSS dimension token: a name-start
-/// byte, an escape, `--`, or `-` followed by a name-start byte.
+/// Whether a number followed by this byte starts a dimension token for a custom
+/// property-like unit (`10--foo`). Escapes and ordinary hyphenated units keep the
+/// historical number-plus-ident split.
 const fn starts_dimension_unit(bytes: &[u8], i: usize, end: usize) -> bool {
     if i >= end {
         return false;
     }
     let b = bytes[i];
     if b == b'-' {
-        if i + 1 >= end {
-            return false;
-        }
-        let next = bytes[i + 1];
-        return next == b'-' || next == b'\\' || is_ident_start_byte(next);
+        return i + 1 < end && bytes[i + 1] == b'-';
     }
-    b == b'\\' || is_ident_start_byte(b)
+    is_ident_start_byte(b)
 }
 
 /// A small inline buffer for collected [`ValueToken`]s. Values with at most
@@ -1276,7 +1273,7 @@ mod tests {
             ),
             (
                 "10--foo 1-bar",
-                vec![(dim(2), "10--foo"), (dim(1), "1-bar")],
+                vec![(dim(2), "10--foo"), (Number, "1"), (Ident, "-bar")],
             ),
             (
                 "1.foo -.5 +.5%",
