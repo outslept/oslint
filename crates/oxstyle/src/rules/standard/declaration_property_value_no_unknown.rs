@@ -63,7 +63,7 @@ crate::define_oxstyle_rule! {
         properties_syntax: HashMap<String, String>,
         types_syntax: HashMap<String, String>,
         pub(crate) rule_name: &'static str,
-        pub(crate) scss_message: bool,
+        pub(crate) unexpected_prefix: bool,
     }
 }
 
@@ -78,7 +78,7 @@ impl DeclarationPropertyValueNoUnknown {
     pub(crate) fn from_config_for(
         secondary: Option<&Map<String, Value>>,
         rule_name: &'static str,
-        scss_message: bool,
+        unexpected_prefix: bool,
     ) -> Self {
         let ignore_properties = secondary
             .and_then(|s| s.get("ignoreProperties"))
@@ -104,14 +104,14 @@ impl DeclarationPropertyValueNoUnknown {
             properties_syntax: parse_syntax_map("propertiesSyntax"),
             types_syntax: parse_syntax_map("typesSyntax"),
             rule_name,
-            scss_message,
+            unexpected_prefix,
         }
     }
 
     fn rejected(&self, prop: &str, value: &str, var_fns: &[&str], syntax: Option<&str>) -> String {
         let text = rejected_message(prop, value, var_fns, syntax);
-        if self.scss_message {
-            text.replacen("Unexpected unknown value", "Unknown value", 1)
+        if self.unexpected_prefix {
+            text.replacen("Unknown value", "Unexpected unknown value", 1)
         } else {
             text
         }
@@ -156,7 +156,7 @@ pub fn rejected_message(
     syntax: Option<&str>,
 ) -> String {
     use std::fmt::Write as _;
-    let mut message = format!("Unexpected unknown value \"{value}\" for property \"{property}\"");
+    let mut message = format!("Unknown value \"{value}\" for property \"{property}\"");
     if let Some(syntax) = syntax {
         let _ = write!(message, ", registered as \"{syntax}\"");
     }
@@ -2651,42 +2651,42 @@ mod tests {
             reject_message(
                 "a { text-wrap: foo; }",
                 None,
-                "Unexpected unknown value \"foo\" for property \"text-wrap\"",
+                "Unknown value \"foo\" for property \"text-wrap\"",
             ),
             reject_message(
                 "a { view-timeline-name: foo; }",
                 None,
-                "Unexpected unknown value \"foo\" for property \"view-timeline-name\"",
+                "Unknown value \"foo\" for property \"view-timeline-name\"",
             ),
             reject_message(
                 "a { text-spacing-trim: bar; }",
                 None,
-                "Unexpected unknown value \"bar\" for property \"text-spacing-trim\"",
+                "Unknown value \"bar\" for property \"text-spacing-trim\"",
             ),
             reject_message(
                 "a { top: red; }",
                 None,
-                "Unexpected unknown value \"red\" for property \"top\"",
+                "Unknown value \"red\" for property \"top\"",
             ),
             reject_message(
                 "a { color: greem; }",
                 None,
-                "Unexpected unknown value \"greem\" for property \"color\"",
+                "Unknown value \"greem\" for property \"color\"",
             ),
             reject_message(
                 "a { display: fixed; }",
                 None,
-                "Unexpected unknown value \"fixed\" for property \"display\"",
+                "Unknown value \"fixed\" for property \"display\"",
             ),
             reject_message(
                 "a { padding-top: auto; }",
                 None,
-                "Unexpected unknown value \"auto\" for property \"padding-top\"",
+                "Unknown value \"auto\" for property \"padding-top\"",
             ),
             reject_message(
                 "a { scrollbar-color: red; }",
                 None,
-                "Unexpected unknown value \"red\" for property \"scrollbar-color\"",
+                "Unknown value \"red\" for property \"scrollbar-color\"",
             ),
         ];
         Tester::new(RULE_NAME, json!(true), pass, fail).test();
@@ -2705,17 +2705,17 @@ mod tests {
                 reject_message(
                     "a { padding-left: auto; }",
                     None,
-                    "Unexpected unknown value \"auto\" for property \"padding-left\"",
+                    "Unknown value \"auto\" for property \"padding-left\"",
                 ),
                 reject_message(
                     "a { padding: auto 1px; }",
                     None,
-                    "Unexpected unknown value \"auto\" for property \"padding\"",
+                    "Unknown value \"auto\" for property \"padding\"",
                 ),
                 reject_message(
                     "a { TOP: red; }",
                     None,
-                    "Unexpected unknown value \"red\" for property \"TOP\"",
+                    "Unknown value \"red\" for property \"TOP\"",
                 ),
             ],
         )
@@ -2733,34 +2733,34 @@ mod tests {
             reject(
                 "a { margin-inline: calc(3px - 1px) calc(3 - 1); }",
                 None,
-                "Unexpected unknown value \"calc(3 - 1)\" for property \"margin-inline\"",
+                "Unknown value \"calc(3 - 1)\" for property \"margin-inline\"",
                 (1, 36, 1, 47),
             ),
             reject_message(
                 "a { height: calc-size(foo, 10px * 1.5); }",
                 None,
-                "Unexpected unknown value \"calc-size(foo, 10px * 1.5)\" for property \"height\"",
+                "Unknown value \"calc-size(foo, 10px * 1.5)\" for property \"height\"",
             ),
             reject_message(
                 "a { color: min(1px, 2%); }",
                 None,
-                "Unexpected unknown value \"min(1px, 2%)\" for property \"color\"",
+                "Unknown value \"min(1px, 2%)\" for property \"color\"",
             ),
             reject(
                 "a { color: rgb(67 67 67 70%); }",
                 None,
-                "Unexpected unknown value \"rgb(67 67 67 70%)\" for property \"color\"",
+                "Unknown value \"rgb(67 67 67 70%)\" for property \"color\"",
                 (1, 12, 1, 29),
             ),
             reject_message(
                 "a { color: rgb(from red l c h); }",
                 None,
-                "Unexpected unknown value \"rgb(from red l c h)\" for property \"color\"",
+                "Unknown value \"rgb(from red l c h)\" for property \"color\"",
             ),
             reject_message(
                 "a { transition: opacity 1s ease 0; }",
                 None,
-                "Unexpected unknown value \"0\" for property \"transition\"",
+                "Unknown value \"0\" for property \"transition\"",
             ),
         ];
         Tester::new(RULE_NAME, json!(true), pass, fail).test();
@@ -2775,13 +2775,13 @@ mod tests {
             reject(
                 "a { font-family: \"Foo\" serif; }",
                 None,
-                "Unexpected unknown value \"serif\" for property \"font-family\"",
+                "Unknown value \"serif\" for property \"font-family\"",
                 (1, 24, 1, 29),
             ),
             reject(
                 "a { font: math; }",
                 None,
-                "Unexpected unknown value \"\" for property \"font\"",
+                "Unknown value \"\" for property \"font\"",
                 (1, 15, 1, 16),
             ),
         ];
@@ -2796,19 +2796,19 @@ mod tests {
             reject(
                 "a {\n\ttop: /* a comment */\n\t\tred;\n}",
                 None,
-                "Unexpected unknown value \"red\" for property \"top\"",
+                "Unknown value \"red\" for property \"top\"",
                 (3, 3, 3, 6),
             ),
             reject(
                 "a { color: ; }",
                 None,
-                "Unexpected unknown value \"\" for property \"color\"",
+                "Unknown value \"\" for property \"color\"",
                 (1, 12, 1, 13),
             ),
             reject(
                 "a { padding: 10px --bar; }",
                 None,
-                "Unexpected unknown value \"--bar\" for property \"padding\"",
+                "Unknown value \"--bar\" for property \"padding\"",
                 (1, 19, 1, 24),
             ),
         ];

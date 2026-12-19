@@ -58,7 +58,7 @@ impl CssRule for ScssDeclarationPropertyValueNoUnknown {
         }
         let secondary = secondary.and_then(Value::as_object);
         Some(Self {
-            inner: DeclarationPropertyValueNoUnknown::from_config_for(secondary, Self::NAME, true),
+            inner: DeclarationPropertyValueNoUnknown::from_config_for(secondary, Self::NAME, false),
         })
     }
 
