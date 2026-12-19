@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 298 (failed: 298, panic: 0)
+# total_failures: 293 (failed: 293, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -42,11 +42,6 @@ ParseErrorOnAccept    function-url-quotes[g1.accept#23]                (css ) pa
 ParseErrorOnAccept    function-url-quotes[g1.accept#24]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable-one + "foo.css" + $variable-two);
 ParseErrorOnAccept    function-url-quotes[g6.accept#2]                 (scss) parse error: expect token `$var`, but found `)` (CssSyntaxError) | code: @forward "module" with (\n\t// foo\n)
 ParseErrorOnAccept    keyframe-selector-notation[g0.accept#7]          (css ) parse error: keyframe block is expected (CssSyntaxError) | code: @keyframes foo { .from {} }
-EditInfo              keyframe-selector-notation[g0.reject#3]          (css ) warning #1 EditInfo mismatch: expected None, got Some((21, 23, "from")) | code: @keyframes foo { 0%, 0% {} }
-EditInfo              keyframe-selector-notation[g0.reject#4]          (css ) warning #1 EditInfo mismatch: expected None, got Some((23, 25, "from")) | code: @keyframes foo { 100%, 0% {} }
-EditInfo              keyframe-selector-notation[g0.reject#7]          (css ) warning #1 EditInfo mismatch: expected None, got Some((21, 25, "to")) | code: @keyframes foo { 0%, 100% {} }
-EditInfo              keyframe-selector-notation[g1.reject#5]          (css ) warning #1 EditInfo mismatch: expected None, got Some((23, 25, "100%")) | code: @keyframes foo { from, to {} }
-EditInfo              keyframe-selector-notation[g1.reject#6]          (css ) warning #1 EditInfo mismatch: expected None, got Some((58, 62, "0%")) | code: @keyframes foo {\n\t/* a comment */\n\tfrom, /* a comment */\n\tfrom,\n\t/* a comment */\n\tfrom\n\t{}\n}
 ParseErrorOnAccept    length-zero-no-unit[g0.accept#4]                 (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { padding: calc(1in + 0in * 2)) 0 calc(0px) 0 }
 ParseErrorOnAccept    length-zero-no-unit[g0.accept#8]                 (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: max(100vw, 0rem)); }
 ParseErrorOnAccept    length-zero-no-unit[g0.accept#9]                 (css ) parse error: expect token `;`, but found `)` (CssSyntaxError) | code: a { right: calc(max(100vw, 0rem))); }

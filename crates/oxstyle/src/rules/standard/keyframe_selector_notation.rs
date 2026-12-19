@@ -138,16 +138,21 @@ impl KeyframeSelectorNotation {
         };
         let mut selectors = Vec::new();
         walk_keyframe_blocks(block, &mut |frame| {
-            selectors.extend(frame.selectors.iter().map(selector_span));
+            selectors.extend(
+                frame
+                    .selectors
+                    .iter()
+                    .map(|selector| (selector_span(selector), frame.span)),
+            );
         });
         if self.mode == KeyframeSelectorMode::PercentageUnlessWithinKeywordOnlyBlock
             && selectors
                 .iter()
-                .all(|&span| keyword_percentage(ctx.slice(span)).is_some())
+                .all(|&(span, _)| keyword_percentage(ctx.slice(span)).is_some())
         {
             return;
         }
-        for span in selectors {
+        for (span, frame_span) in selectors {
             let raw = ctx.slice(span);
             let expected = match self.mode {
                 KeyframeSelectorMode::Keyword => match raw {
@@ -165,7 +170,7 @@ impl KeyframeSelectorNotation {
                     Self::NAME,
                     span,
                     expected_message(raw, expected),
-                    Fix::single(span, expected),
+                    Fix::single(span, expected).with_node(frame_span),
                 );
             }
         }
