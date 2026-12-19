@@ -1,4 +1,4 @@
-//! Mapping between Stylelint language-server operations and the `oxstyle` engine.
+//! Mapping between language-server operations and the `oxstyle` engine.
 
 use std::{
     collections::HashMap,
@@ -467,7 +467,7 @@ pub(crate) fn lint_text(
             severity: Some(severity),
             code: Some(Code::String(rule.to_owned())),
             code_description,
-            source: Some("Stylelint".to_owned()),
+            source: Some("oxstyle".to_owned()),
             message: Message::String(warning.text),
             tags: None,
             related_information: None,

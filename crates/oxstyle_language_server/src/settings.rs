@@ -1,7 +1,7 @@
 //! Client settings accepted by the language server.
 //!
-//! The field names and defaults follow `@stylelint/language-server`. Settings are
-//! read from the `stylelint` section (or a bare object when the client sends one)
+//! The field names and defaults follow the oxstyle editor protocol. Settings are
+//! read from the `oxstyle` section (or a bare object when the client sends one)
 //! and are optional: without them the server uses config files and the flags
 //! passed on the command line.
 
@@ -92,11 +92,11 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// Extracts the `stylelint` settings object, or the bare object when the
-    /// client sends one without the `stylelint` key.
+    /// Extracts the `oxstyle` settings object, or the bare object when the
+    /// client sends one without the `oxstyle` key.
     pub(crate) fn extract(value: &Value) -> &Value {
         value
-            .get("stylelint")
+            .get("oxstyle")
             .filter(|v| !v.is_null())
             .unwrap_or(value)
     }
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn extracts_wrapped_and_bare_settings() {
         let wrapped = Settings::from_json(&json!({
-            "stylelint": { "run": "onSave", "reportNeedlessDisables": true }
+            "oxstyle": { "run": "onSave", "reportNeedlessDisables": true }
         }))
         .unwrap();
         assert_eq!(wrapped.run, Some(RunMode::OnSave));
@@ -246,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn defaults_match_the_stylelint_extension() {
+    fn defaults_match_the_oxstyle_extension() {
         let settings = Settings::default();
         assert!(settings.validates("css"));
         assert!(settings.validates("postcss"));
@@ -324,7 +324,7 @@ mod tests {
     fn malformed_settings_are_errors_and_null_yields_defaults() {
         assert!(Settings::from_json(&json!({ "run": 5 })).is_err());
         assert!(Settings::from_json(&json!({ "rules": { "customizations": [{}] } })).is_err());
-        let null = Settings::from_json(&json!({ "stylelint": null })).unwrap();
+        let null = Settings::from_json(&json!({ "oxstyle": null })).unwrap();
         assert_eq!(null.run_mode(), RunMode::OnType);
     }
 

@@ -1,4 +1,4 @@
-//! Tower language-server backend implementing the Stylelint LSP surface.
+//! Tower language-server backend implementing the oxstyle LSP surface.
 
 use std::{
     borrow::Cow,
@@ -44,11 +44,11 @@ use crate::{
     settings::{DisableRuleLocation, RunMode, Settings},
 };
 
-const SOURCE_FIX_ALL_STYLELINT: &str = "source.fixAll.stylelint";
-const COMMAND_APPLY_AUTOFIX: &str = "stylelint.applyAutoFix";
-const COMMAND_OPEN_RULE_DOC: &str = "stylelint.openRuleDoc";
-const COMMAND_LINT_FILES: &str = "stylelint.lintFiles";
-const COMMAND_CLEAR_ALL_PROBLEMS: &str = "stylelint.clearAllProblems";
+const SOURCE_FIX_ALL_OXSTYLE: &str = "source.fixAll.oxstyle";
+const COMMAND_APPLY_AUTOFIX: &str = "oxstyle.applyAutoFix";
+const COMMAND_OPEN_RULE_DOC: &str = "oxstyle.openRuleDoc";
+const COMMAND_LINT_FILES: &str = "oxstyle.lintFiles";
+const COMMAND_CLEAR_ALL_PROBLEMS: &str = "oxstyle.clearAllProblems";
 const STATUS_OK: u32 = 1;
 const STATUS_ERROR: u32 = 3;
 
@@ -62,8 +62,7 @@ struct StatusNotification;
 
 impl LspNotification for StatusNotification {
     type Params = StatusParams;
-    const METHOD: LspNotificationMethod<'static> =
-        LspNotificationMethod::Custom("stylelint/status");
+    const METHOD: LspNotificationMethod<'static> = LspNotificationMethod::Custom("oxstyle/status");
     const MESSAGE_DIRECTION: MessageDirection = MessageDirection::ServerToClient;
 }
 
@@ -214,7 +213,7 @@ impl Backend {
             return;
         }
         state.format_counter += 1;
-        let id = format!("stylelint-format-{}", state.format_counter);
+        let id = format!("oxstyle-format-{}", state.format_counter);
         state.format_registrations.insert(uri.clone(), id.clone());
         let scheme = uri.scheme().to_owned();
         let path = uri_to_file_path(uri)
@@ -307,7 +306,7 @@ impl Backend {
         if !first {
             return;
         }
-        let message = "The \"stylelint.config\" setting is set to an empty object ({}). This overrides config file lookup and may cause \"No rules found\" errors. Remove this setting from User, Remote, or Workspace settings to let Stylelint find your configuration file.";
+        let message = "The \"oxstyle.config\" setting is set to an empty object ({}). This overrides config file lookup and may cause \"No rules found\" errors. Remove this setting from User, Remote, or Workspace settings to let oxstyle find your configuration file.";
         let is_vscode = {
             let state = self.state.lock().await;
             state
@@ -329,7 +328,7 @@ impl Backend {
                 )
                 .await
                 && action.title == "Open Settings"
-                && let Ok(uri) = "vscode://settings/stylelint.config".parse::<Uri>()
+                && let Ok(uri) = "vscode://settings/oxstyle.config".parse::<Uri>()
             {
                 let _ = self
                     .client
@@ -387,7 +386,7 @@ async fn settings_for(
     let settings = match client
         .configuration(vec![ConfigurationItem::new(
             Some(uri.clone()),
-            Some("stylelint".to_owned()),
+            Some("oxstyle".to_owned()),
         )])
         .await
     {
@@ -404,7 +403,7 @@ async fn settings_for(
                         client
                             .show_message(
                                 MessageType::Warning,
-                                format!("Stylelint: invalid settings: {error}"),
+                                format!("oxstyle: invalid settings: {error}"),
                             )
                             .await;
                     }
@@ -460,7 +459,7 @@ fn notice_messages(notices: Vec<Notice>) -> Vec<(MessageType, String)> {
         .map(|notice| {
             let is_error = notice.is_error();
             let text = if is_error {
-                format!("Stylelint: {}", notice.message)
+                format!("oxstyle: {}", notice.message)
             } else {
                 notice.message
             };
@@ -632,7 +631,7 @@ async fn validate_document(client: Client, state: Arc<tokio::sync::Mutex<ServerS
                 Ok(result) => result,
                 Err(_) => {
                     client
-                        .show_message(MessageType::Error, "Stylelint: internal error")
+                        .show_message(MessageType::Error, "oxstyle: internal error")
                         .await;
                     return;
                 }
@@ -788,6 +787,9 @@ fn get_disable_type(before: &str, after: &str) -> Option<&'static str> {
     let inside = &before[comment_start + 2..];
     let trimmed = inside.trim_start();
     for kind in [
+        "oxstyle-disable-next-line",
+        "oxstyle-disable-line",
+        "oxstyle-disable",
         "stylelint-disable-next-line",
         "stylelint-disable-line",
         "stylelint-disable",
@@ -813,25 +815,25 @@ fn get_disable_type(before: &str, after: &str) -> Option<&'static str> {
 
 fn disable_completion_item(kind: &str, rule: &str) -> CompletionItem {
     let rule = if rule.is_empty() { "rule" } else { rule };
-    let insert_text = if kind == "stylelint-disable" {
-        format!("/* stylelint-disable ${{0:{rule}}} */\n/* stylelint-enable ${{0:{rule}}} */")
+    let insert_text = if kind == "oxstyle-disable" {
+        format!("/* oxstyle-disable ${{0:{rule}}} */\n/* oxstyle-enable ${{0:{rule}}} */")
     } else {
         format!("/* {kind} ${{0:{rule}}} */")
     };
-    let (detail, markdown) = if kind == "stylelint-disable" {
+    let (detail, markdown) = if kind == "oxstyle-disable" {
         (
-            "Turn off all Stylelint or individual rules, after which you do not need to re-enable Stylelint. (Stylelint)",
-            format!("```css\n/* stylelint-disable {rule} */\n/* stylelint-enable {rule} */\n```"),
+            "Turn off all oxstyle or individual rules, after which you do not need to re-enable oxstyle. (oxstyle)",
+            format!("```css\n/* oxstyle-disable {rule} */\n/* oxstyle-enable {rule} */\n```"),
         )
-    } else if kind == "stylelint-disable-line" {
+    } else if kind == "oxstyle-disable-line" {
         (
-            "Turn off Stylelint rules for individual lines only, after which you do not need to explicitly re-enable them. (Stylelint)",
-            format!("```css\n/* stylelint-disable-line {rule} */\n```"),
+            "Turn off oxstyle rules for individual lines only, after which you do not need to explicitly re-enable them. (oxstyle)",
+            format!("```css\n/* oxstyle-disable-line {rule} */\n```"),
         )
     } else {
         (
-            "Turn off Stylelint rules for the next line only, after which you do not need to explicitly re-enable them. (Stylelint)",
-            format!("```css\n/* stylelint-disable-next-line {rule} */\n```"),
+            "Turn off oxstyle rules for the next line only, after which you do not need to explicitly re-enable them. (oxstyle)",
+            format!("```css\n/* oxstyle-disable-next-line {rule} */\n```"),
         )
     };
     CompletionItem {
@@ -919,7 +921,7 @@ impl LanguageServer for Backend {
                     CodeActionOptions {
                         code_action_kinds: Some(vec![
                             CodeActionKind::QuickFix,
-                            CodeActionKind::Custom(Cow::Borrowed(SOURCE_FIX_ALL_STYLELINT)),
+                            CodeActionKind::Custom(Cow::Borrowed(SOURCE_FIX_ALL_OXSTYLE)),
                         ]),
                         ..CodeActionOptions::default()
                     },
@@ -945,10 +947,10 @@ impl LanguageServer for Backend {
     async fn initialized(&self, _params: InitializedParams) {
         if self.state.lock().await.supports_configuration {
             let registration = Registration {
-                id: "stylelint-configuration".to_owned(),
+                id: "oxstyle-configuration".to_owned(),
                 method: "workspace/didChangeConfiguration".to_owned(),
                 register_options: Some(json!(DidChangeConfigurationRegistrationOptions {
-                    section: Some(Section::String("stylelint".to_owned())),
+                    section: Some(Section::String("oxstyle".to_owned())),
                 })),
             };
             let _ = self.client.register_capability(vec![registration]).await;
@@ -1066,7 +1068,7 @@ impl LanguageServer for Backend {
             self.client
                 .show_message(
                     MessageType::Warning,
-                    format!("Stylelint: invalid settings: {error}"),
+                    format!("oxstyle: invalid settings: {error}"),
                 )
                 .await;
         }
@@ -1165,22 +1167,27 @@ impl LanguageServer for Backend {
         }
         let mut items = Vec::new();
         match disable_type {
-            Some("stylelint-disable-line") => {
+            Some("oxstyle-disable-line" | "stylelint-disable-line") => {
                 for rule in this_line {
                     items.push(CompletionItem {
                         label: rule.to_owned(),
                         kind: Some(CompletionItemKind::Snippet),
-                        detail: Some(format!("disable {rule} rule. (Stylelint)")),
+                        detail: Some(format!("disable {rule} rule. (oxstyle)")),
                         ..CompletionItem::default()
                     });
                 }
             }
-            Some("stylelint-disable" | "stylelint-disable-next-line") => {
+            Some(
+                "oxstyle-disable"
+                | "oxstyle-disable-next-line"
+                | "stylelint-disable"
+                | "stylelint-disable-next-line",
+            ) => {
                 for rule in next_line {
                     items.push(CompletionItem {
                         label: rule.to_owned(),
                         kind: Some(CompletionItemKind::Snippet),
-                        detail: Some(format!("disable {rule} rule. (Stylelint)")),
+                        detail: Some(format!("disable {rule} rule. (oxstyle)")),
                         ..CompletionItem::default()
                     });
                 }
@@ -1196,12 +1203,12 @@ impl LanguageServer for Backend {
                 } else {
                     "rule"
                 };
-                items.push(disable_completion_item("stylelint-disable-line", line_rule));
+                items.push(disable_completion_item("oxstyle-disable-line", line_rule));
                 items.push(disable_completion_item(
-                    "stylelint-disable-next-line",
+                    "oxstyle-disable-next-line",
                     next_rule,
                 ));
-                items.push(disable_completion_item("stylelint-disable", ""));
+                items.push(disable_completion_item("oxstyle-disable", ""));
             }
         }
         Ok(Some(CompletionResponse::CompletionItemList(items)))
@@ -1229,14 +1236,14 @@ impl LanguageServer for Backend {
             .as_ref()
             .map(|kinds| kinds.iter().map(kind_str).collect());
         let wants_fix_all = only.as_ref().is_some_and(|only| {
-            only.contains("source.fixAll") || only.contains(SOURCE_FIX_ALL_STYLELINT)
+            only.contains("source.fixAll") || only.contains(SOURCE_FIX_ALL_OXSTYLE)
         });
         let wants_source = only.as_ref().is_some_and(|only| only.contains("source"));
         let quickfix_allowed = only.is_none()
             || only.as_ref().is_some_and(|only| {
                 only.contains("quickfix")
                     || only.contains("source.fixAll")
-                    || only.contains(SOURCE_FIX_ALL_STYLELINT)
+                    || only.contains(SOURCE_FIX_ALL_OXSTYLE)
                     || only.contains("source")
             });
         let mut actions: Vec<CodeActionResponse> = Vec::new();
@@ -1245,9 +1252,9 @@ impl LanguageServer for Backend {
                 let edits = create_text_edits(&doc.text, &fixed);
                 if !edits.is_empty() {
                     actions.push(CodeActionResponse::CodeAction(CodeAction {
-                        title: "Fix all Stylelint auto-fixable problems".to_owned(),
+                        title: "Fix all oxstyle auto-fixable problems".to_owned(),
                         kind: Some(CodeActionKind::Custom(Cow::Borrowed(
-                            SOURCE_FIX_ALL_STYLELINT,
+                            SOURCE_FIX_ALL_OXSTYLE,
                         ))),
                         edit: Some(workspace_edit(&uri, doc.version, edits)),
                         ..CodeAction::default()
@@ -1267,7 +1274,7 @@ impl LanguageServer for Backend {
         let units = bom_units(&doc.text);
         if wants_source {
             let command = Command {
-                title: "Fix all Stylelint auto-fixable problems".to_owned(),
+                title: "Fix all oxstyle auto-fixable problems".to_owned(),
                 tooltip: None,
                 command: COMMAND_APPLY_AUTOFIX.to_owned(),
                 arguments: Some(vec![json!({
@@ -1276,7 +1283,7 @@ impl LanguageServer for Backend {
                 })]),
             };
             actions.push(CodeActionResponse::CodeAction(CodeAction {
-                title: "Fix all Stylelint auto-fixable problems".to_owned(),
+                title: "Fix all oxstyle auto-fixable problems".to_owned(),
                 kind: Some(CodeActionKind::Source),
                 command: Some(command),
                 ..CodeAction::default()
@@ -1290,7 +1297,7 @@ impl LanguageServer for Backend {
             let mut seen_file: HashSet<&str> = HashSet::new();
             let mut seen_docs: HashSet<&str> = HashSet::new();
             for diagnostic in &params.context.diagnostics {
-                if diagnostic.source.as_deref() != Some("Stylelint") {
+                if diagnostic.source.as_deref() != Some("oxstyle") {
                     continue;
                 }
                 let Some(code) = code_as_str(diagnostic.code.as_ref()) else {
@@ -1491,7 +1498,7 @@ impl LanguageServer for Backend {
                     for notice in notices {
                         let is_error = notice.is_error();
                         let text = if is_error {
-                            format!("Stylelint: {}", notice.message)
+                            format!("oxstyle: {}", notice.message)
                         } else {
                             notice.message
                         };
@@ -1550,7 +1557,7 @@ fn disable_line_action(
     let (range, new_text) = match location {
         DisableRuleLocation::SameLine => (
             Range::new(Position::new(line, u32::MAX), Position::new(line, u32::MAX)),
-            format!(" /* stylelint-disable-line {rule} */"),
+            format!(" /* oxstyle-disable-line {rule} */"),
         ),
         DisableRuleLocation::SeparateLine => {
             let prefix_units = if line == 0 { units } else { 0 };
@@ -1566,7 +1573,7 @@ fn disable_line_action(
                     Position::new(line, prefix_units),
                     Position::new(line, prefix_units),
                 ),
-                format!("{indentation}/* stylelint-disable-next-line {rule} */{eol}"),
+                format!("{indentation}/* oxstyle-disable-next-line {rule} */{eol}"),
             )
         }
     };
@@ -1602,7 +1609,7 @@ fn disable_file_action(
                     Position::new(line, character),
                     Position::new(line, character),
                 ),
-                new_text: format!("/* stylelint-disable {rule} */{eol}"),
+                new_text: format!("/* oxstyle-disable {rule} */{eol}"),
             }],
         )),
         ..CodeAction::default()
@@ -1809,7 +1816,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initialize_matches_the_stylelint_language_server_capabilities() {
+    async fn initialize_matches_the_oxstyle_language_server_capabilities() {
         let dir = TempDir::new("init");
         let mut client = TestClient::spawn(options(dir.0.clone()));
         client
@@ -1833,16 +1840,16 @@ mod tests {
             response["result"]["capabilities"],
             json!({
                 "codeActionProvider": {
-                    "codeActionKinds": ["quickfix", "source.fixAll.stylelint"]
+                    "codeActionKinds": ["quickfix", "source.fixAll.oxstyle"]
                 },
                 "completionProvider": {},
                 "documentFormattingProvider": true,
                 "executeCommandProvider": {
                     "commands": [
-                        "stylelint.applyAutoFix",
-                        "stylelint.openRuleDoc",
-                        "stylelint.lintFiles",
-                        "stylelint.clearAllProblems"
+                        "oxstyle.applyAutoFix",
+                        "oxstyle.openRuleDoc",
+                        "oxstyle.lintFiles",
+                        "oxstyle.clearAllProblems"
                     ]
                 },
                 "textDocumentSync": 1
@@ -1852,10 +1859,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn diagnostics_code_actions_completions_and_close_follow_stylelint() {
+    async fn diagnostics_code_actions_completions_and_close_follow_oxstyle() {
         let dir = TempDir::new("flow");
         dir.write(
-            ".stylelintrc.json",
+            ".oxstylerc.json",
             r#"{"rules":{"block-no-empty":true,"color-hex-length":"short"}}"#,
         );
         let uri = file_path_to_uri(&dir.0.join("a.css")).unwrap();
@@ -1895,7 +1902,7 @@ mod tests {
         let diagnostics = publish["params"]["diagnostics"].as_array().unwrap();
         assert_eq!(diagnostics.len(), 1);
         let diagnostic = &diagnostics[0];
-        assert_eq!(diagnostic["source"], "Stylelint");
+        assert_eq!(diagnostic["source"], "oxstyle");
         assert_eq!(diagnostic["code"], "color-hex-length");
         assert_eq!(diagnostic["severity"], 1);
         assert_eq!(
@@ -1908,7 +1915,7 @@ mod tests {
                 .unwrap()
                 .contains("color-hex-length")
         );
-        let status = client.recv_method("stylelint/status").await;
+        let status = client.recv_method("oxstyle/status").await;
         assert_eq!(status["params"]["state"], 1);
 
         client
@@ -1954,14 +1961,14 @@ mod tests {
                 "params": {
                     "textDocument": {"uri": uri},
                     "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
-                    "context": {"diagnostics": [], "only": ["source.fixAll.stylelint"]}
+                    "context": {"diagnostics": [], "only": ["source.fixAll.oxstyle"]}
                 }
             }))
             .await;
         let response = client.recv().await;
         let action = &response["result"][0];
-        assert_eq!(action["title"], "Fix all Stylelint auto-fixable problems");
-        assert_eq!(action["kind"], "source.fixAll.stylelint");
+        assert_eq!(action["title"], "Fix all oxstyle auto-fixable problems");
+        assert_eq!(action["kind"], "source.fixAll.oxstyle");
         assert!(action["edit"]["documentChanges"][0]["edits"].is_array());
 
         client
@@ -1984,12 +1991,18 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "stylelint-disable-line",
-                "stylelint-disable-next-line",
-                "stylelint-disable"
+                "oxstyle-disable-line",
+                "oxstyle-disable-next-line",
+                "oxstyle-disable"
             ]
         );
-        assert!(items[0]["detail"].as_str().unwrap().contains("(Stylelint)"));
+        assert!(items[0]["detail"].as_str().unwrap().contains("(oxstyle)"));
+        assert!(
+            items[0]["textEdit"]["newText"]
+                .as_str()
+                .or_else(|| items[0]["insertText"].as_str())
+                .is_some_and(|text| text.contains("oxstyle-disable-line"))
+        );
 
         client
             .send(json!({
@@ -2055,7 +2068,7 @@ mod tests {
     async fn malformed_configuration_warns_and_keeps_the_previous_settings() {
         let dir = TempDir::new("bad-settings");
         dir.write(
-            ".stylelintrc.json",
+            ".oxstylerc.json",
             r#"{"rules":{"color-hex-length":"short"}}"#,
         );
         let uri = file_path_to_uri(&dir.0.join("a.css")).unwrap();
@@ -2083,7 +2096,7 @@ mod tests {
                 "method": "workspace/didChangeConfiguration",
                 "params": {
                     "settings": {
-                        "stylelint": { "validate": 5 }
+                        "oxstyle": { "validate": 5 }
                     }
                 }
             }))
@@ -2094,7 +2107,7 @@ mod tests {
             warning["params"]["message"]
                 .as_str()
                 .unwrap()
-                .starts_with("Stylelint: invalid settings: "),
+                .starts_with("oxstyle: invalid settings: "),
             "{warning}"
         );
 
@@ -2122,7 +2135,7 @@ mod tests {
     #[tokio::test]
     async fn dynamic_formatter_is_reregistered_after_configuration_change() {
         let dir = TempDir::new("dynamic-format");
-        dir.write(".stylelintrc.json", r#"{"rules":{"block-no-empty":true}}"#);
+        dir.write(".oxstylerc.json", r#"{"rules":{"block-no-empty":true}}"#);
         let uri = file_path_to_uri(&dir.0.join("a.css")).unwrap();
         let mut client = TestClient::spawn(options(dir.0.clone()));
         client
@@ -2207,7 +2220,7 @@ mod tests {
     #[tokio::test]
     async fn clear_all_problems_command_clears_published_diagnostics() {
         let dir = TempDir::new("clear-problems");
-        dir.write(".stylelintrc.json", r#"{"rules":{"block-no-empty":true}}"#);
+        dir.write(".oxstylerc.json", r#"{"rules":{"block-no-empty":true}}"#);
         let uri = file_path_to_uri(&dir.0.join("a.css")).unwrap();
         let mut client = TestClient::spawn(options(dir.0.clone()));
         client
@@ -2246,13 +2259,13 @@ mod tests {
             publish["params"]["diagnostics"].as_array().unwrap().len(),
             1
         );
-        let _ = client.recv_method("stylelint/status").await;
+        let _ = client.recv_method("oxstyle/status").await;
         client
             .send(json!({
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "workspace/executeCommand",
-                "params": {"command": "stylelint.clearAllProblems", "arguments": []}
+                "params": {"command": "oxstyle.clearAllProblems", "arguments": []}
             }))
             .await;
         let cleared = client.recv_method("textDocument/publishDiagnostics").await;
@@ -2262,7 +2275,7 @@ mod tests {
     #[tokio::test]
     async fn lint_files_command_lints_files_on_disk() {
         let dir = TempDir::new("files");
-        dir.write(".stylelintrc.json", r#"{"rules":{"block-no-empty":true}}"#);
+        dir.write(".oxstylerc.json", r#"{"rules":{"block-no-empty":true}}"#);
         let css = dir.write("x.css", "a {}");
         let css_uri = file_path_to_uri(&css).unwrap();
         let mut client = TestClient::spawn(options(dir.0.clone()));
@@ -2289,7 +2302,7 @@ mod tests {
                 "id": 2,
                 "method": "workspace/executeCommand",
                 "params": {
-                    "command": "stylelint.lintFiles",
+                    "command": "oxstyle.lintFiles",
                     "arguments": [file_path_to_uri(&dir.0).unwrap()]
                 }
             }))
@@ -2306,7 +2319,7 @@ mod tests {
     async fn configuration_customizations_are_applied() {
         let dir = TempDir::new("settings");
         dir.write(
-            ".stylelintrc.json",
+            ".oxstylerc.json",
             r#"{"rules":{"color-hex-length":"short"}}"#,
         );
         let uri = file_path_to_uri(&dir.0.join("a.css")).unwrap();
@@ -2344,14 +2357,14 @@ mod tests {
             .await;
         let publish = client.recv_method("textDocument/publishDiagnostics").await;
         assert_eq!(publish["params"]["diagnostics"][0]["severity"], 1);
-        let _ = client.recv_method("stylelint/status").await;
+        let _ = client.recv_method("oxstyle/status").await;
         client
             .send(json!({
                 "jsonrpc": "2.0",
                 "method": "workspace/didChangeConfiguration",
                 "params": {
                     "settings": {
-                        "stylelint": {
+                        "oxstyle": {
                             "rules": {
                                 "customizations": [{
                                     "rule": "color-hex-length",
@@ -2422,6 +2435,19 @@ mod tests {
     }
 
     #[test]
+    fn disable_completion_recognizes_oxstyle_and_stylelint_comments() {
+        assert_eq!(
+            get_disable_type("/* oxstyle-disable-next-line ", "*/"),
+            Some("oxstyle-disable-next-line")
+        );
+        assert_eq!(
+            get_disable_type("/* stylelint-disable-line ", "*/"),
+            Some("stylelint-disable-line")
+        );
+        assert_eq!(get_disable_type("/* comment */", ""), None);
+    }
+
+    #[test]
     fn disable_actions_keep_a_leading_bom_first() {
         let uri = "file:///a.css".parse::<Uri>().expect("file uri");
         let document = Document {
@@ -2444,7 +2470,7 @@ mod tests {
         ));
         assert_eq!(range.start, Position::new(0, 1));
         assert_eq!(range.end, Position::new(0, 1));
-        assert_eq!(new_text, "/* stylelint-disable block-no-empty */\n");
+        assert_eq!(new_text, "/* oxstyle-disable block-no-empty */\n");
 
         let (range, new_text) = first_text_edit(disable_line_action(
             &document,
@@ -2458,10 +2484,7 @@ mod tests {
         ));
         assert_eq!(range.start, Position::new(0, 1));
         assert_eq!(range.end, Position::new(0, 1));
-        assert_eq!(
-            new_text,
-            "/* stylelint-disable-next-line block-no-empty */\n"
-        );
+        assert_eq!(new_text, "/* oxstyle-disable-next-line block-no-empty */\n");
 
         let mut shebang = document.clone();
         shebang.text = Arc::new("\u{feff}#!/usr/bin/css\na {}".to_owned());

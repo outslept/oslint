@@ -1,9 +1,9 @@
-//! Stylelint-compatible language server for `oxstyle`.
+//! Language server for `oxstyle`.
 //!
-//! The protocol surface follows `@stylelint/language-server`: settings under
-//! `stylelint`, stylelint-prefixed commands and code-action kinds, diagnostics
-//! with source `Stylelint`, disable-comment completions, code actions, document
-//! formatting and workspace linting.
+//! Settings live under `oxstyle`, commands and code-action kinds use the
+//! `oxstyle` namespace, and diagnostics use source `oxstyle`. The server offers
+//! disable-comment completions, code actions, document formatting and workspace
+//! linting.
 
 use std::path::PathBuf;
 
