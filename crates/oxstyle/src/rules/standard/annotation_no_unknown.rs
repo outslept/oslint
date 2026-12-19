@@ -458,12 +458,16 @@ mod tests {
     }
 
     #[test]
-    fn scss_interpolated_property_with_unknown_annotation_differs_from_stylelint() {
-        // The parser rejects `!imprtant` after an interpolated property name, so the
-        // rule sees an empty tree and reports nothing (D10). Stylelint's own result
-        // for this input has not been run (verify).
-        let pass = ["a { #{$p}: green !imprtant; }"];
-        Tester::new(NAME, json!([true]), pass, [])
+    fn scss_interpolated_property_with_unknown_annotation_matches_stylelint() {
+        // Stylelint checks the declaration value even when the property name is
+        // interpolated, and reports the unknown annotation.
+        let fail = [reject(
+            "a { #{$p}: green !imprtant; }",
+            None,
+            rejected("!imprtant"),
+            (1, 18, 1, 27),
+        )];
+        Tester::new(NAME, json!([true]), [], fail)
             .with_custom_syntax("postcss-scss")
             .test();
     }

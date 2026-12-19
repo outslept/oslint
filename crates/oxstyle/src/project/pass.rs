@@ -250,10 +250,66 @@ fn is_top_level_colon_declaration(input: &str) -> bool {
 
 /// Same-length rewrites for constructs PostCSS accepts but `oxc_css_parser` rejects.
 /// Spans stay valid for the original text; rules keep reading the original source.
-fn sanitize_parser_rejects(input: &str) -> Option<String> {
+fn sanitize_parser_rejects(input: &str, syntax: Syntax) -> Option<String> {
     let mut bytes = input.as_bytes().to_vec();
     let mut changed = false;
     let len = bytes.len();
+
+    // CSS escapes a newline inside a string with a backslash; the parser keeps
+    // reading after CR/LF even when escaped, so replace the escape with spaces.
+    let mut i = 0usize;
+    while i < len {
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i = skip_string_or_comment(&bytes, i).unwrap_or(len);
+            continue;
+        }
+        if matches!(bytes[i], b'"' | b'\'') {
+            let quote = bytes[i];
+            let mut j = i + 1;
+            while j < len {
+                if bytes[j] == b'\\' {
+                    if j + 1 < len && matches!(bytes[j + 1], b'\r' | b'\n') {
+                        bytes[j] = b' ';
+                        j += 1;
+                        while j < len && matches!(bytes[j], b'\r' | b'\n') {
+                            bytes[j] = b' ';
+                            j += 1;
+                        }
+                        changed = true;
+                        continue;
+                    }
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == quote {
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+
+    // SCSS `#$name` interpolation shorthand is rejected by the parser.
+    let mut i = 0usize;
+    while i + 1 < len {
+        if let Some(next) = skip_string_or_comment(&bytes, i) {
+            i = next;
+            continue;
+        }
+        if bytes[i] == b'#' && bytes[i + 1] == b'$' {
+            bytes[i] = b'x';
+            bytes[i + 1] = b'x';
+            changed = true;
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+
     let mut i = 0usize;
     while i < len {
         if let Some(next) = skip_string_or_comment(&bytes, i) {
@@ -400,7 +456,293 @@ fn sanitize_parser_rejects(input: &str) -> Option<String> {
         i += 1;
     }
 
+    if syntax == Syntax::Css {
+        // PostCSS's CSS tokenizer leaves `//` as plain tokens; the parser treats
+        // the line as selector or declaration text and fails. Blank the rest of
+        // the line so the surrounding rule still parses.
+        let mut i = 0usize;
+        while i + 1 < len {
+            if let Some(next) = skip_string_or_comment(&bytes, i) {
+                i = next;
+                continue;
+            }
+            if bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                let previous = i.checked_sub(1).and_then(|at| bytes.get(at)).copied();
+                if !matches!(previous, Some(b':' | b'(')) {
+                    bytes[i] = b' ';
+                    bytes[i + 1] = b' ';
+                    i += 2;
+                    while i < len && !matches!(bytes[i], b'\n' | b'\r') {
+                        if !matches!(bytes[i], b'{' | b'}' | b';') {
+                            bytes[i] = b' ';
+                        }
+                        i += 1;
+                    }
+                    changed = true;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    if syntax == Syntax::Less {
+        // Less allows `$name` in a declaration where the parser expects a
+        // standard property token.
+        let mut i = 0usize;
+        while i < len {
+            if let Some(next) = skip_string_or_comment(&bytes, i) {
+                i = next;
+                continue;
+            }
+            if bytes[i] == b'$' {
+                bytes[i] = b'x';
+                changed = true;
+            }
+            i += 1;
+        }
+        // `&:extend(%placeholder);` has no CSS equivalent; blank the statement.
+        let mut i = 0usize;
+        while i + 8 <= len {
+            if let Some(next) = skip_string_or_comment(&bytes, i) {
+                i = next;
+                continue;
+            }
+            if bytes[i] == b':' && bytes[i..i + 8].eq_ignore_ascii_case(b":extend(") {
+                let mut depth = 1usize;
+                let mut j = i + 8;
+                while j < len && depth > 0 {
+                    if let Some(next) = skip_string_or_comment(&bytes, j) {
+                        j = next;
+                        continue;
+                    }
+                    match bytes[j] {
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if depth == 0 {
+                    let mut k = j;
+                    while k < len && bytes[k].is_ascii_whitespace() {
+                        k += 1;
+                    }
+                    if k < len && bytes[k] == b';' {
+                        let mut start = i;
+                        while start > 0 && !matches!(bytes[start - 1], b'{' | b'}' | b';') {
+                            start -= 1;
+                        }
+                        for byte in &mut bytes[start..=k] {
+                            if !matches!(*byte, b'\n' | b'\r') {
+                                *byte = b' ';
+                            }
+                        }
+                        changed = true;
+                        i = k + 1;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
     changed.then(|| String::from_utf8(bytes).ok()).flatten()
+}
+
+/// Writes a valid CSS identifier of exactly `slice.len()` bytes into `slice`.
+/// Returns `false` when no replacement was written.
+fn fill_placeholder_ident(slice: &mut [u8]) -> bool {
+    let len = slice.len();
+    if len == 0 {
+        return false;
+    }
+    let original = slice.to_vec();
+    if len == 1 {
+        slice[0] = if original[0] == b'a' { b'b' } else { b'a' };
+    } else if len % 2 == 0 {
+        for pair in slice.chunks_exact_mut(2) {
+            pair[0] = b'\\';
+            pair[1] = b'x';
+        }
+        if slice == original.as_slice() {
+            for pair in slice.chunks_exact_mut(2) {
+                pair[1] = b'y';
+            }
+        }
+    } else {
+        slice[0] = b'a';
+        for pair in slice[1..].chunks_exact_mut(2) {
+            pair[0] = b'\\';
+            pair[1] = b'x';
+        }
+        if slice == original.as_slice() {
+            for pair in slice[1..].chunks_exact_mut(2) {
+                pair[1] = b'y';
+            }
+        }
+    }
+    slice != original.as_slice()
+}
+
+fn is_simple_ident(bytes: &[u8]) -> bool {
+    !bytes.is_empty()
+        && (bytes[0].is_ascii_alphabetic() || bytes[0] == b'_' || bytes[0] == b'-')
+        && bytes[1..]
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-'))
+}
+
+fn first_significant_byte(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
+    let mut i = start;
+    loop {
+        while i < end && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= end {
+            return None;
+        }
+        if bytes[i] == b'/' && i + 1 < end && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < end && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(end);
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < end && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < end && !matches!(bytes[i], b'\n' | b'\r') {
+                i += 1;
+            }
+            continue;
+        }
+        return Some(i);
+    }
+}
+
+/// Skips a `#{...}`, `@{...}` or `${...}` interpolation starting at `open`.
+fn skip_interpolation(bytes: &[u8], open: usize) -> usize {
+    let len = bytes.len();
+    let mut depth = 1usize;
+    let mut i = open.saturating_add(1);
+    while i < len && depth > 0 {
+        if let Some(next) = skip_string_or_comment(bytes, i) {
+            i = next;
+            continue;
+        }
+        match bytes[i] {
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    i
+}
+
+fn is_interpolation_start(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at)
+        .is_some_and(|byte| matches!(*byte, b'#' | b'@' | b'$'))
+        && bytes.get(at + 1) == Some(&b'{')
+}
+
+/// Replaces the selector around a parser error with a same-length placeholder
+/// identifier. The AST spans still match the original selector text, which rules
+/// read with `ctx.slice`; the original text stays untouched for diagnostics.
+fn neutralize_selector(source: &str, error_start: usize) -> Option<String> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = error_start.min(len);
+    let mut brace = None;
+    while i < len {
+        if let Some(next) = skip_string_or_comment(bytes, i) {
+            i = next;
+            continue;
+        }
+        if is_interpolation_start(bytes, i) {
+            i = skip_interpolation(bytes, i + 1);
+            continue;
+        }
+        match bytes[i] {
+            b'{' => {
+                brace = Some(i);
+                break;
+            }
+            b'}' | b';' => return None,
+            _ => i += 1,
+        }
+    }
+    let brace = brace?;
+    let mut end = brace;
+    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    // Find the start of the statement holding `brace`.
+    let mut statement_start = 0usize;
+    let mut i = 0usize;
+    while i < brace {
+        if let Some(next) = skip_string_or_comment(bytes, i) {
+            i = next;
+            continue;
+        }
+        if is_interpolation_start(bytes, i) {
+            i = skip_interpolation(bytes, i + 1);
+            continue;
+        }
+        match bytes[i] {
+            b'{' | b'}' | b';' => statement_start = i + 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    let start = first_significant_byte(bytes, statement_start, end)?;
+    if start >= end || is_simple_ident(&bytes[start..end]) {
+        return None;
+    }
+    if bytes[start] == b'@' {
+        return None;
+    }
+    let mut out = bytes.to_vec();
+    if !fill_placeholder_ident(&mut out[start..end]) {
+        return None;
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Blanks the balanced `{ ... }` block whose opening brace is at `start`.
+fn blank_braced_block(bytes: &mut [u8], start: usize) -> bool {
+    let len = bytes.len();
+    if start >= len || bytes[start] != b'{' {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < len {
+        if let Some(next) = skip_string_or_comment(bytes, i) {
+            i = next;
+            continue;
+        }
+        match bytes[i] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    for byte in &mut bytes[start..=i] {
+                        if !matches!(*byte, b'\n' | b'\r') {
+                            *byte = b' ';
+                        }
+                    }
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Patch a single fatal parse error in `source` without changing its byte length.
@@ -435,6 +777,19 @@ fn patch_parse_error(source: &str, error: &ParseError) -> Option<String> {
                 return String::from_utf8(out).ok();
             }
         }
+        ErrorKind::ExpectImportantAnnotation if start < bytes.len() && bytes[start] == b'!' => {
+            out[start] = b' ';
+            return String::from_utf8(out).ok();
+        }
+        ErrorKind::ExpectKeyframeBlock if start < bytes.len() && bytes[start] == b'.' => {
+            out[start] = b' ';
+            return String::from_utf8(out).ok();
+        }
+        ErrorKind::ExpectRule if start < bytes.len() && bytes[start] == b'{' => {
+            if blank_braced_block(&mut out, start) {
+                return String::from_utf8(out).ok();
+            }
+        }
         ErrorKind::ExpectOneOf(_, actual) if matches!(*actual, "$var" | "%") && start < end => {
             if matches!(bytes[start], b'$' | b'%') {
                 out[start] = b'x';
@@ -462,7 +817,7 @@ fn patch_parse_error(source: &str, error: &ParseError) -> Option<String> {
         }
         _ => {}
     }
-    None
+    neutralize_selector(source, start)
 }
 
 /// Everything one lint run needs besides the text.
@@ -657,7 +1012,7 @@ pub(crate) fn lint_once_with_path<'a>(
         return pass;
     }
     // Retry with constructs PostCSS accepts but the parser rejects neutralized in place.
-    let (mut candidate, mut current_error) = match sanitize_parser_rejects(base) {
+    let (mut candidate, mut current_error) = match sanitize_parser_rejects(base, syntax) {
         Some(sanitized) => match run.parse_and_lint(input, &sanitized, path) {
             Ok(pass) => return pass,
             Err(error) => (sanitized, error),

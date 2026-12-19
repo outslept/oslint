@@ -1150,7 +1150,7 @@ mod tests {
             ..LintSettings::default()
         };
         let config = loaded(json!({"rules": {"block-no-empty": true}}));
-        let linted = lint_source("a { #{$p}: green !imprtant; }", None, &config, settings);
+        let linted = lint_source("}", None, &config, settings);
         assert!(linted.warnings.iter().any(|w| w.rule == PARSE_ERROR_RULE));
         assert!(linted.edit_infos.is_empty());
     }

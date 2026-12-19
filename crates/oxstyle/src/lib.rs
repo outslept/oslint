@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn fatal_parse_failure_reports_syntax_error() {
-        let pass = lint_once(", a {}", Syntax::Css, &RuleSet::default(), true);
+        let pass = lint_once("}", Syntax::Css, &RuleSet::default(), true);
         let warning = pass.parse_error.expect("expected a syntax error");
         assert_eq!(warning.rule, "CssSyntaxError");
         assert_eq!((warning.line, warning.column), (1, 1));

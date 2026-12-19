@@ -3,51 +3,28 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 46 (failed: 46, panic: 0)
+# total_failures: 23 (failed: 23, panic: 0)
 
-ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
-ParseErrorOnAccept    color-no-invalid-hex[g2.accept#0]                (scss) parse error: expect token `:`, but found `#` (CssSyntaxError) | code: a { border-#$side: 0; }
-ParseErrorOnAccept    color-no-invalid-hex[g2.accept#1]                (scss) parse error: component value is expected (CssSyntaxError) | code: a { box-sizing: #$type-box; }
-ParseErrorOnReject    declaration-empty-line-before[g2.reject#3]       (less) parse error: expect token `(`, but found `{` (CssSyntaxError) | code: a{\n $var: 15px;\n @{var}: 15px;}
-ParseErrorOnAccept    keyframe-selector-notation[g0.accept#7]          (css ) parse error: keyframe block is expected (CssSyntaxError) | code: @keyframes foo { .from {} }
-ParseErrorOnAccept    no-invalid-double-slash-comments[g0.accept#3]    (css ) parse error: simple selector is expected (CssSyntaxError) | code: /* stylelint-disable-next-line no-invalid-double-slash-comments */\n.a, // Comment 1\n/* stylelint-dis...
-ParseErrorOnAccept    scss/no-unused-private-members[g0.accept#8]      (scss) parse error: unexpected whitespace or comments (CssSyntaxError) | code: \n      $_app-bar-height: 65px;\n      $-header_height: 70px;\n      $_explorer-margin: 64px;\n      $_t...
-ParseErrorOnReject    scss/no-unused-private-members[g0.reject#9]      (scss) parse error: expect one of `<ident>` or `#{`, but found `<at-keyword>` (CssSyntaxError) | code: \n      $_a: '&:hover';\n      $_b: '&:not(:disabled):active';\n\n      .@mixin states-selector() {\n    ...
-ParseErrorOnReject    scss/percent-placeholder-pattern[g2.reject#1]    (scss) parse error: unexpected whitespace or comments (CssSyntaxError) | code: % foo { top: 1em; }
-ParseErrorOnAccept    scss/percent-placeholder-pattern[g5.accept#1]    (less) parse error: expect token `(`, but found `{` (CssSyntaxError) | code: a { &:extend(%class); }
-ParseErrorOnAccept    scss/selector-class-pattern[g4.accept#3]         (css ) parse error: simple selector is expected (CssSyntaxError) | code: .A { &B {}, .C {}, &D {} }
-ParseErrorOnAccept    scss/selector-class-pattern[g5.accept#3]         (css ) parse error: simple selector is expected (CssSyntaxError) | code: .A { &B {}, .C {}, &D {} }
-ParseErrorOnReject    scss/selector-no-redundant-nesting-selector[g0.reject#19] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: \n      @theme: ~'dark';\n      p {\n        & when (@theme = dark) {\n          color: #000;\n        }\n...
-ParseErrorOnAccept    scss/selector-no-redundant-nesting-selector[g1.accept#0] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: \n        @theme: ~'dark';\n        p {\n          & when (@theme = dark) {\n            color: #000;\n  ...
-ParseErrorOnAccept    scss/selector-no-redundant-nesting-selector[g1.accept#2] (scss) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: \n        @theme: ~'dark';\n        p {\n          & regex (@theme = dark) {}\n          & regex not (@t...
-ParseErrorOnAccept    selector-attribute-quotes[g2.accept#2]           (scss) parse error: CSS rule is expected (CssSyntaxError) | code: [class=#{$variable}] { } { }
-ParseErrorOnAccept    selector-max-attribute[g2.accept#0]              (scss) parse error: expect one of `<ident>` or `#{`, but found `[` (CssSyntaxError) | code: .[#{$interpolation}] {}
-ParseErrorOnAccept    selector-max-specificity[g0.accept#12]           (css ) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: .foo() {\n&.bar {}}
-ParseErrorOnAccept    selector-max-specificity[g0.accept#13]           (css ) parse error: expect token `{`, but found `(` (CssSyntaxError) | code: .foo(@a, @b) {\n&.bar {}}
+WarningCount          scss/percent-placeholder-pattern[g2.reject#1]    (scss) config=["/^foo$/"]: expected 1 warning(s), got 0 | code: % foo { top: 1em; }
 WarningCount          selector-no-deprecated[g0.reject#16]             (css ) config=[true]: expected 1 warning(s), got 0 | code: :is(), :matches() {}
-ParseErrorOnReject    selector-no-deprecated[g0.reject#17]             (css ) parse error: simple selector is expected (CssSyntaxError) | code: :-webkit-any() {}\n:-moz-any() {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#0]                 (css ) parse error: expect token `{`, but found `)` (CssSyntaxError) | code: a ) b {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#1]                 (css ) parse error: simple selector is expected (CssSyntaxError) | code: , a {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#2]                 (css ) parse error: expect token `<number>`, but found `)` (CssSyntaxError) | code: :nth-child(2n+) {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#3]                 (css ) parse error: WqName is expected (CssSyntaxError) | code: [0foo] {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#5]                 (css ) parse error: expect token `<ident>`, but found `.` (CssSyntaxError) | code: .foo..bar {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#6]                 (css ) parse error: expect token `<ident>`, but found `)` (CssSyntaxError) | code: :dir() {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#15]                (css ) parse error: expect token `)`, but found `.` (CssSyntaxError) | code: ::slotted(a .foo) {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#16]                (css ) parse error: simple selector is expected (CssSyntaxError) | code: ::slotted(> a) {}
-ParseErrorOnReject    selector-no-invalid[g0.reject#24]                (css ) parse error: expect token `)`, but found `.` (CssSyntaxError) | code: ::slotted(a .foo) .foo {}
+WarningCount          selector-no-deprecated[g0.reject#17]             (css ) config=[true]: expected 2 warning(s), got 0 | code: :-webkit-any() {}\n:-moz-any() {}
+WarningCount          selector-no-invalid[g0.reject#0]                 (css ) config=true: expected 1 warning(s), got 0 | code: a ) b {}
+WarningCount          selector-no-invalid[g0.reject#1]                 (css ) config=true: expected 1 warning(s), got 0 | code: , a {}
+WarningCount          selector-no-invalid[g0.reject#2]                 (css ) config=true: expected 1 warning(s), got 0 | code: :nth-child(2n+) {}
+WarningCount          selector-no-invalid[g0.reject#3]                 (css ) config=true: expected 1 warning(s), got 0 | code: [0foo] {}
+WarningCount          selector-no-invalid[g0.reject#5]                 (css ) config=true: expected 1 warning(s), got 0 | code: .foo..bar {}
+WarningCount          selector-no-invalid[g0.reject#6]                 (css ) config=true: expected 1 warning(s), got 0 | code: :dir() {}
+WarningCount          selector-no-invalid[g0.reject#15]                (css ) config=true: expected 1 warning(s), got 0 | code: ::slotted(a .foo) {}
+WarningCount          selector-no-invalid[g0.reject#16]                (css ) config=true: expected 1 warning(s), got 0 | code: ::slotted(> a) {}
+WarningCount          selector-no-invalid[g0.reject#24]                (css ) config=true: expected 2 warning(s), got 0 | code: ::slotted(a .foo) .foo {}
 WarningCount          selector-no-qualifying-type[g0.reject#60]        (css ) config=[true]: expected 1 warning(s), got 0 | code: a.class:is(,) {}
 WarningCount          selector-no-qualifying-type[g0.reject#61]        (css ) config=[true]: expected 1 warning(s), got 0 | code: a.class:has(,) {}
-ParseErrorOnAccept    selector-not-notation[g0.accept#0]               (css ) parse error: simple selector is expected (CssSyntaxError) | code: :not() {}
-ParseErrorOnReject    selector-not-notation[g0.reject#0]               (css ) parse error: simple selector is expected (CssSyntaxError) | code: :not(:not()) {}
-ParseErrorOnReject    selector-not-notation[g0.reject#10]              (css ) parse error: simple selector is expected (CssSyntaxError) | code: :not(a ,) {}
-ParseErrorOnReject    selector-not-notation[g0.reject#11]              (css ) parse error: simple selector is expected (CssSyntaxError) | code: :not(, a) {}
-ParseErrorOnReject    selector-not-notation[g0.reject#12]              (css ) parse error: simple selector is expected (CssSyntaxError) | code: :not(,) {}
-ParseErrorOnAccept    selector-not-notation[g1.accept#0]               (css ) parse error: simple selector is expected (CssSyntaxError) | code: :not()::after {}
+WarningCount          selector-not-notation[g0.reject#0]               (css ) config=["simple"]: expected 1 warning(s), got 0 | code: :not(:not()) {}
+WarningCount          selector-not-notation[g0.reject#10]              (css ) config=["simple"]: expected 1 warning(s), got 0 | code: :not(a ,) {}
+WarningCount          selector-not-notation[g0.reject#11]              (css ) config=["simple"]: expected 1 warning(s), got 0 | code: :not(, a) {}
+WarningCount          selector-not-notation[g0.reject#12]              (css ) config=["simple"]: expected 1 warning(s), got 0 | code: :not(,) {}
 WarningCount          selector-not-notation[g1.reject#1]               (css ) config=["complex"]: expected 1 warning(s), got 0 | code: :not():not(a) {}
 WarningCount          selector-not-notation[g1.reject#2]               (css ) config=["complex"]: expected 1 warning(s), got 0 | code: :not(a):not() {}
 WarningCount          selector-not-notation[g1.reject#3]               (css ) config=["complex"]: expected 1 warning(s), got 0 | code: :not():not() {}
-ParseErrorOnAccept    selector-pseudo-class-no-unknown[g0.accept#52]   (css ) parse error: expect token `;`, but found `:` (CssSyntaxError) | code: /* stylelint-disable-next-line selector-pseudo-class-no-unknown */\n@page :unknown, /* stylelint-disa...
-ParseErrorOnReject    selector-pseudo-class-no-unknown[g0.reject#19]   (css ) parse error: expect token `;`, but found `:` (CssSyntaxError) | code: /* a comment */\n@page :unknown, /* a comment */\n@page :unknown,\n/* a comment */\n@page :unknown\n{}
-ParseErrorOnAccept    selector-type-case[g3.accept#1]                  (css ) parse error: simple selector is expected (CssSyntaxError) | code: $childClass { color: pink; }
-ParseErrorOnAccept    string-no-newline[g0.accept#3]                   (css ) parse error: expect token `]`, but found `<eof>` (CssSyntaxError) | code: a[href^='one\\\r\ntwo'] { display: block; }
+WarningCount          selector-pseudo-class-no-unknown[g0.reject#19]   (css ) config=[true]: expected 3 warning(s), got 0 | code: /* a comment */\n@page :unknown, /* a comment */\n@page :unknown,\n/* a comment */\n@page :unknown\n{}
 UnsupportedConfig     string-no-newline[g1.accept#0]                   (scss) unsupported config=[]: rules.string-no-newline: the rule has no primary option; use null to turn the rule off | code: /// it's within a comment\na {}

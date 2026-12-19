@@ -391,10 +391,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // expect token `<ident>`, but found `;`
     // expect token `{`, but found `;`
     (Syntax::Css, "a { @nest .foo; }"),
-    // `!important` is expected
-    (Syntax::Scss, "a { #{$p}: green !imprtant; }"),
-    // `!important` is expected
-    (Syntax::Scss, "a { color: #{$green} !imprtant; }"),
     // expect token `{`, but found `,`
     // expect token `;`, but found `<string>`
     (Syntax::Css, "@layer \"foo\";"),
@@ -404,10 +400,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // expect token `{`, but found `;`
     // expect token `{`, but found `<eof>`
     // expect token `{`, but found `<eof>`
-    // expect token `:`, but found `#`
-    (Syntax::Scss, "a { border-#$side: 0; }"),
-    // component value is expected
-    (Syntax::Scss, "a { box-sizing: #$type-box; }"),
     // expect token `{`, but found `<ident>`
     // expect token `{`, but found `(`
     // expect token `<ident>`, but found `<eof>`
@@ -422,16 +414,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // expect token `{`, but found `<ident>`
     // expect token `{`, but found `<ident>`
     // expect token `{`, but found `<eof>`
-    // expect token `{`, but found `<eof>`
-    (Syntax::Css, ":lang(\"en\u{a0}us \")"),
-    // expect token `{`, but found `<eof>`
-    (Syntax::Css, ":not([data-id=\"a\u{a0}b\"])"),
-    // expect token `{`, but found `<eof>`
-    (Syntax::Css, ":is(.class[attr=\"\u{a0}a\"])"),
-    // expect token `{`, but found `<eof>`
-    (Syntax::Css, ":is(input[type=\"checkbox\u{a0}\"])"),
-    // invalid An+B syntax
-    (Syntax::Css, ":nth-child(\" 2n+ 1\u{a0}\")"),
     // expect token `{`, but found `,`
     (Syntax::Css, "@font-face;"),
     (
@@ -443,8 +425,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // color-named & container-name-pattern (Less variable interpolation)
     (Syntax::Less, "a { color: @{red}; }"),
     (Syntax::Less, "a { container-name: @{var}; }"),
-    // keyframe-selector-notation
-    (Syntax::Css, "@keyframes foo { .from {} }"),
     // max-nesting-depth
     // media-feature-name-value-allowed-list & media-feature-range-notation
     // media-type-no-deprecated
@@ -453,30 +433,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
     // nesting-selector-no-missing-scoping-root
     (Syntax::Css, "#{&} {}"),
     (Syntax::Css, "@{amp} & {}"),
-    // no-descending-specificity
-    (Syntax::Css, ".selector, { color: red; }"),
-    (Syntax::Css, "b a, { color: red; } a, { color: red; }"),
-    // no-invalid-double-slash-comments
-    (
-        Syntax::Css,
-        "/* stylelint-disable-next-line no-invalid-double-slash-comments */\n.a, // Comment 1\n/* stylelint-disable-next-line no-invalid-double-slash-comments */\n.b, // Comment 2\n.c {\n\tcolor: red;\n}",
-    ),
-    (Syntax::Css, "// Invalid comment {}\na {}"),
-    (Syntax::Css, "//a { color: pink; }"),
-    (Syntax::Css, "a, //div { color: pink; }"),
-    (Syntax::Css, "a, //div {\ncolor: pink; }"),
-    (Syntax::Css, "//@media { }"),
-    (
-        Syntax::Css,
-        ".a, // Comment 1\n/* foo */\n.b, // Comment 2\n.c {\n\tcolor: red;\n}",
-    ),
-    (Syntax::Css, "a,//div { color: pink; }"),
-    (Syntax::Css, "/* foo *///div { color: pink; }"),
-    (Syntax::Scss, "[class=#{$variable}] { } { }"),
-    (Syntax::Scss, ".[#{interpolation}] {}"),
-    (Syntax::Css, ":-webkit-any() {}\n:-moz-any() {}"),
-    // selector-no-qualifying-type
-    (Syntax::Css, ":lang(a.bar)"),
     // value-no-invalid
     // unit-disallowed-list
     // selector-type-no-unknown (naive-css-in-js)
@@ -498,12 +454,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
         Syntax::Css,
         "<style>\n.highlight {\n\tpadding: 2px;\n}\n<%- SEVERITY_COLORS.each do |severity, color| %>\n.severity.<%= severity %> {\n\tcolor: <%= color %>;\n}\n.highlight.<%= severity %> {\n\tbackground-color: <%= color.fade_out(0.4) %>;\n}\n</style>",
     ),
-    // selector-not-notation
-    (Syntax::Css, ":not() {}"),
-    (Syntax::Css, ":not(:not()) {}"),
-    (Syntax::Css, ":not(a ,) {}"),
-    (Syntax::Css, ":not(, a) {}"),
-    (Syntax::Css, ":not(,) {}"),
     // selector-pseudo-class-no-unknown
     (
         Syntax::Css,
@@ -513,21 +463,6 @@ const KNOWN_PARSE_FAILURES: &[(Syntax, &str)] = &[
         Syntax::Css,
         "/* a comment */\n@page :unknown, /* a comment */\n@page :unknown,\n/* a comment */\n@page :unknown\n{}",
     ),
-    // selector-type-case
-    (Syntax::Css, "$childClass { color: pink; }"),
-    // selector-no-invalid
-    (Syntax::Css, "a ) b {}"),
-    (Syntax::Css, ", a {}"),
-    (Syntax::Css, ":nth-child(2n+) {}"),
-    (Syntax::Css, "[0foo] {}"),
-    (Syntax::Scss, ".[#{$interpolation}] {}"),
-    (Syntax::Css, ".foo..bar {}"),
-    (Syntax::Css, ":dir() {}"),
-    (Syntax::Css, "::slotted(a .foo) {}"),
-    (Syntax::Css, "::slotted(> a) {}"),
-    (Syntax::Css, "::slotted(a .foo) .foo {}"),
-    // string-no-newline (CRLF variant on Windows)
-    (Syntax::Css, "a[href^='one\\\r\ntwo'] { display: block; }"),
 ];
 
 fn resolve_syntax(custom_syntax: Option<&str>) -> Option<Syntax> {
