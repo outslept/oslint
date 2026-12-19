@@ -44,15 +44,7 @@ jobs:
       - run: actionlint
       - run: zizmor --pedantic --strict-collection --show-audit-urls=always --format=github .github/workflows
       - name: Check workflow scripts
-        shell: bash
-        run: |
-          set -euo pipefail
-          for script in .github/scripts/*.sh tasks/bench-linter/*.sh tasks/bench-linter/bench-*/*.sh; do
-            shellcheck "$script"
-          done
-          for script in .github/scripts/*.mjs; do
-            node --check "$script"
-          done
+        run: node .github/scripts/check-workflow-scripts.mjs
 
   dependency-review:
     name: Dependency review

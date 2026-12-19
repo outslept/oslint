@@ -1,8 +1,7 @@
 # oxstyle task runner.
 #
-# Every recipe here mirrors .github/workflows/ci.yml. If you change one,
-# change the other — the point of this file is that `just check` and CI
-# mean the same thing.
+# Recipes mirror the local checks in .github/workflows/ci.yml and
+# .github/workflows/security.yml. Keep them in sync when changing workflows.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
@@ -29,10 +28,12 @@ clippy-strict:
 
 test:
     cargo test --locked --workspace --all-targets --all-features
+    cargo test --locked --workspace --doc --all-features
 
-# Install hygiene tools used by CI (one-time local setup; needs Cargo and Go).
+# Install Rust and Go tools used by CI (needs Cargo and Go; install shellcheck 0.12.0 separately).
 hygiene-install:
-    cargo install --locked cargo-shear typos-cli
+    cargo install --locked cargo-shear --version 1.14.1
+    cargo install --locked typos-cli --version 1.53.0
     cargo install --locked cargo-deny --version 0.22.3
     cargo install --locked zizmor --version 1.33.1
     go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
@@ -45,10 +46,11 @@ shear:
 typos:
     typos --config .typos.toml
 
-# Lint GitHub Actions workflows.
+# Lint GitHub Actions workflows and their scripts.
 workflows:
     actionlint
     zizmor --pedantic --strict-collection --show-audit-urls=always --format=github .github/workflows
+    node .github/scripts/check-workflow-scripts.mjs
 
 # Run Stylelint conformance suite and update snapshots (or filter: `just conformance color -v`).
 conformance *args:
@@ -71,8 +73,17 @@ benchmark-system *args:
 benchmark-rule *args:
     cargo run --locked --release -p oxstyle-benchmark --bin oxstyle-bench -- rule {{args}}
 
+# Check that the publishable crate can be packaged.
+package:
+    cargo package --locked -p oxstyle
+
+# Build docs and deny rustdoc warnings.
+[env('RUSTDOCFLAGS', '-D warnings')]
+doc:
+    cargo doc --locked --workspace --lib --all-features --no-deps
+
 # The full CI quality gate, runnable locally.
-check: check-versions fmt-check clippy-strict test conformance-check shear typos deny workflows
+check: check-versions fmt-check clippy-strict test package doc conformance-check shear typos deny workflows
 
 # Run the Stylelint-compatible system tests (needs a built Node-API binary).
 system-tests *args:
@@ -105,11 +116,6 @@ napi-test:
 
 # Node-API tests never build without the .node binary, so chain the install.
 napi: napi-install napi-build napi-test
-
-# The example project uses pnpm.
-example:
-    pnpm --dir example install
-    pnpm --dir example run lint
 
 # Run the local playground dev server.
 playground:
