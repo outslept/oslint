@@ -893,7 +893,7 @@ checksum = "8932e4c5ad3c6973548bf2f7750b778315012ecd7086617721d23f17b43e5a55"
 
 [[package]]
 name = "oxstyle"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "globset",
  "ignore",
@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle-benchmark"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "clap",
  "criterion2",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle-conformance"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "clap",
  "oxstyle",
@@ -932,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle-napi"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle_cli"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "clap",
  "oxstyle",
@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle_language_server"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "memchr",
  "oxstyle",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle_report"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "icu_properties",
  "oxstyle",
