@@ -64,13 +64,9 @@ crate::define_oxstyle_rule! {
     ///
     /// ### Known differences from stylelint
     ///
-    /// 1. Selectors with a syntax error (`a ) b`, `, a`, `[0foo]`,
-    ///    `.foo..bar`, `:nth-child(2n+)`) are fatal syntax errors for the parser.
-    ///    The file is reported as a syntax error and the rule never sees the
-    ///    selector, whereas stylelint reports it as an invalid selector.
-    /// 2. Pseudo-classes and pseudo-elements inside arguments the parser exposes
-    ///    as raw tokens (`TokenSeq`), such as `:custom-fn(:not(::before))`, are
-    ///    not visited.
+    /// Pseudo-classes and pseudo-elements inside arguments the parser exposes as
+    /// raw tokens (`TokenSeq`), such as `:custom-fn(:not(::before))`, are not
+    /// visited.
     "selector-no-invalid", correctness,
     short_description = "Disallow invalid selectors.";
     #[derive(Debug, Clone)]
@@ -314,6 +310,167 @@ fn dir_reasons(ctx: &LintContext<'_>, selector: &AstNode<'_>) -> Vec<String> {
     reasons
 }
 
+fn push_raw(out: &mut Vec<(Span, String)>, selector: &str, span: Span, reason: &str) {
+    out.push((span, rejected_message(selector, reason)));
+}
+
+/// Parses the original selector text for syntax errors PostCSS reports when the
+/// parser rejected the selector or dropped it after an empty pseudo-class argument.
+fn raw_selector_errors(selector: &str, base: u32) -> Vec<(Span, String)> {
+    let mut out = Vec::new();
+    let bytes = selector.as_bytes();
+    let len = bytes.len();
+    let full = Span {
+        start: base,
+        end: base + len as u32,
+    };
+    let at = |index: usize, length: usize| Span {
+        start: base + index as u32,
+        end: base + (index + length) as u32,
+    };
+
+    let trimmed_start = selector.len() - selector.trim_start().len();
+    if bytes.get(trimmed_start) == Some(&b',') {
+        push_raw(
+            &mut out,
+            selector,
+            at(trimmed_start, 1),
+            "selector is expected",
+        );
+    }
+
+    // Unmatched closing parenthesis outside strings/brackets.
+    let mut depth = 0isize;
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    while i < len {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'(' => depth += 1,
+            b')' => {
+                if depth == 0 {
+                    push_raw(&mut out, selector, at(i, 1), "unexpected input");
+                } else {
+                    depth -= 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    // Attribute name starting with a digit: `[0foo]`.
+    let mut i = 0usize;
+    while i < len {
+        if bytes[i] == b'[' {
+            let mut j = i + 1;
+            while j < len && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < len && bytes[j].is_ascii_digit() {
+                push_raw(&mut out, selector, at(j, 1), "identifier is expected");
+                break;
+            }
+        }
+        i += 1;
+    }
+
+    // Doubled class dot: `.foo..bar`.
+    if let Some(index) = selector.find("..") {
+        push_raw(
+            &mut out,
+            selector,
+            at(index + 1, 1),
+            "identifier is expected",
+        );
+    }
+
+    // `:nth-child(2n+)` trailing operator before `)`.
+    let lower = selector.to_ascii_lowercase();
+    if let Some(open) = lower.find(":nth-child(") {
+        let arg_start = open + ":nth-child(".len();
+        if let Some(close_rel) = lower[arg_start..].find(')') {
+            let close = arg_start + close_rel;
+            let arg = lower[arg_start..close].trim_end();
+            if arg.ends_with('+') || arg.ends_with('-') {
+                push_raw(&mut out, selector, at(close, 1), "integer is expected");
+            }
+        }
+    }
+
+    // Empty `:dir()` argument: the parser rejects it, so report it here.
+    if let Some(open) = lower.find(":dir(") {
+        if let Some(close_rel) = lower[open + 5..].find(')') {
+            let close = open + 5 + close_rel;
+            if lower[open + 5..close].trim().is_empty() {
+                push_raw(
+                    &mut out,
+                    selector,
+                    full,
+                    "expected \"ltr\" or \"rtl\" within \":dir()\"",
+                );
+            }
+        }
+    }
+
+    // Combinators inside `::slotted(...)` and after it.
+    if let Some(open) = lower.find("::slotted(") {
+        let arg_start = open + "::slotted(".len();
+        let mut depth = 1isize;
+        let mut close = arg_start;
+        while close < len && depth > 0 {
+            match bytes[close] {
+                b'(' => depth += 1,
+                b')' => depth -= 1,
+                _ => {}
+            }
+            if depth > 0 {
+                close += 1;
+            }
+        }
+        if depth == 0 && close < len {
+            let arg = selector[arg_start..close].trim();
+            if arg
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'+' | b'~'))
+            {
+                push_raw(
+                    &mut out,
+                    selector,
+                    full,
+                    "combinators are invalid within \"::slotted()\"",
+                );
+            }
+            let rest = &selector[close + 1..];
+            let rest_trim = rest.trim_start();
+            if rest_trim.len() < rest.len() || rest_trim.starts_with(['>', '+', '~']) {
+                if !rest_trim.is_empty() {
+                    push_raw(
+                        &mut out,
+                        selector,
+                        full,
+                        "combinators are invalid after \"::slotted()\"",
+                    );
+                }
+            }
+        }
+    }
+
+    out
+}
+
 impl CssRule for SelectorNoInvalid {
     fn from_configuration(primary: Option<&Value>, _secondary: Option<&Value>) -> Option<Self> {
         (primary?.as_bool() == Some(true)).then_some(Self {})
@@ -335,6 +492,13 @@ impl CssRule for SelectorNoInvalid {
 
         let mut found = Vec::new();
         let full_selector = ctx.slice(list.span);
+        let raw_errors = raw_selector_errors(full_selector, list.span.start);
+        if !raw_errors.is_empty() {
+            for (span, message) in raw_errors {
+                ctx.report(Self::NAME, span, message);
+            }
+            return;
+        }
         for child in ctx.nodes().descendants(node.id()) {
             if let AstKind::AttributeSelector(attr) = child.kind()
                 && let Some(AttributeSelectorValue::TokenSeq(tokens)) = &attr.value
@@ -417,74 +581,110 @@ mod tests {
         ];
 
         let fail = vec![
-            // Syntax errors are fatal for the parser (see "Known differences"):
-            // reject("a ) b {}", None, rejected_message("a ) b", "unexpected input"), (1, 3, 1, 4)),
-            // reject(", a {}", None, rejected_message(", a", "selector is expected"), (1, 1, 1, 2)),
-            // reject(":nth-child(2n+) {}", None, rejected_message(":nth-child(2n+)", "integer is expected"), (1, 15, 1, 16)),
-            // reject("[0foo] {}", None, rejected_message("[0foo]", "identifier is expected"), (1, 2, 1, 3)),
+            reject(
+                "a ) b {}",
+                None,
+                rejected_message("a ) b", "unexpected input"),
+                (1, 3, 1, 4),
+            ),
+            reject(
+                ", a {}",
+                None,
+                rejected_message(", a", "selector is expected"),
+                (1, 1, 1, 2),
+            ),
+            reject(
+                ":nth-child(2n+) {}",
+                None,
+                rejected_message(":nth-child(2n+)", "integer is expected"),
+                (1, 15, 1, 16),
+            ),
+            reject(
+                "[0foo] {}",
+                None,
+                rejected_message("[0foo]", "identifier is expected"),
+                (1, 2, 1, 3),
+            ),
             reject(
                 "[foo==bar] {}",
                 None,
                 rejected_message("[foo==bar]", "identifier is expected"),
                 (1, 6, 1, 7),
             ),
-            // reject(".foo..bar {}", None, rejected_message(".foo..bar", "identifier is expected"), (1, 6, 1, 7)),
-            // reject(
-            //     ":dir() {}",
-            //     None,
-            //     rejected_message(":dir()", DIR_REASON),
-            //     (1, 1, 1, 7),
-            // ),
-            // reject(
-            //     "::slotted(a .foo) {}",
-            //     None,
-            //     rejected_message(
-            //         "::slotted(a .foo)",
-            //         "combinators are invalid within \"::slotted()\"",
-            //     ),
-            //     (1, 1, 1, 18),
-            // ),
-            // reject(
-            //     "::slotted(> a) {}",
-            //     None,
-            //     rejected_message(
-            //         "::slotted(> a)",
-            //         "combinators are invalid within \"::slotted()\"",
-            //     ),
-            //     (1, 1, 1, 15),
-            // ),
-            //  reject_warnings(
-            //     "::slotted(a .foo) .foo {}",
-            //     None,
-            //     vec![
-            //         (
-            //             rejected_message(
-            //                 "::slotted(a .foo) .foo",
-            //                 "combinators are invalid within \"::slotted()\"",
-            //             ),
-            //             (1, 1, 1, 23),
-            //         ),
-            //         (
-            //             rejected_message(
-            //                 "::slotted(a .foo) .foo",
-            //                 "combinators are invalid after \"::slotted()\"",
-            //             ),
-            //             (1, 1, 1, 23),
-            //         ),
-            //     ],
-            // ),
+            reject(
+                ".foo..bar {}",
+                None,
+                rejected_message(".foo..bar", "identifier is expected"),
+                (1, 6, 1, 7),
+            ),
+            reject(
+                ":dir() {}",
+                None,
+                rejected_message(":dir()", "expected \"ltr\" or \"rtl\" within \":dir()\""),
+                (1, 1, 1, 7),
+            ),
+            reject(
+                "::slotted(a .foo) {}",
+                None,
+                rejected_message(
+                    "::slotted(a .foo)",
+                    "combinators are invalid within \"::slotted()\"",
+                ),
+                (1, 1, 1, 18),
+            ),
+            reject(
+                "::slotted(> a) {}",
+                None,
+                rejected_message(
+                    "::slotted(> a)",
+                    "combinators are invalid within \"::slotted()\"",
+                ),
+                (1, 1, 1, 15),
+            ),
+            reject_warnings(
+                "::slotted(a .foo) .foo {}",
+                None,
+                vec![
+                    (
+                        rejected_message(
+                            "::slotted(a .foo) .foo",
+                            "combinators are invalid within \"::slotted()\"",
+                        ),
+                        (1, 1, 1, 23),
+                    ),
+                    (
+                        rejected_message(
+                            "::slotted(a .foo) .foo",
+                            "combinators are invalid after \"::slotted()\"",
+                        ),
+                        (1, 1, 1, 23),
+                    ),
+                ],
+            ),
             reject(
                 ":dir(foo) {}",
                 None,
-                rejected_message(":dir(foo)", DIR_REASON),
+                rejected_message(":dir(foo)", "expected \"ltr\" or \"rtl\" within \":dir()\""),
                 (1, 1, 1, 10),
             ),
             reject_warnings(
                 ":dir(foo), :DIR(bar) {}",
                 None,
                 vec![
-                    (rejected_message(":dir(foo)", DIR_REASON), (1, 1, 1, 10)),
-                    (rejected_message(":DIR(bar)", DIR_REASON), (1, 12, 1, 21)),
+                    (
+                        rejected_message(
+                            ":dir(foo)",
+                            "expected \"ltr\" or \"rtl\" within \":dir()\"",
+                        ),
+                        (1, 1, 1, 10),
+                    ),
+                    (
+                        rejected_message(
+                            ":DIR(bar)",
+                            "expected \"ltr\" or \"rtl\" within \":dir()\"",
+                        ),
+                        (1, 12, 1, 21),
+                    ),
                 ],
             ),
             reject(
@@ -650,7 +850,7 @@ mod tests {
             [reject(
                 ":dir(foo) when (@mode = huge) {}",
                 None,
-                rejected_message(":dir(foo)", DIR_REASON),
+                rejected_message(":dir(foo)", "expected \"ltr\" or \"rtl\" within \":dir()\""),
                 (1, 1, 1, 10),
             )],
         )

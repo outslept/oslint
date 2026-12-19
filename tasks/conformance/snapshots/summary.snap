@@ -5,27 +5,27 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 226/233 (97.00%)
-strict_pass_rate:     12058/12084 (99.78%)
-lenient_pass_rate:    12063/12084 (99.83%)
-accounting_balance:   extracted=12253 = strict(12058) + perr(5) + failed(21) + panic(0) + skip_syntax(150) + skip_flag(19)
+rules_100_pct_strict: 227/233 (97.42%)
+strict_pass_rate:     12067/12084 (99.86%)
+lenient_pass_rate:    12072/12084 (99.90%)
+accounting_balance:   extracted=12253 = strict(12067) + perr(5) + failed(12) + panic(0) + skip_syntax(150) + skip_flag(19)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8843     8819      5      19      0      18   99.73%
+css                8861     8843     8828      5      10      0      18   99.83%
 scss               2940     2940     2938      0       2      0       0   99.93%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      297      0       0      0       1  100.00%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12084    12058      5      21      0     169   99.78%
+total             12253    12084    12067      5      12      0     169   99.86%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
-UnsupportedConfig               1     4.76%
-WarningCount                   20    95.24%
+UnsupportedConfig               1     8.33%
+WarningCount                   11    91.67%
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -236,7 +236,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] selector-max-universal                             64     64     0      0     0     0   100.0%
 [PASS ] selector-nested-pattern                            40     40     0      0     0     0   100.0%
 [PASS ] selector-no-deprecated                             32     32     0      0     0     0   100.0%
-[FAIL ] selector-no-invalid                                45     54     0      9     0     0    83.3%
+[PASS ] selector-no-invalid                                54     54     0      0     0     0   100.0%
 [FAIL ] selector-no-qualifying-type                       575    577     0      2     0     0    99.7%
 [PASS ] selector-no-unmatchable                            53     53     0      0     0     0   100.0%
 [PASS ] selector-no-vendor-prefix                          23     23     0      0     0     0   100.0%
