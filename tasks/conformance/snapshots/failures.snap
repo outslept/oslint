@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 299 (failed: 299, panic: 0)
+# total_failures: 298 (failed: 298, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -26,7 +26,6 @@ ParseErrorOnAccept    declaration-property-value-no-unknown[g0.accept#39] (css )
 ParseErrorOnAccept    declaration-property-value-no-unknown[g0.accept#94] (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<color>"; }
 UnexpectedWarning     declaration-property-value-no-unknown[g5.accept#0] (css ) config=true -> unexpected "Unknown value \"10\" for property \"top\" (declaration-property-value-no-unknown)" | code: a { top: 10--foo; }
 Message               declaration-property-value-no-unknown[g5.reject#0] (css ) expected "Unknown value \"10--bar\" for property \"top\" (declaration-property-value-no-unknown)", got "Unknown value \"10\" for property \"top\" (declaration-property-value-no-unknown)" | code: a { top: 10--bar; }
-EditInfo              font-weight-notation[g0.reject#11]               (css ) warning #1 EditInfo mismatch: expected None, got Some((33, 37, "700")) | code: @font-face { font-weight: normal bold; }
 UnexpectedWarning     function-no-unknown[g3.accept#0]                 (css ) config=true -> unexpected "Unknown function \"foo\" (function-no-unknown)" | code: a { top: foo(5px); }
 UnexpectedWarning     function-no-unknown[g3.accept#1]                 (css ) config=true -> unexpected "Unknown function \"qux\" (function-no-unknown)" | code: @bar { baz: qux(5px); }
 ParseErrorOnAccept    function-url-quotes[g0.accept#33]                (css ) parse error: invalid URL (CssSyntaxError) | code: @import url($variable + 'foo.css');

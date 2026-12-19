@@ -252,18 +252,23 @@ impl FontWeightNotation {
                 if has_other && token.raw.eq_ignore_ascii_case("normal") {
                     continue;
                 }
-                if self.check_weight(token, ctx) {
+                if self.check_weight(token, decl.span, ctx) {
                     break;
                 }
             }
-            self.check_weight(token, ctx);
+            self.check_weight(token, decl.span, ctx);
         }
     }
 }
 
 impl FontWeightNotation {
     /// Checks a single candidate weight token and returns `true` if it matched a font-weight rule.
-    fn check_weight<'a>(&self, token: &ValueToken<'a>, ctx: &mut LintContext<'a>) -> bool {
+    fn check_weight<'a>(
+        &self,
+        token: &ValueToken<'a>,
+        node_span: oxc_css_parser::Span,
+        ctx: &mut LintContext<'a>,
+    ) -> bool {
         let weight = token.raw;
         if !is_standard_syntax_value(weight)
             || weight.starts_with('$')
@@ -288,7 +293,7 @@ impl FontWeightNotation {
                             Self::NAME,
                             token.span,
                             expected_with_actual_message(weight, numeric),
-                            Fix::single(token.span, numeric.to_string()),
+                            Fix::single(token.span, numeric.to_string()).with_node(node_span),
                         );
                     } else {
                         ctx.report(Self::NAME, token.span, expected_message("numeric"));
@@ -303,7 +308,7 @@ impl FontWeightNotation {
                         Self::NAME,
                         token.span,
                         expected_with_actual_message(weight, named),
-                        Fix::single(token.span, named.to_string()),
+                        Fix::single(token.span, named.to_string()).with_node(node_span),
                     );
                     return true;
                 }
