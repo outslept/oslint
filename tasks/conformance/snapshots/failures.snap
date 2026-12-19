@@ -3,7 +3,7 @@
 # upstream: https://github.com/hudochenkov/stylelint-order.git @ ec82b0c75369d26f84125fa2b46f80b2c79f681c
 # upstream: https://github.com/stylelint-scss/stylelint-scss.git @ f45bafce3aac0b15dc66cb0db40076395c503015
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
-# total_failures: 266 (failed: 266, panic: 0)
+# total_failures: 245 (failed: 245, panic: 0)
 
 ParseErrorOnAccept    annotation-no-unknown[g1.accept#0]               (scss) parse error: `!important` is expected (CssSyntaxError) | code: a { color: #{$green} !imprtant; }
 ParseErrorOnAccept    at-rule-empty-line-before[g5.accept#0]           (css ) parse error: expect token `'('`, but found `{` (CssSyntaxError) | code: @supports {\n  @media {}\n}
@@ -119,27 +119,6 @@ ParseErrorOnAccept    scss/at-import-partial-extension-disallowed-list[g0.accept
 ParseErrorOnReject    scss/at-mixin-pattern[g2.reject#3]               (scss) parse error: expect token `<ident>`, but found `<number>` (CssSyntaxError) | code: \n        @mixin 1\n        foo\n        ($p) {\n        }\n      
 ParseErrorOnAccept    scss/at-rule-no-unknown[g0.accept#29]            (scss) parse error: component value is expected (CssSyntaxError) | code: @if ($i) {} @else if {} @else {}
 ParseErrorOnAccept    scss/declaration-property-value-no-unknown[g0.accept#79] (css ) parse error: expect token `<ident>`, but found `{` (CssSyntaxError) | code: @property { syntax: "<color>"; }
-Message               scss/declaration-property-value-no-unknown[g0.reject#33] (css ) expected "Invalid math expression \"2\" for property \"height\" (scss/declaration-property-value-no-unknown)", got "Unknown value \"calc(2)\" for property \"height\" (scss/declaration-property-value-no-unknown)" | code: a { height: calc(2); }
-Message               scss/declaration-property-value-no-unknown[g0.reject#34] (css ) expected "Invalid math expression \"2 + 2\" for property \"height\" (scss/declaration-property-value-no-unknown)", got "Unknown value \"calc(2 + 2)\" for property \"height\" (scss/declaration-property-value-no-unknown)" | code: a { height: calc(2 + 2); }
-Message               scss/declaration-property-value-no-unknown[g0.reject#35] (css ) expected "Invalid math expression \"2 * 2\" for property \"height\" (scss/declaration-property-value-no-unknown)", got "Unknown value \"calc(2 * 2)\" for property \"height\" (scss/declaration-property-value-no-unknown)" | code: a { height: calc(2 * 2); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#36] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: calc(2px + 2); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#37] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: calc(2 + 2px); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#38] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: calc(2px - 2); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#39] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: calc(2% + 2); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#40] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: calc(min(1px + 1, 2px)); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#41] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: min(calc(1px + 1), 2px); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#42] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: max(calc(10px + 1), 5px); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#43] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: calc(max(10px, 5px) + 2 + 3px); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#44] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: min(1px + 2, 5px); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#45] (css ) config=true: expected 1 warning(s), got 0 | code: a { height: clamp(1px, 2 + 3px, 10px); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#46] (css ) config=true: expected 1 warning(s), got 0 | code: a { width: calc(10% - 5); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#47] (css ) config=true: expected 1 warning(s), got 0 | code: a { background: url(foo.png) calc(10px + 1); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#48] (css ) config=true: expected 1 warning(s), got 0 | code: a { background: image-set(calc(1px + 1) 1x) calc(2px + 3); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#49] (css ) config=true: expected 1 warning(s), got 0 | code: a { background: image-set(calc(1px + 1) 1x); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#50] (css ) config=true: expected 1 warning(s), got 0 | code: a { width: linear-gradient(red, blue) calc(3 - 1px); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#51] (css ) config=true: expected 1 warning(s), got 0 | code: a { margin-inline: calc(3px - 1px) calc(3 - 1px); }
-Message               scss/declaration-property-value-no-unknown[g0.reject#52] (css ) expected "Invalid math expression \"3 - 1\" for property \"margin-inline\" (scss/declaration-property-value-no-unknown)", got "Unknown value \"calc(3 - 1)\" for property \"margin-inline\" (scss/declaration-property-value-no-unknown)" | code: a { margin-inline: calc(3px - 1px) calc(3 - 1); }
-WarningCount          scss/declaration-property-value-no-unknown[g0.reject#53] (css ) config=true: expected 1 warning(s), got 0 | code: a { margin-inline: calc((3px + 2px) - (1)); }
 ParseErrorOnAccept    scss/dollar-variable-colon-space-after[g0.accept#8] (scss) parse error: expect token `<ident>`, but found `(` (CssSyntaxError) | code: @function ($a:10) {}
 ParseErrorOnAccept    scss/dollar-variable-colon-space-after[g3.accept#8] (scss) parse error: expect token `<ident>`, but found `(` (CssSyntaxError) | code: @function ($a:10) {}
 ParseErrorOnAccept    scss/dollar-variable-colon-space-before[g0.accept#6] (scss) parse error: expect token `<ident>`, but found `(` (CssSyntaxError) | code: @function ($a:10) {}

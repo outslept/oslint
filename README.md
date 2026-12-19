@@ -381,7 +381,6 @@ gaps. They are pinned by tests with names ending in
 | D17 | A rule value with no primary option (`[]`) or a secondary option that is not an object (`[x, 5]`) is a configuration error. Stylelint runs the rule and reports an invalid option on each file. |
 | D18 | `severity`, `message`, `url`, `reportDisables` and `disableFix` are type-checked when the config loads, and a bad value is a configuration error. Stylelint does not check these keys there, so it handles the same values differently (verify the output for `severity: "fatal"`). |
 | D21 | An unknown `--formatter` prints only the message `You must use a valid formatter option: "compact", "json", "string", "tap", "unix", "verbose" or a function` and exits with 1. Stylelint prints the whole Node stack trace and exits with 1. |
-| D22 | `scss/declaration-property-value-no-unknown` and `less/declaration-property-value-no-unknown` delegate to the standard rule's property grammar instead of porting `css-tree` and `@csstools/css-calc`. `calc()` math operand types and unsupported CSS value grammars are not reported. |
 
 ## Development
 

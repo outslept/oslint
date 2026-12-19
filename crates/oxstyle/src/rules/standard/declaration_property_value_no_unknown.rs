@@ -270,6 +270,13 @@ fn is_length(
     }
 }
 
+/// Returns `true` if `prop` takes a `<length>`-like single value (a property
+/// checked by [`known_length_property`]).
+#[must_use]
+pub(crate) fn is_length_property(prop: &str) -> bool {
+    known_length_property(prop, "", &[], None).is_some()
+}
+
 /// Returns `true` if `value` is a CSS intrinsic sizing keyword.
 fn is_sizing_keyword(value: &str) -> bool {
     [

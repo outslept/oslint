@@ -8,11 +8,14 @@ use crate::{
     rules::{
         CssRule,
         standard::declaration_property_value_no_unknown::{
-            DeclarationPropertyValueNoUnknown, FileState, hidden_declaration,
+            DeclarationPropertyValueNoUnknown, FileState, hidden_declaration, is_length_property,
         },
     },
-    utils::{decl_value_span, ident_span},
+    utils::{
+        ValueToken, ValueTokenKind, decl_value_span, ident_span, is_math_function, tokenize_value,
+    },
 };
+use oxc_css_parser::Span;
 
 crate::define_oxstyle_rule! {
     /// Disallow unknown values for properties within declarations.
@@ -49,6 +52,12 @@ crate::define_oxstyle_rule! {
     pub struct ScssDeclarationPropertyValueNoUnknown {
         inner: DeclarationPropertyValueNoUnknown,
     }
+}
+
+/// Formats Stylelint's `rejectedMath` message.
+#[must_use]
+fn rejected_math_message(property: &str, expression: &str) -> String {
+    format!("Invalid math expression \"{expression}\" for property \"{property}\"")
 }
 
 /// Formats Stylelint's `rejectedParseError` message.
@@ -121,6 +130,22 @@ impl ScssDeclarationPropertyValueNoUnknown {
                 rejected_parse_error_message(property, value),
             );
             return;
+        }
+        if value.contains('(')
+            && may_contain_math_function(value)
+            && let Some(span) = value_span
+        {
+            let property_is_length = is_length_property(&property.to_ascii_lowercase());
+            if let Some(expression_span) =
+                find_invalid_math_expression(ctx.source, span, property_is_length)
+            {
+                ctx.report(
+                    Self::NAME,
+                    expression_span,
+                    rejected_math_message(property, ctx.slice(expression_span)),
+                );
+                return;
+            }
         }
         if let Some(compound) = compound {
             self.inner
@@ -249,18 +274,385 @@ fn has_top_level_math_operator(value: &str) -> bool {
 
 crate::impl_rule_runner!(ScssDeclarationPropertyValueNoUnknown, run_once);
 
+/// Cheap prefilter for math function calls before tokenizing a declaration value.
+fn may_contain_math_function(value: &str) -> bool {
+    for &name in &[
+        "calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem(", "abs(", "sign(", "sin(",
+        "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(",
+        "exp(",
+    ] {
+        if crate::utils::contains_ascii_case_insensitive(value, name.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CalcType {
+    Number,
+    Dimension,
+    Percentage,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CalcExpr {
+    ty: CalcType,
+    /// Display span used when this expression takes part in an addition/subtraction.
+    span: Span,
+    /// Span reported when the solved math value has the wrong type for the property.
+    result_span: Span,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CalcMismatch {
+    span: Span,
+}
+
+struct MathParser<'a, 's> {
+    tokens: &'a [ValueToken<'s>],
+    pos: usize,
+}
+
+impl<'a, 's> MathParser<'a, 's> {
+    fn peek(&self) -> Option<&'a ValueToken<'s>> {
+        self.tokens.get(self.pos)
+    }
+
+    fn parse_math_function(&mut self) -> Result<CalcExpr, CalcMismatch> {
+        let Some(function) = self.peek() else {
+            return Ok(unknown_at(Span { start: 0, end: 0 }));
+        };
+        let function_start = function.span.start;
+        let name = function.raw.strip_suffix('(').unwrap_or(function.raw);
+        self.pos += 1;
+        let mut args = Vec::new();
+        loop {
+            while self
+                .peek()
+                .is_some_and(|token| token.raw == "+" || token.raw == "-")
+            {
+                self.pos += 1;
+            }
+            let Some(token) = self.peek() else {
+                break;
+            };
+            if token.kind == ValueTokenKind::CloseParen {
+                break;
+            }
+            args.push(self.parse_sum()?);
+            match self.peek() {
+                Some(token) if token.kind == ValueTokenKind::Comma => {
+                    self.pos += 1;
+                }
+                _ => break,
+            }
+        }
+        while self
+            .peek()
+            .is_some_and(|token| token.kind != ValueTokenKind::CloseParen)
+        {
+            self.pos += 1;
+        }
+        let close_end = self.peek().map_or_else(
+            || args.last().map_or(function_start, |arg| arg.span.end),
+            |token| token.span.end,
+        );
+        if self.peek().is_some() {
+            self.pos += 1;
+        }
+        let function_span = Span {
+            start: function_start,
+            end: close_end,
+        };
+        Ok(evaluate_math_function(name, &args, function_span))
+    }
+
+    fn parse_sum(&mut self) -> Result<CalcExpr, CalcMismatch> {
+        let mut left = self.parse_product()?;
+        loop {
+            let Some(token) = self.peek() else {
+                break;
+            };
+            let Some(op) = operator(token, "+", "-") else {
+                break;
+            };
+            self.pos += 1;
+            let right = self.parse_product()?;
+            left = combine_add(left, right, op)?;
+        }
+        Ok(left)
+    }
+
+    fn parse_product(&mut self) -> Result<CalcExpr, CalcMismatch> {
+        let mut left = self.parse_primary()?;
+        loop {
+            let Some(token) = self.peek() else {
+                break;
+            };
+            let Some(op) = operator(token, "*", "/") else {
+                break;
+            };
+            self.pos += 1;
+            let right = self.parse_primary()?;
+            left = combine_mul(left, right, op);
+        }
+        Ok(left)
+    }
+
+    fn parse_primary(&mut self) -> Result<CalcExpr, CalcMismatch> {
+        let Some(token) = self.peek() else {
+            return Ok(unknown_at(Span { start: 0, end: 0 }));
+        };
+        match token.kind {
+            ValueTokenKind::Function => {
+                let name = token.raw.strip_suffix('(').unwrap_or(token.raw);
+                if validates_math_function(name) {
+                    self.parse_math_function()
+                } else {
+                    let start = token.span.start;
+                    self.pos += 1;
+                    let mut depth = 1usize;
+                    while let Some(inner) = self.peek() {
+                        self.pos += 1;
+                        match inner.kind {
+                            ValueTokenKind::Function => depth += 1,
+                            ValueTokenKind::Other if inner.raw == "(" => depth += 1,
+                            ValueTokenKind::CloseParen => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    return Ok(unknown_at(Span {
+                                        start,
+                                        end: inner.span.end,
+                                    }));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    Ok(unknown_at(Span {
+                        start,
+                        end: self.tokens.last().map_or(start, |t| t.span.end),
+                    }))
+                }
+            }
+            _ if token.raw == "(" => {
+                self.pos += 1;
+                let inner = self.parse_sum()?;
+                if self
+                    .peek()
+                    .is_some_and(|token| token.kind == ValueTokenKind::CloseParen)
+                {
+                    self.pos += 1;
+                }
+                Ok(inner)
+            }
+            ValueTokenKind::CloseParen | ValueTokenKind::Comma => Ok(unknown_at(token.span)),
+            ValueTokenKind::Number => {
+                let span = token.span;
+                self.pos += 1;
+                Ok(CalcExpr {
+                    ty: CalcType::Number,
+                    span,
+                    result_span: span,
+                })
+            }
+            ValueTokenKind::Dimension { .. } => {
+                let span = token.span;
+                self.pos += 1;
+                Ok(CalcExpr {
+                    ty: CalcType::Dimension,
+                    span,
+                    result_span: span,
+                })
+            }
+            ValueTokenKind::Percentage => {
+                let span = token.span;
+                self.pos += 1;
+                Ok(CalcExpr {
+                    ty: CalcType::Percentage,
+                    span,
+                    result_span: span,
+                })
+            }
+            _ => {
+                let span = token.span;
+                self.pos += 1;
+                Ok(unknown_at(span))
+            }
+        }
+    }
+}
+
+fn unknown_at(span: Span) -> CalcExpr {
+    CalcExpr {
+        ty: CalcType::Unknown,
+        span,
+        result_span: span,
+    }
+}
+
+fn validates_math_function(name: &str) -> bool {
+    is_math_function(name) && !name.eq_ignore_ascii_case("calc-size")
+}
+
+fn operator<'a>(token: &'a ValueToken<'a>, first: &'a str, second: &'a str) -> Option<&'a str> {
+    let raw = token.raw;
+    (raw == first || raw == second).then_some(raw)
+}
+
+fn combine_add(left: CalcExpr, right: CalcExpr, _op: &str) -> Result<CalcExpr, CalcMismatch> {
+    let is_number = |ty| ty == CalcType::Number;
+    let is_unit = |ty| matches!(ty, CalcType::Dimension | CalcType::Percentage);
+    if (is_number(left.ty) && is_unit(right.ty)) || (is_unit(left.ty) && is_number(right.ty)) {
+        return Err(CalcMismatch {
+            span: Span {
+                start: left.span.start,
+                end: right.span.end,
+            },
+        });
+    }
+    let ty = match (left.ty, right.ty) {
+        (CalcType::Unknown, _) | (_, CalcType::Unknown) => CalcType::Unknown,
+        (CalcType::Dimension, CalcType::Percentage)
+        | (CalcType::Percentage, CalcType::Dimension) => CalcType::Unknown,
+        (a, b) if a == b => a,
+        _ => CalcType::Unknown,
+    };
+    let span = Span {
+        start: left.span.start,
+        end: right.span.end,
+    };
+    Ok(CalcExpr {
+        ty,
+        span,
+        result_span: span,
+    })
+}
+
+fn combine_mul(left: CalcExpr, right: CalcExpr, op: &str) -> CalcExpr {
+    let span = Span {
+        start: left.span.start,
+        end: right.span.end,
+    };
+    let ty =
+        if op == "/" {
+            match (left.ty, right.ty) {
+                (_, CalcType::Number) => left.ty,
+                _ => CalcType::Unknown,
+            }
+        } else {
+            match (left.ty, right.ty) {
+                (CalcType::Number, CalcType::Number) => CalcType::Number,
+                (CalcType::Number, CalcType::Dimension)
+                | (CalcType::Dimension, CalcType::Number) => CalcType::Dimension,
+                (CalcType::Number, CalcType::Percentage)
+                | (CalcType::Percentage, CalcType::Number) => CalcType::Percentage,
+                _ => CalcType::Unknown,
+            }
+        };
+    CalcExpr {
+        ty,
+        span,
+        result_span: span,
+    }
+}
+
+fn evaluate_math_function(name: &str, args: &[CalcExpr], function_span: Span) -> CalcExpr {
+    let lower = name.to_ascii_lowercase();
+    if lower == "calc" {
+        let Some(first) = args.first() else {
+            return unknown_at(function_span);
+        };
+        return CalcExpr {
+            ty: first.ty,
+            span: function_span,
+            result_span: first.span,
+        };
+    }
+    if matches!(lower.as_str(), "min" | "max" | "clamp") {
+        let ty = args.first().map(|arg| arg.ty).filter(|first| {
+            matches!(
+                first,
+                CalcType::Number | CalcType::Dimension | CalcType::Percentage
+            ) && args.iter().all(|arg| arg.ty == *first)
+        });
+        return CalcExpr {
+            ty: ty.unwrap_or(CalcType::Unknown),
+            span: function_span,
+            result_span: args.first().map_or(function_span, |arg| arg.span),
+        };
+    }
+    unknown_at(function_span)
+}
+
+/// Finds the first invalid math expression in `span`, or `None` when no math
+/// function presents a known type mismatch or solves to a bare number for a
+/// length property.
+fn find_invalid_math_expression(
+    source: &str,
+    span: Span,
+    property_is_length: bool,
+) -> Option<Span> {
+    let tokens = tokenize_value(source, span);
+    let mut pos = 0;
+    while pos < tokens.len() {
+        if tokens[pos].kind == ValueTokenKind::Function {
+            let name = tokens[pos].raw.strip_suffix('(').unwrap_or(tokens[pos].raw);
+            if validates_math_function(name) {
+                let mut parser = MathParser {
+                    tokens: &tokens,
+                    pos,
+                };
+                match parser.parse_math_function() {
+                    Err(mismatch) => return Some(mismatch.span),
+                    Ok(expr) => {
+                        if property_is_length && expr.ty == CalcType::Number {
+                            return Some(expr.result_span);
+                        }
+                        pos = parser.pos;
+                        continue;
+                    }
+                }
+            }
+        }
+        pos += 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::tester::Tester;
+    use super::rejected_math_message;
+    use crate::tester::{Tester, reject};
     use serde_json::json;
 
     #[test]
-    fn calc_math_type_errors_are_not_reported_differs_from_stylelint() {
+    fn calc_math_type_errors_are_reported() {
+        let pass = [
+            "a { margin-inline: calc(100% - 10px); }",
+            "a { height: calc(2px + 1em); }",
+        ];
+        let fail = [
+            reject(
+                "a { height: calc(2px + 2); }",
+                None,
+                rejected_math_message("height", "2px + 2"),
+                (1, 18, 1, 25),
+            ),
+            reject(
+                "a { height: calc(2); }",
+                None,
+                rejected_math_message("height", "2"),
+                (1, 18, 1, 19),
+            ),
+        ];
         Tester::new(
             "scss/declaration-property-value-no-unknown",
             json!([true]),
-            ["a { height: calc(2px + 2); }", "a { height: calc(2); }"],
-            [],
+            pass,
+            fail,
         )
         .with_custom_syntax("postcss-scss")
         .test();
