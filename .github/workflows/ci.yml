@@ -41,6 +41,7 @@ jobs:
       native: ${{ steps.outputs.outputs.native }}
       vscode: ${{ steps.outputs.outputs.vscode }}
       zed: ${{ steps.outputs.outputs.zed }}
+      nvim: ${{ steps.outputs.outputs.nvim }}
     steps:
       - name: Checkout branch
         if: github.event_name == 'push'
@@ -100,6 +101,10 @@ jobs:
               - '!**/*.md'
               - 'editors/zed/**'
               - '.github/workflows/ci.yml'
+            nvim:
+              - '!**/*.md'
+              - 'editors/nvim/**'
+              - '.github/workflows/ci.yml'
       - name: Set change outputs
         id: outputs
         shell: bash
@@ -110,6 +115,7 @@ jobs:
           NATIVE: ${{ steps.filter.outputs.native }}
           VSCODE: ${{ steps.filter.outputs.vscode }}
           ZED: ${{ steps.filter.outputs.zed }}
+          NVIM: ${{ steps.filter.outputs.nvim }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = 'workflow_dispatch' ] || [ "$EVENT_NAME" = 'merge_group' ] || [ "$EVENT_NAME" = 'workflow_call' ]; then
@@ -118,6 +124,7 @@ jobs:
             NATIVE=true
             VSCODE=true
             ZED=true
+            NVIM=true
           fi
           {
             echo "rust=${RUST:-false}"
@@ -125,6 +132,7 @@ jobs:
             echo "native=${NATIVE:-false}"
             echo "vscode=${VSCODE:-false}"
             echo "zed=${ZED:-false}"
+            echo "nvim=${NVIM:-false}"
           } >> "$GITHUB_OUTPUT"
 
   rust:
@@ -294,6 +302,33 @@ jobs:
       - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
       - run: cargo fmt -- --check
       - run: cargo build --locked --release --target wasm32-wasip2
+
+  nvim:
+    name: Neovim plugin
+    needs: changes
+    if: ${{ inputs.release || needs.changes.outputs.nvim == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
+        with:
+          neovim: true
+          version: v0.13.0
+      - name: Cache Cargo registry
+        if: ${{ !inputs.release }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-nvim-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-registry-nvim-${{ runner.os }}-
+      - run: cargo build --locked --bin oxstyle
+      - run: nvim --headless -u NONE -l test/run.lua
+        working-directory: editors/nvim
 
   native:
     name: Native (${{ matrix.target }})

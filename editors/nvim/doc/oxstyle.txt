@@ -1,0 +1,88 @@
+*oxstyle.txt*  oxstyle language server for Neovim
+
+================================================================================
+1. Overview                                                                *oxstyle*
+
+oxstyle provides CSS, SCSS, Sass and Less linting through the native `oxstyle
+--lsp` language server. It uses Neovim's built-in LSP client and requires
+Neovim 0.11 or newer.
+
+The plugin reads oxstyle configuration files (`.oxstylerc*` and
+`oxstyle.config.*`, with `.stylelintrc*` and `stylelint.config.*` fallback),
+`package.json` fields (`"oxstyle"` with `"stylelint"` fallback) and ignore
+files (`.oxstyleignore` with `.stylelintignore` fallback). It also recognizes
+`oxstyle-disable*` and `stylelint-disable*` directive comments.
+
+================================================================================
+2. Setup                                                                *oxstyle.setup()*
+
+Call `require('oxstyle').setup()` to configure and enable the language server.
+Options are merged into Neovim's `vim.lsp.config('oxstyle', ...)`:
+
+  - `cmd`: command table, defaults to `{ 'oxstyle', '--lsp' }`
+  - `filetypes`: defaults to `css`, `scss`, `less`, `sass`, `postcss`, `sugarss`
+  - `root_markers`: default search list for oxstyle/Stylelint config files,
+    `package.json` and `.git`
+  - `settings`: oxstyle server settings; defaults to
+    `{ validate = { 'css', 'postcss', 'scss', 'less', 'sass', 'sugarss' } }`
+  - `init_options`: initialization options passed to the server
+  - Any other `vim.lsp.ClientConfig` fields, such as `on_attach` or
+    `capabilities`
+
+>
+
+  require('oxstyle').setup({
+    settings = {
+      validate = { 'css', 'postcss', 'scss' },
+      reportNeedlessDisables = true,
+    },
+  })
+<
+
+The plugin can also be enabled with `:lua vim.lsp.enable('oxstyle')` after
+adding this directory to 'runtimepath'.
+
+================================================================================
+3. Commands                                                              *oxstyle-commands*
+
+                                                                  *:OxstyleFixAll*
+`:OxstyleFixAll`
+    Apply the `source.fixAll.oxstyle` code action in the current buffer.
+
+                                                                   *:OxstyleRestart*
+`:OxstyleRestart`
+    Stop and restart oxstyle language server clients.
+
+                                                                *:OxstyleLintWorkspace*
+`:OxstyleLintWorkspace`
+    Ask the language server to lint files in the current workspace.
+
+                                                                *:OxstyleClearProblems*
+`:OxstyleClearProblems`
+    Ask the language server to clear published diagnostics and clear Neovim's
+    cached oxstyle diagnostics.
+
+Formatting is available through Neovim's standard LSP formatting command:
+
+>
+
+  vim.lsp.buf.format({ async = true })
+<
+
+================================================================================
+4. Lua API                                                               *oxstyle-lua*
+
+`require('oxstyle').setup(opts)` configures and enables the server.
+
+`require('oxstyle').fix_all()` applies `source.fixAll.oxstyle` in the current
+buffer.
+
+`require('oxstyle').restart()` restarts oxstyle clients.
+
+`require('oxstyle').lint_workspace(folder)` sends `oxstyle.lintFiles` for
+`folder` (defaults to the workspace root or current working directory).
+
+`require('oxstyle').clear_problems()` sends `oxstyle.clearAllProblems` and
+clears cached diagnostics.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

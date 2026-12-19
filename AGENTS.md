@@ -37,6 +37,7 @@ Never hide a known difference: fix it, or pin it in a test named
 - `editors/vscode/` - TypeScript VS Code client for the language server (settings and commands
   under `oxstyle.*`).
 - `editors/zed/` - Rust/Zed extension for `oxstyle`, with settings under `lsp.oxstyle`.
+- `editors/nvim/` - Lua Neovim plugin for `oxstyle`, configured with `require('oxstyle').setup()`.
 
 Core library layers (dependencies point down only; a lower layer never names a higher one):
 

@@ -82,6 +82,7 @@ Running `just` with no arguments lists the available recipes. The workspace uses
 - `napi/` contains the Node-API addon and TypeScript declarations.
 - `editors/vscode/` contains the TypeScript VS Code extension client for the language server.
 - `editors/zed/` contains the Rust Zed extension for the language server.
+- `editors/nvim/` contains the Lua Neovim plugin for the language server.
 - `system-tests/` contains Node-API integration snapshots.
 - `tasks/conformance/` extracts and runs upstream rule tests; `tasks/bench-linter/` contains
   CLI benchmarks; `tasks/benchmark/` contains Criterion benchmarks.
@@ -104,6 +105,7 @@ just napi              # install, build and test the Node-API package
 just vscode            # install, build and test the VS Code extension
 just vscode-server     # build the release server and stage it into the extension
 just zed               # test, lint and build the Zed extension
+just nvim              # run the Neovim plugin headless tests
 just benchmark         # Criterion benchmarks
 just benchmark-system  # generated-workspace API and CLI benchmarks
 just benchmark-rule value-keyword-case lower # one rule benchmark

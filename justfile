@@ -159,6 +159,14 @@ zed-build:
 
 zed: zed-test zed-build
 
+# --- Neovim plugin -----------------------------------------------------------
+
+[working-directory: 'editors/nvim']
+nvim-test:
+    nvim --headless -u NONE -l test/run.lua
+
+nvim: nvim-test
+
 # --- Release hygiene ---------------------------------------------------------
 
 # The same check the CI `rust` job runs before anything else (cross-platform via Node).

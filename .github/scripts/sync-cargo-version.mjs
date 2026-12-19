@@ -205,6 +205,10 @@ const updates = [
     `${root}/editors/zed/CHANGELOG.md`,
     renderExtensionChangelog('the Zed extension'),
   ),
+  generatedFile(
+    `${root}/editors/nvim/CHANGELOG.md`,
+    renderExtensionChangelog('the Neovim plugin'),
+  ),
 ]
 
 const mismatches = []

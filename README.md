@@ -161,6 +161,16 @@ explicit `lsp.oxstyle.binary.path`, `oxstyle` on the worktree `PATH`, or downloa
 oxstyle release binary from GitHub. See the [extension README](editors/zed/README.md) for
 installation, settings and development instructions.
 
+### Neovim
+
+The plugin in [`editors/nvim`](editors/nvim/README.md) configures Neovim's built-in LSP client
+for oxstyle: diagnostics, quick fixes, disable-comment actions, formatting, completion snippets
+and the `:OxstyleFixAll`, `:OxstyleRestart`, `:OxstyleLintWorkspace` and
+`:OxstyleClearProblems` commands. Add the directory to `runtimepath` and call
+`require('oxstyle').setup()`; server settings are passed through `setup({ settings = ... })`.
+See the [plugin README](editors/nvim/README.md) for installation, settings and development
+instructions.
+
 ### Other editors
 
 Start the language server over stdio:
