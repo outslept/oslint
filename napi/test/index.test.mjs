@@ -83,7 +83,7 @@ test('uses codeFilename and customSyntax for syntax and rule overrides', async (
 })
 
 test('reports syntax errors, invalidOptionWarnings, and rejects bad options', async () => {
-  const syntaxErr = await lint({ code: ', a {}', config })
+  const syntaxErr = await lint({ code: 'a { color }', config })
   assert.equal(syntaxErr.errored, true)
   assert.equal(syntaxErr.results[0].warnings[0].rule, 'CssSyntaxError')
   assert.equal(syntaxErr.results[0].errored, true)
@@ -228,9 +228,9 @@ test('CLI reads piped CSS and keeps fixed code separate from reports', (t) => {
   const empty = project.run([...args, '--stdin'], '')
   assert.equal(empty.status, 0, empty.stderr)
   assert.equal(empty.stdout, '')
-  const invalid = project.run(args, ', a {}')
+  const invalid = project.run(args, 'a { color }')
   assert.equal(invalid.status, 2, invalid.stderr)
-  assert.equal(invalid.stdout, ', a {}')
+  assert.equal(invalid.stdout, 'a { color }')
   assert.equal(JSON.parse(invalid.stderr)[0].warnings[0].rule, 'CssSyntaxError')
 })
 
