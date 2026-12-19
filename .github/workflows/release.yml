@@ -150,6 +150,9 @@ jobs:
     name: Build
     needs: check
     if: needs.check.outputs.run == 'true'
+    permissions:
+      contents: read # Allows checkout jobs in the reusable CI workflow.
+      pull-requests: read # Allows the changed-files filter job in the reusable CI workflow.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint does not yet accept the $/... form
     with:
       release: true
