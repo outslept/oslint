@@ -411,18 +411,16 @@ fn raw_selector_errors(selector: &str, base: u32) -> Vec<(Span, String)> {
     }
 
     // Empty `:dir()` argument: the parser rejects it, so report it here.
-    if let Some(open) = lower.find(":dir(") {
-        if let Some(close_rel) = lower[open + 5..].find(')') {
-            let close = open + 5 + close_rel;
-            if lower[open + 5..close].trim().is_empty() {
-                push_raw(
-                    &mut out,
-                    selector,
-                    full,
-                    "expected \"ltr\" or \"rtl\" within \":dir()\"",
-                );
-            }
-        }
+    if let Some(open) = lower.find(":dir(")
+        && let Some(close_rel) = lower[open + 5..].find(')')
+        && lower[open + 5..open + 5 + close_rel].trim().is_empty()
+    {
+        push_raw(
+            &mut out,
+            selector,
+            full,
+            "expected \"ltr\" or \"rtl\" within \":dir()\"",
+        );
     }
 
     // Combinators inside `::slotted(...)` and after it.
@@ -455,15 +453,15 @@ fn raw_selector_errors(selector: &str, base: u32) -> Vec<(Span, String)> {
             }
             let rest = &selector[close + 1..];
             let rest_trim = rest.trim_start();
-            if rest_trim.len() < rest.len() || rest_trim.starts_with(['>', '+', '~']) {
-                if !rest_trim.is_empty() {
-                    push_raw(
-                        &mut out,
-                        selector,
-                        full,
-                        "combinators are invalid after \"::slotted()\"",
-                    );
-                }
+            if !rest_trim.is_empty()
+                && (rest_trim.len() < rest.len() || rest_trim.starts_with(['>', '+', '~']))
+            {
+                push_raw(
+                    &mut out,
+                    selector,
+                    full,
+                    "combinators are invalid after \"::slotted()\"",
+                );
             }
         }
     }

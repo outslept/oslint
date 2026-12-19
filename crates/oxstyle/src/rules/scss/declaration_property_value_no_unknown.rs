@@ -371,10 +371,7 @@ impl<'a, 's> MathParser<'a, 's> {
 
     fn parse_sum(&mut self) -> Result<CalcExpr, CalcMismatch> {
         let mut left = self.parse_product()?;
-        loop {
-            let Some(token) = self.peek() else {
-                break;
-            };
+        while let Some(token) = self.peek() {
             let Some(op) = operator(token, "+", "-") else {
                 break;
             };
@@ -387,10 +384,7 @@ impl<'a, 's> MathParser<'a, 's> {
 
     fn parse_product(&mut self) -> Result<CalcExpr, CalcMismatch> {
         let mut left = self.parse_primary()?;
-        loop {
-            let Some(token) = self.peek() else {
-                break;
-            };
+        while let Some(token) = self.peek() {
             let Some(op) = operator(token, "*", "/") else {
                 break;
             };

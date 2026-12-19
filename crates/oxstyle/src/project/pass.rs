@@ -570,24 +570,24 @@ fn fill_placeholder_ident(slice: &mut [u8]) -> bool {
     let original = slice.to_vec();
     if len == 1 {
         slice[0] = if original[0] == b'a' { b'b' } else { b'a' };
-    } else if len % 2 == 0 {
-        for pair in slice.chunks_exact_mut(2) {
+    } else if len.is_multiple_of(2) {
+        for pair in slice.as_chunks_mut::<2>().0 {
             pair[0] = b'\\';
             pair[1] = b'x';
         }
         if slice == original.as_slice() {
-            for pair in slice.chunks_exact_mut(2) {
+            for pair in slice.as_chunks_mut::<2>().0 {
                 pair[1] = b'y';
             }
         }
     } else {
         slice[0] = b'a';
-        for pair in slice[1..].chunks_exact_mut(2) {
+        for pair in slice[1..].as_chunks_mut::<2>().0 {
             pair[0] = b'\\';
             pair[1] = b'x';
         }
         if slice == original.as_slice() {
-            for pair in slice[1..].chunks_exact_mut(2) {
+            for pair in slice[1..].as_chunks_mut::<2>().0 {
                 pair[1] = b'y';
             }
         }
