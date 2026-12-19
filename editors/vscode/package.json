@@ -1,0 +1,358 @@
+{
+  "name": "oxstyle-vscode",
+  "displayName": "oxstyle",
+  "description": "CSS, SCSS, Sass and Less linter for Visual Studio Code, compatible with Stylelint configuration",
+  "version": "0.0.3",
+  "license": "MIT",
+  "publisher": "oxstyle",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/outslept/oxstyle.git",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://github.com/outslept/oxstyle#readme",
+  "bugs": {
+    "url": "https://github.com/outslept/oxstyle/issues"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "categories": [
+    "Linters",
+    "Snippets",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "css",
+    "less",
+    "sass",
+    "scss",
+    "sugarss",
+    "lint",
+    "linter",
+    "style",
+    "stylelint",
+    "oxstyle",
+    "validation",
+    "check"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.cjs",
+  "type": "module",
+  "contributes": {
+    "configuration": {
+      "type": "object",
+      "title": "oxstyle",
+      "properties": {
+        "oxstyle.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": true,
+          "description": "Control whether oxstyle is enabled or not."
+        },
+        "oxstyle.run": {
+          "scope": "resource",
+          "type": "string",
+          "enum": [
+            "onSave",
+            "onType"
+          ],
+          "default": "onType",
+          "description": "Control when the extension lints your files. onType lints files as you edit them, while onSave only lints when you save the file."
+        },
+        "oxstyle.logLevel": {
+          "scope": "machine",
+          "type": "string",
+          "enum": [
+            "error",
+            "warn",
+            "info",
+            "debug"
+          ],
+          "default": "info",
+          "description": "Controls the log level used by the oxstyle extension and language server. Restart the extension host or the window after changing the setting, since it's picked up at initialization."
+        },
+        "oxstyle.runtime": {
+          "scope": "machine-overridable",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "markdownDescription": "The location of the Node.js binary used when launching a workspace-installed `oxstyle` package. The native oxstyle binary does not require Node.js."
+        },
+        "oxstyle.execArgv": {
+          "scope": "machine-overridable",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "markdownDescription": "Additional Node.js arguments used when launching a workspace-installed `oxstyle` package."
+        },
+        "oxstyle.serverPath": {
+          "scope": "machine-overridable",
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to an `oxstyle` executable or CLI module. When empty, the extension uses a workspace-installed `oxstyle` package, a bundled binary, a checkout build, or `oxstyle` on `PATH`."
+        },
+        "oxstyle.codeAction.disableRuleComment": {
+          "scope": "resource",
+          "type": "object",
+          "default": {
+            "location": "separateLine"
+          },
+          "properties": {
+            "location": {
+              "type": "string",
+              "enum": [
+                "separateLine",
+                "sameLine"
+              ],
+              "default": "separateLine",
+              "description": "Configure whether disable comments are added on the same line or a new line."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Options for the disable lint rule action in the quick fix menu."
+        },
+        "oxstyle.config": {
+          "scope": "resource",
+          "type": [
+            "object",
+            "null"
+          ],
+          "default": null,
+          "description": "An oxstyle configuration object."
+        },
+        "oxstyle.configFile": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "Path to a JSON or YAML configuration file. Use this option if you don't want oxstyle to search for a configuration file."
+        },
+        "oxstyle.configBasedir": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "A path to the directory that relative paths defining \"extends\" and \"plugins\" are relative to."
+        },
+        "oxstyle.customSyntax": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "A built-in syntax name used instead of syntax detection, for example `scss` or `sugarss`."
+        },
+        "oxstyle.ignorePath": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "Path to a file containing patterns describing files to ignore. Use to override automatic `.oxstyleignore` discovery (with `.stylelintignore` as fallback)."
+        },
+        "oxstyle.reportDescriptionlessDisables": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "description": "Report `oxstyle-disable` comments without a description (`stylelint-disable` is also supported)."
+        },
+        "oxstyle.ignoreDisables": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "description": "Ignore disable comments such as `/* oxstyle-disable block-no-empty */` or `/* stylelint-disable block-no-empty */`."
+        },
+        "oxstyle.reportNeedlessDisables": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "description": "Also report errors for `oxstyle-disable` comments that are not blocking a lint warning (`stylelint-disable` is also supported)."
+        },
+        "oxstyle.reportInvalidScopeDisables": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "description": "Also report errors for `oxstyle-disable` comments that are used for rules that don't exist within the configuration object (`stylelint-disable` is also supported)."
+        },
+        "oxstyle.validate": {
+          "scope": "resource",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "css",
+            "postcss"
+          ],
+          "description": "An array of language ids which should be validated by oxstyle."
+        },
+        "oxstyle.snippet": {
+          "scope": "resource",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "css",
+            "postcss"
+          ],
+          "description": "An array of language ids which snippets are provided by oxstyle."
+        },
+        "oxstyle.rules.customizations": {
+          "scope": "resource",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string",
+                "description": "Rule name pattern to match. `*` is treated as a wildcard. Prefix with `!` to match all rules that do NOT match the pattern."
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "downgrade",
+                  "upgrade",
+                  "error",
+                  "warn",
+                  "info",
+                  "off",
+                  "default"
+                ],
+                "description": "Severity override: `downgrade` converts errors to warnings and warnings to info messages, `upgrade` converts warnings to errors, `default` uses the original severity from oxstyle, or specify exact severity."
+              }
+            },
+            "required": [
+              "rule",
+              "severity"
+            ],
+            "additionalProperties": false
+          },
+          "default": [],
+          "description": "Override severity levels for specific rules."
+        },
+        "oxstyle.lintFiles.glob": {
+          "scope": "resource",
+          "type": "string",
+          "default": "**/*.css",
+          "description": "The glob pattern used by the \"Lint All Files\" and \"Lint Workspace Folder\" commands to discover files. Adjust this if you lint SCSS, Less, or other file types; for example, `**/*.{css,scss}`."
+        }
+      }
+    },
+    "commands": [
+      {
+        "title": "Fix All Auto-fixable Problems",
+        "category": "oxstyle",
+        "command": "oxstyle.executeAutofix"
+      },
+      {
+        "title": "Lint All Files",
+        "category": "oxstyle",
+        "command": "oxstyle.lintAllFiles"
+      },
+      {
+        "title": "Lint Workspace Folder",
+        "category": "oxstyle",
+        "command": "oxstyle.lintWorkspaceFolder"
+      },
+      {
+        "title": "Clear All Problems",
+        "category": "oxstyle",
+        "command": "oxstyle.clearAllProblems"
+      },
+      {
+        "title": "Restart oxstyle Server",
+        "category": "oxstyle",
+        "command": "oxstyle.restart"
+      },
+      {
+        "title": "Show Output Channel",
+        "category": "oxstyle",
+        "command": "oxstyle.showOutputChannel"
+      }
+    ],
+    "languages": [
+      {
+        "id": "ignore",
+        "filenames": [
+          ".oxstyleignore",
+          ".stylelintignore"
+        ]
+      }
+    ],
+    "problemPatterns": [
+      {
+        "name": "oxstyle-compact",
+        "regexp": "^(.+): line (\\d+), col (\\d+), (\\w+) - (.*?)\\s\\(([^)]+)\\)\\s*$",
+        "file": 1,
+        "line": 2,
+        "column": 3,
+        "severity": 4,
+        "message": 5,
+        "code": 6
+      },
+      {
+        "name": "oxstyle-unix",
+        "regexp": "^(.+):(\\d+):(\\d+): (.*?)\\s\\(([^)]+)\\) \\[(\\w+)\\]\\s*$",
+        "file": 1,
+        "line": 2,
+        "column": 3,
+        "message": 4,
+        "code": 5,
+        "severity": 6
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "oxstyle-compact",
+        "label": "oxstyle problems (compact formatter)",
+        "owner": "oxstyle",
+        "source": "oxstyle",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": "$oxstyle-compact"
+      },
+      {
+        "name": "oxstyle-unix",
+        "label": "oxstyle problems (unix formatter)",
+        "owner": "oxstyle",
+        "source": "oxstyle",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": "$oxstyle-unix"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "watch": "node scripts/build.ts --watch",
+    "test": "node scripts/test.ts",
+    "stage-server": "node scripts/stage-server.ts",
+    "vscode:prepublish": "node scripts/build.ts --minify",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "1.91.0",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}

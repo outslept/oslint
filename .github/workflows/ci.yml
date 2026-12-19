@@ -39,6 +39,7 @@ jobs:
       rust: ${{ steps.outputs.outputs.rust }}
       conformance: ${{ steps.outputs.outputs.conformance }}
       native: ${{ steps.outputs.outputs.native }}
+      vscode: ${{ steps.outputs.outputs.vscode }}
     steps:
       - name: Checkout branch
         if: github.event_name == 'push'
@@ -90,6 +91,10 @@ jobs:
               - 'rust-toolchain.toml'
               - '.cargo/**'
               - '.github/workflows/ci.yml'
+            vscode:
+              - '!**/*.md'
+              - 'editors/vscode/**'
+              - '.github/workflows/ci.yml'
       - name: Set change outputs
         id: outputs
         shell: bash
@@ -98,17 +103,20 @@ jobs:
           RUST: ${{ steps.filter.outputs.rust }}
           CONFORMANCE: ${{ steps.filter.outputs.conformance }}
           NATIVE: ${{ steps.filter.outputs.native }}
+          VSCODE: ${{ steps.filter.outputs.vscode }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = 'workflow_dispatch' ] || [ "$EVENT_NAME" = 'merge_group' ] || [ "$EVENT_NAME" = 'workflow_call' ]; then
             RUST=true
             CONFORMANCE=true
             NATIVE=true
+            VSCODE=true
           fi
           {
             echo "rust=${RUST:-false}"
             echo "conformance=${CONFORMANCE:-false}"
             echo "native=${NATIVE:-false}"
+            echo "vscode=${VSCODE:-false}"
           } >> "$GITHUB_OUTPUT"
 
   rust:
@@ -231,6 +239,28 @@ jobs:
           fallback: none
       - run: cargo shear --locked --deny-warnings
       - run: typos --config .typos.toml
+
+  vscode:
+    name: VS Code extension
+    needs: changes
+    if: ${{ inputs.release || needs.changes.outputs.vscode == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
 
   native:
     name: Native (${{ matrix.target }})

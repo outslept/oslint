@@ -13,3 +13,9 @@ stylelint-order
 stylelint-less
 stylelint-scss
 oxc
+
+/editors/vscode/node_modules/
+/editors/vscode/dist/
+/editors/vscode/bin/
+/editors/vscode/test-dist/
+/editors/vscode/*.vsix

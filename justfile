@@ -124,6 +124,27 @@ napi: napi-install napi-build napi-test
 playground:
     pnpm --dir playground dev
 
+# --- VS Code extension -------------------------------------------------------
+
+[working-directory: 'editors/vscode']
+vscode-install:
+    npm ci --ignore-scripts --no-audit --no-fund
+
+[working-directory: 'editors/vscode']
+vscode-build:
+    npm run build
+
+[working-directory: 'editors/vscode']
+vscode-test:
+    npm run typecheck
+    npm test
+
+vscode: vscode-install vscode-build vscode-test
+
+# Build the server and copy it into the extension for packaging or local F5 runs.
+vscode-server: build
+    npm --prefix editors/vscode run stage-server
+
 # --- Release hygiene ---------------------------------------------------------
 
 # The same check the CI `rust` job runs before anything else (cross-platform via Node).
