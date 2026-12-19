@@ -11,7 +11,7 @@ use crate::{
             DeclarationPropertyValueNoUnknown, FileState, hidden_declaration,
         },
     },
-    utils::ident_span,
+    utils::{decl_value_span, ident_span},
 };
 
 crate::define_oxstyle_rule! {
@@ -49,6 +49,12 @@ crate::define_oxstyle_rule! {
     pub struct ScssDeclarationPropertyValueNoUnknown {
         inner: DeclarationPropertyValueNoUnknown,
     }
+}
+
+/// Formats Stylelint's `rejectedParseError` message.
+#[must_use]
+fn rejected_parse_error_message(property: &str, value: &str) -> String {
+    format!("Cannot parse property value \"{value}\" for property \"{property}\"")
 }
 
 impl CssRule for ScssDeclarationPropertyValueNoUnknown {
@@ -92,10 +98,8 @@ impl ScssDeclarationPropertyValueNoUnknown {
         if prop.starts_with("--") {
             return;
         }
-        let value = ctx
-            .source
-            .get(decl.colon_span.end as usize..decl.span.end as usize)
-            .unwrap_or("");
+        let value_span = decl_value_span(ctx.source, decl);
+        let value = value_span.map_or("", |span| ctx.slice(span));
         if value.contains("${")
             || value.contains("#{")
             || value.contains("@{")
@@ -107,6 +111,17 @@ impl ScssDeclarationPropertyValueNoUnknown {
             return;
         }
         let compound = nested_property_name(node, prop, ctx);
+        let property = compound.as_deref().unwrap_or(prop);
+        if (value.contains('$') || (value.starts_with("alpha(") && value.contains('=')))
+            && let Some(span) = value_span
+        {
+            ctx.report(
+                Self::NAME,
+                span,
+                rejected_parse_error_message(property, value),
+            );
+            return;
+        }
         if let Some(compound) = compound {
             self.inner
                 .check_declaration_for_prop(node, decl, &compound, state, ctx);
