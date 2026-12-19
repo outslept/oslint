@@ -172,7 +172,11 @@ function renderExtensionChangelog(label) {
 }
 
 function updateFile(path, transform) {
-  return [path, transform(readFileSync(path, 'utf8'))]
+  return { path, content: transform(readFileSync(path, 'utf8')) }
+}
+
+function generatedFile(path, content) {
+  return { path, content, generated: true }
 }
 
 const updates = [
@@ -186,7 +190,10 @@ const updates = [
   updateFile(`${root}/editors/vscode/package-lock.json`, (text) =>
     updatePackageJsonVersion(text, { lock: true }),
   ),
-  [`${root}/editors/vscode/CHANGELOG.md`, renderExtensionChangelog('the VS Code extension')],
+  generatedFile(
+    `${root}/editors/vscode/CHANGELOG.md`,
+    renderExtensionChangelog('the VS Code extension'),
+  ),
   updateFile(`${root}/editors/zed/extension.toml`, updateTopLevelTomlVersion),
   updateFile(`${root}/editors/zed/Cargo.toml`, (text) =>
     updateVersionInSection(text, '[package]'),
@@ -194,17 +201,26 @@ const updates = [
   updateFile(`${root}/editors/zed/Cargo.lock`, (text) =>
     updateLockPackageVersion(text, 'oxstyle-zed'),
   ),
-  [`${root}/editors/zed/CHANGELOG.md`, renderExtensionChangelog('the Zed extension')],
+  generatedFile(
+    `${root}/editors/zed/CHANGELOG.md`,
+    renderExtensionChangelog('the Zed extension'),
+  ),
 ]
 
 const mismatches = []
-for (const [path, content] of updates) {
-  const current = readFileSync(path, 'utf8')
-  if (current === content) continue
+for (const update of updates) {
+  let current = null
+  try {
+    current = readFileSync(update.path, 'utf8')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  if (current === update.content) continue
   if (check) {
-    mismatches.push(path.replace(`${root}/`, ''))
+    if (current === null && update.generated) continue
+    mismatches.push(update.path.replace(`${root}/`, ''))
   } else {
-    writeFileSync(path, content)
+    writeFileSync(update.path, update.content)
   }
 }
 
