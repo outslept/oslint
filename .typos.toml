@@ -14,6 +14,8 @@ Nd = "Nd"
 thr = "thr"
 # Abbreviation for "ancestors" in the AST walker.
 anc = "anc"
+# Vim 'noexpandtab' abbreviation used in help modelines.
+noet = "noet"
 
 # Match Inside a Word - Case Insensitive
 # Malformed CSS tokens and short identifiers used as fixtures by rule tests.
