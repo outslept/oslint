@@ -5,33 +5,33 @@
 # upstream: https://github.com/stylelint-less/stylelint-less.git @ ac56c8bdb027ded5d73275dc2f0640d4cbe5d6e4
 # status: PASS = 100% strict; PERR = passed with parse errors; FAIL = mismatches; PANIC = crash
 
-rules_100_pct_strict: 160/233 (68.67%)
-strict_pass_rate:     11756/12098 (97.17%)
-lenient_pass_rate:    11795/12098 (97.50%)
-accounting_balance:   extracted=12253 = strict(11756) + perr(39) + failed(303) + panic(0) + skip_syntax(150) + skip_flag(5)
+rules_100_pct_strict: 161/233 (69.10%)
+strict_pass_rate:     11760/12098 (97.21%)
+lenient_pass_rate:    11799/12098 (97.53%)
+accounting_balance:   extracted=12253 = strict(11760) + perr(39) + failed(299) + panic(0) + skip_syntax(150) + skip_flag(5)
 
 # by syntax
 syntax          extract     eval   strict   perr  failed  panic    skip  strict%
 --------------------------------------------------------------------------------
-css                8861     8857     8653     39     165      0       4   97.70%
+css                8861     8857     8657     39     161      0       4   97.74%
 scss               2940     2940     2805      0     135      0       0   95.41%
 sass                  4        4        4      0       0      0       0  100.00%
 less                298      297      294      0       3      0       1   98.99%
 other (skip)        150        0        0      0       0      0     150    0.00%
 --------------------------------------------------------------------------------
-total             12253    12098    11756     39     303      0     155   97.17%
+total             12253    12098    11760     39     299      0     155   97.21%
 
 # failures by category
 category                    count    share%
 -------------------------------------------
 UnsupportedConfig               1     0.33%
-ParseErrorOnAccept            160    52.81%
-ParseErrorOnReject             76    25.08%
-UnexpectedWarning               6     1.98%
-WarningCount                   27     8.91%
-Message                         7     2.31%
-Fix                             2     0.66%
-EditInfo                       24     7.92%
+ParseErrorOnAccept            160    53.51%
+ParseErrorOnReject             76    25.42%
+UnexpectedWarning               6     2.01%
+WarningCount                   27     9.03%
+Message                         7     2.34%
+Fix                             2     0.67%
+EditInfo                       20     6.69%
 
 # by rule
 status  rule                                           strict   eval  perr failed panic  skip  strict%
@@ -83,7 +83,7 @@ status  rule                                           strict   eval  perr faile
 [PASS ] declaration-property-value-keyword-no-deprecated     22     22     0      0     0     0   100.0%
 [FAIL ] declaration-property-value-no-unknown             178    183     1      4     0     0    97.3%
 [PASS ] display-notation                                   26     26     0      0     0     0   100.0%
-[FAIL ] font-family-name-quotes                           148    152     0      4     0     0    97.4%
+[PASS ] font-family-name-quotes                           152    152     0      0     0     0   100.0%
 [PASS ] font-family-no-duplicate-names                     20     20     0      0     0     0   100.0%
 [PASS ] font-family-no-missing-generic-family-keyword      66     66     0      0     0     0   100.0%
 [FAIL ] font-weight-notation                               85     86     0      1     0     0    98.8%

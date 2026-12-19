@@ -171,7 +171,12 @@ impl FontFamilyNameQuotes {
     }
 
     /// Checks a single comma-separated font-family token group.
-    fn check_family_group(&self, group: &[ValueToken<'_>], ctx: &mut LintContext<'_>) {
+    fn check_family_group(
+        &self,
+        group: &[ValueToken<'_>],
+        node_span: Span,
+        ctx: &mut LintContext<'_>,
+    ) {
         if group.is_empty() {
             return;
         }
@@ -194,7 +199,7 @@ impl FontFamilyNameQuotes {
                     Self::NAME,
                     tok.span,
                     rejected_message(inner),
-                    Fix::single(tok.span, inner.to_string()),
+                    Fix::single(tok.span, inner.to_string()).with_node(node_span),
                 );
             }
             return;
@@ -235,7 +240,7 @@ impl FontFamilyNameQuotes {
                 Self::NAME,
                 full_span,
                 expected_message(raw_family),
-                Fix::single(full_span, expected),
+                Fix::single(full_span, expected).with_node(node_span),
             );
         }
     }
@@ -275,7 +280,7 @@ impl FontFamilyNameQuotes {
             return;
         };
         for group in split_value_tokens_by_comma(&tokens) {
-            self.check_family_group(group, ctx);
+            self.check_family_group(group, decl.span, ctx);
         }
     }
 }
